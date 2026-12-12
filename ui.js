@@ -727,7 +727,7 @@ R09.UI = (function () {
         <div class="stat-box"><small>TEMPS DE VOL</small><strong>${formatDuration(s.simTime)}</strong></div>
         <div class="stat-box"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
         <div class="stat-box"><small>BANDES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
-        <div class="stat-box"><small>CRISES</small><strong>${s.stats.crisesHandled}</strong></div>
+        <div class="stat-box"><small>DÉCORS HD</small><strong>${R.getLoadedAssetInfo ? R.getLoadedAssetInfo().loaded.length + "/" + R.getLoadedAssetInfo().total : "0/30"}</strong></div>
       </div>
       <textarea class="save-box" id="sv-area" placeholder="Sauvegarde auto toutes les 5s. Exportez ou collez un code ici..."></textarea>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">

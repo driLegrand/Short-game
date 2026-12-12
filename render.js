@@ -1,11 +1,90 @@
 /* ==========================================================================
-   RELAIS 09 v2 — Fullscreen Animated 2D Cutaway Station, Orbital Space &
-   4x4 Engineering Bay Renderer (Barotrauma / Fallout Shelter inspired)
+   RELAIS 09 v3 — Fullscreen 2D Cutaway Station, Orbital Space & 4x4 Bay
+   Supports up to 30 painted HD assets (auto .png/.jpg/.jpeg/.webp detection)
+   with live dynamic lighting, frost, particles, cables & procedural fallback.
    ========================================================================== */
 window.R09 = window.R09 || {};
 
 R09.Render = (function () {
   const D = R09.Data;
+
+  // ========================================================================
+  // 30 ILLUSTRATED ASSETS LOADER (auto-detects .png / .jpg / .jpeg / .webp)
+  // ========================================================================
+  const ASSET_KEYS = [
+    // 4 Backdrops & Hull Texture
+    "bg_day", "bg_eclipse", "bg_orbit", "hull_tex",
+    // 6 Cutaway Room Interiors
+    "room_solar", "room_radar", "room_thermal", "room_core", "room_archive", "room_bay",
+    // 12 Space Objects, Drone, Bot & Station Miniature
+    "obj_drone", "obj_shuttle", "obj_ore", "obj_sat", "obj_pod", "obj_crystal",
+    "obj_probe", "obj_capsule", "obj_node", "obj_anomaly", "obj_bot", "obj_station",
+    // 8 Modular 4x4 Bay Machines
+    "mod_panneau", "mod_batterie", "mod_fonderie", "mod_fablab",
+    "mod_reacteur", "mod_radiateur", "mod_calculateur", "mod_bouclier"
+  ];
+  const ASSET_EXTS_BG = [".jpg", ".jpeg", ".png", ".webp"];
+  const ASSET_EXTS_SPRITE = [".png", ".webp", ".jpg", ".jpeg"];
+  const ASSETS = {};
+
+  function loadAsset(key, extIdx) {
+    const isSprite = key.startsWith("obj_") || key.startsWith("mod_");
+    const exts = isSprite ? ASSET_EXTS_SPRITE : ASSET_EXTS_BG;
+    if (extIdx >= exts.length) return;
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = function () {
+      if (img.naturalWidth > 0) ASSETS[key] = img;
+    };
+    img.onerror = function () {
+      loadAsset(key, extIdx + 1);
+    };
+    img.src = key + exts[extIdx];
+  }
+  ASSET_KEYS.forEach((k) => loadAsset(k, 0));
+
+  function getLoadedAssetInfo() {
+    const loaded = ASSET_KEYS.filter((k) => !!ASSETS[k]);
+    return { loaded, total: ASSET_KEYS.length };
+  }
+
+  function hasImg(key) {
+    return !!(ASSETS[key] && ASSETS[key].naturalWidth > 0);
+  }
+
+  function drawCoverImage(ctx, img, x, y, w, h, alignY, extraScale, offsetY) {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return false;
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    const scale = Math.max(w / iw, h / ih) * (extraScale || 1);
+    const dw = iw * scale, dh = ih * scale;
+    const dx = x + (w - dw) * 0.5;
+    const dy = y + (h - dh) * (alignY != null ? alignY : 0.5) + (offsetY || 0);
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return true;
+  }
+
+  function drawSpriteCentered(ctx, img, cx, cy, maxW, maxH, rot, flipX) {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return false;
+    const scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (rot) ctx.rotate(rot);
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+    ctx.restore();
+    return true;
+  }
+
+  const ROOM_TEX_CROPS = {
+    solar:   { sx: 0.02, sy: 0.02, sw: 0.48, sh: 0.30 },
+    radar:   { sx: 0.50, sy: 0.02, sw: 0.48, sh: 0.30 },
+    thermal: { sx: 0.02, sy: 0.35, sw: 0.48, sh: 0.30 },
+    core:    { sx: 0.50, sy: 0.35, sw: 0.48, sh: 0.30 },
+    archive: { sx: 0.02, sy: 0.67, sw: 0.48, sh: 0.30 },
+    bay:     { sx: 0.50, sy: 0.67, sw: 0.48, sh: 0.30 }
+  };
 
   // Persistent animation state
   let animTime = 0;
@@ -13,7 +92,7 @@ R09.Render = (function () {
   let shutterOpenAnim = 0;
   let airlockAnim = 0;
   let radarDishAngle = 0;
-  let hitRegions = []; // Rebuilt every frame for pixel-accurate touch hit-testing
+  let hitRegions = [];
 
   // Procedural deterministic stars
   const STARS = [];
@@ -32,23 +111,20 @@ R09.Render = (function () {
     });
   }
 
-  // Particle system (sparks, floating numbers, frost, heat embers, laser beams, exterior drones)
+  // Particle & FX systems
   const particles = [];
   const floatTexts = [];
   const lasers = [];
-  const extDrones = []; // Visual drones flying out of/into the cutaway airlock
+  const extDrones = [];
 
-  // Resident little maintenance bot ("BIP-0") patrolling the cutaway corridors
   const bot = {
-    x: 0.5, y: 0.5, // Normalized inside station hull
+    x: 0.5, y: 0.5,
     targetRoom: "core",
     timer: 2.5,
     facing: 1,
     weldTimer: 0
   };
 
-  // Room layout in normalized station hull coordinates (0..1 x 0..1)
-  // 3 decks x 2 columns with central ladder shaft (x: 0.46..0.54)
   const ROOM_LAYOUT = {
     solar:   { x: 0.03, y: 0.05, w: 0.43, h: 0.28 },
     radar:   { x: 0.54, y: 0.05, w: 0.43, h: 0.28 },
@@ -184,7 +260,7 @@ R09.Render = (function () {
       d.y += d.vy * dt;
       if (Math.random() < 0.45) {
         particles.push({
-          x: d.x - (d.returning ? -4 : 4), y: d.y + 1,
+          x: d.x - (d.returning ? -6 : 6), y: d.y + 1,
           vx: (Math.random() - 0.5) * 10, vy: (Math.random() - 0.5) * 10,
           life: 0.35, maxLife: 0.35, r: 1.5, color: "#79bfd9", gravity: 0
         });
@@ -229,85 +305,155 @@ R09.Render = (function () {
   }
 
   // ========================================================================
-  // SHARED LIVING ORBITAL SPACE BACKGROUND
+  // SHARED LIVING ORBITAL SPACE BACKGROUND (Painted Day/Eclipse Crossfade)
   // ========================================================================
   function drawSpaceBackdrop(ctx, w, h, state, orbit, showPlanet) {
-    // Deep space gradient tinted slightly by orbital daylight vs eclipse
     const sun = orbit.sunFactor;
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, sun > 0.5 ? "#0b1118" : "#05070b");
-    bgGrad.addColorStop(0.6, sun > 0.5 ? "#0d1620" : "#070a10");
-    bgGrad.addColorStop(1, sun > 0.5 ? "#131c26" : "#080b12");
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, w, h);
+    const altDrop = showPlanet ? Math.max(0, (420 - state.altitude) * 0.22) : 0;
+    let usedIllustratedBg = false;
 
-    // Subtle Sunlight glow from upper-left during daylight
-    if (sun > 0.02) {
-      const sg = ctx.createRadialGradient(w * 0.08, h * 0.14, 10, w * 0.15, h * 0.18, w * 0.95);
-      sg.addColorStop(0, `rgba(240, 182, 86, ${0.14 * sun})`);
-      sg.addColorStop(0.45, `rgba(232, 163, 61, ${0.04 * sun})`);
-      sg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = sg;
+    if (showPlanet && (hasImg("bg_day") || hasImg("bg_eclipse"))) {
+      usedIllustratedBg = true;
+      ctx.fillStyle = "#05070b";
+      ctx.fillRect(0, 0, w, h);
+
+      const scale = 1.03;
+      const shiftY = -altDrop * 0.55;
+
+      if (hasImg("bg_eclipse") && hasImg("bg_day")) {
+        drawCoverImage(ctx, ASSETS.bg_eclipse, 0, 0, w, h, 1.0, scale, shiftY);
+        if (sun > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = sun;
+          drawCoverImage(ctx, ASSETS.bg_day, 0, 0, w, h, 1.0, scale, shiftY);
+          ctx.restore();
+        }
+      } else if (hasImg("bg_day")) {
+        drawCoverImage(ctx, ASSETS.bg_day, 0, 0, w, h, 1.0, scale, shiftY);
+        if (sun < 0.99) {
+          ctx.fillStyle = `rgba(4, 7, 14, ${(1 - sun) * 0.58})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+      } else {
+        drawCoverImage(ctx, ASSETS.bg_eclipse, 0, 0, w, h, 1.0, scale, shiftY);
+        if (sun > 0.02) {
+          const sg = ctx.createRadialGradient(w * 0.08, h * 0.12, 10, w * 0.15, h * 0.18, w * 0.95);
+          sg.addColorStop(0, `rgba(240, 182, 86, ${0.22 * sun})`);
+          sg.addColorStop(0.5, `rgba(232, 163, 61, ${0.06 * sun})`);
+          sg.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = sg;
+          ctx.fillRect(0, 0, w, h);
+        }
+      }
+
+      // Animated subtle twinkling stars over the painted space
+      STARS.forEach((st, idx) => {
+        if (idx % 2 === 1 || st.y > 0.78) return;
+        const alpha = (0.18 + 0.34 * (1 - sun * 0.5)) * (0.5 + 0.5 * Math.sin(animTime * st.tw + st.x * 30));
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = st.hue;
+        ctx.beginPath();
+        ctx.arc(st.x * w, st.y * h, st.r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+
+      const vig = ctx.createLinearGradient(0, 0, 0, h);
+      vig.addColorStop(0, "rgba(4, 6, 10, 0.42)");
+      vig.addColorStop(0.16, "rgba(4, 6, 10, 0.05)");
+      vig.addColorStop(0.75, "rgba(4, 6, 10, 0.0)");
+      vig.addColorStop(1, "rgba(4, 6, 10, 0.45)");
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, w, h);
+    } else if (!showPlanet && hasImg("bg_orbit")) {
+      usedIllustratedBg = true;
+      ctx.fillStyle = "#04060a";
+      ctx.fillRect(0, 0, w, h);
+      const breathe = 1.025 + 0.015 * Math.sin(animTime * 0.18);
+      drawCoverImage(ctx, ASSETS.bg_orbit, 0, 0, w, h, 0.5, breathe, 0);
+
+      STARS.forEach((st, idx) => {
+        if (idx % 3 !== 0) return;
+        const alpha = 0.25 * (0.5 + 0.5 * Math.sin(animTime * st.tw + st.y * 25));
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = st.hue;
+        ctx.beginPath();
+        ctx.arc(st.x * w, st.y * h, st.r * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(4, 7, 12, 0.22)";
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Twinkling starfield (brighter during eclipse)
-    STARS.forEach((st) => {
-      const alpha = (0.35 + 0.55 * (1 - sun * 0.45)) * (0.65 + 0.35 * Math.sin(animTime * st.tw + st.x * 30));
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = st.hue;
-      ctx.beginPath();
-      ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.globalAlpha = 1;
+    if (!usedIllustratedBg) {
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, sun > 0.5 ? "#0b1118" : "#05070b");
+      bgGrad.addColorStop(0.6, sun > 0.5 ? "#0d1620" : "#070a10");
+      bgGrad.addColorStop(1, sun > 0.5 ? "#131c26" : "#080b12");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
 
-    // Giant curving planetary limb at bottom of viewport
-    if (showPlanet) {
-      const px = w * 0.5;
-      const altDrop = Math.max(0, (420 - state.altitude) * 0.35);
-      const py = h * 1.48 - altDrop;
-      const pr = w * 1.15;
-
-      // Outer atmosphere halo
-      const atm = ctx.createRadialGradient(px, py, pr - 16, px, py, pr + 46);
-      atm.addColorStop(0, sun > 0.3 ? `rgba(110, 178, 224, ${0.28 * sun + 0.06})` : "rgba(58, 96, 138, 0.14)");
-      atm.addColorStop(0.35, sun > 0.3 ? `rgba(232, 163, 61, ${0.14 * sun})` : "rgba(32, 52, 76, 0.06)");
-      atm.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = atm;
-      ctx.beginPath();
-      ctx.arc(px, py, pr + 46, Math.PI * 1.05, Math.PI * 1.95);
-      ctx.fill();
-
-      // Planet disc with daylight terminator shift
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(px, py, pr, 0, Math.PI * 2);
-      const pGrad = ctx.createLinearGradient(px - w * 0.6, py - pr, px + w * 0.6, py - pr + 130);
-      if (sun > 0.3) {
-        pGrad.addColorStop(0, "#315b7c");
-        pGrad.addColorStop(0.5, "#193147");
-        pGrad.addColorStop(1, "#0b141e");
-      } else {
-        pGrad.addColorStop(0, "#152333");
-        pGrad.addColorStop(0.6, "#0b131d");
-        pGrad.addColorStop(1, "#06090e");
+      if (sun > 0.02) {
+        const sg = ctx.createRadialGradient(w * 0.08, h * 0.14, 10, w * 0.15, h * 0.18, w * 0.95);
+        sg.addColorStop(0, `rgba(240, 182, 86, ${0.14 * sun})`);
+        sg.addColorStop(0.45, `rgba(232, 163, 61, ${0.04 * sun})`);
+        sg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(0, 0, w, h);
       }
-      ctx.fillStyle = pGrad;
-      ctx.fill();
 
-      // Crisp sunlit horizon rim line
-      ctx.strokeStyle = sun > 0.3
-        ? `rgba(170, 218, 248, ${0.55 * sun + 0.15})`
-        : "rgba(92, 140, 180, 0.25)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.restore();
+      STARS.forEach((st) => {
+        const alpha = (0.35 + 0.55 * (1 - sun * 0.45)) * (0.65 + 0.35 * Math.sin(animTime * st.tw + st.x * 30));
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = st.hue;
+        ctx.beginPath();
+        ctx.arc(st.x * w, st.y * h, st.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+
+      if (showPlanet) {
+        const px = w * 0.5;
+        const pAltDrop = Math.max(0, (420 - state.altitude) * 0.35);
+        const py = h * 1.48 - pAltDrop;
+        const pr = w * 1.15;
+
+        const atm = ctx.createRadialGradient(px, py, pr - 16, px, py, pr + 46);
+        atm.addColorStop(0, sun > 0.3 ? `rgba(110, 178, 224, ${0.28 * sun + 0.06})` : "rgba(58, 96, 138, 0.14)");
+        atm.addColorStop(0.35, sun > 0.3 ? `rgba(232, 163, 61, ${0.14 * sun})` : "rgba(32, 52, 76, 0.06)");
+        atm.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = atm;
+        ctx.beginPath();
+        ctx.arc(px, py, pr + 46, Math.PI * 1.05, Math.PI * 1.95);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        const pGrad = ctx.createLinearGradient(px - w * 0.6, py - pr, px + w * 0.6, py - pr + 130);
+        if (sun > 0.3) {
+          pGrad.addColorStop(0, "#315b7c");
+          pGrad.addColorStop(0.5, "#193147");
+          pGrad.addColorStop(1, "#0b141e");
+        } else {
+          pGrad.addColorStop(0, "#152333");
+          pGrad.addColorStop(0.6, "#0b131d");
+          pGrad.addColorStop(1, "#06090e");
+        }
+        ctx.fillStyle = pGrad;
+        ctx.fill();
+        ctx.strokeStyle = sun > 0.3
+          ? `rgba(170, 218, 248, ${0.55 * sun + 0.15})`
+          : "rgba(92, 140, 180, 0.25)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
-    // Active Solar Flare radiation wash
     if (state.crisis && state.crisis.id === "solar_flare" && state.crisis.phase === "active") {
-      const pulse = 0.14 + 0.08 * Math.sin(animTime * 6);
+      const pulse = 0.16 + 0.09 * Math.sin(animTime * 6);
       const fg = ctx.createLinearGradient(0, 0, w, h * 0.65);
       fg.addColorStop(0, `rgba(244, 152, 48, ${pulse})`);
       fg.addColorStop(0.5, `rgba(224, 82, 64, ${pulse * 0.5})`);
@@ -318,45 +464,39 @@ R09.Render = (function () {
   }
 
   // ========================================================================
-  // VIEW 1: LIVING 2D CUTAWAY STATION (Fallout Shelter / Barotrauma style)
+  // VIEW 1: LIVING 2D CUTAWAY STATION (Painted Rooms + Live Dynamic FX)
   // ========================================================================
   function drawStationView(ctx, w, h, state, orbit, rates, selectedId, dt) {
     drawSpaceBackdrop(ctx, w, h, state, orbit, true);
 
-    // Subtle zero-g micro-bobbing of the entire station
     const bobY = Math.sin(animTime * 0.85) * 2.5;
     const topSafe = state.crisis ? 168 : 122;
     const botSafe = 122;
     const availH = Math.max(250, h - topSafe - botSafe);
 
-    const hullW = Math.min(w - 34, 385);
-    const hullH = Math.min(availH - 72, 345);
+    const hullW = Math.min(w - 26, 400);
+    const hullH = Math.min(availH - 68, 355);
     const hullX = (w - hullW) * 0.5;
-    const hullY = topSafe + 42 + (availH - 72 - hullH) * 0.45 + bobY;
+    const hullY = topSafe + 40 + (availH - 68 - hullH) * 0.45 + bobY;
     lastHullRect = { x: hullX, y: hullY, w: hullW, h: hullH };
 
-    // Smoothly animate solar wings & airlock
     const wantSolar = state.compartments.solar && state.breakers.solarShutters ? 1 : 0;
     shutterOpenAnim += (wantSolar - shutterOpenAnim) * Math.min(1, dt * 4.5);
     airlockAnim = Math.max(0, airlockAnim - dt * 0.7);
     if (state.compartments.radar) radarDishAngle = Math.sin(animTime * 0.75) * 0.65;
     flywheelAngle += R09.Engine.getFlywheelVel() * dt + (state.compartments.core ? dt * 1.4 : 0);
 
-    // 1. EXTERIOR HARDWARE: Twin Solar Wings on Top Mast
+    // 1. EXTERIOR HARDWARE
     drawExteriorSolarWings(ctx, hullX, hullY, hullW, state, orbit);
-
-    // 2. EXTERIOR HARDWARE: Rotating Radar Dish (Top-Right Roof)
     drawExteriorRadarDish(ctx, hullX + hullW * 0.78, hullY, state);
-
-    // 3. EXTERIOR HARDWARE: Act IV Final Protocol Megastructure (Belly Gantry)
     if (state.act >= 4) {
       drawAct4Megastructure(ctx, hullX + hullW * 0.5, hullY + hullH, hullW, state, selectedId);
     }
 
-    // 4. EXTERIOR EM DEFLECTOR SHIELD BUBBLE (when active)
+    // EM Deflector Bubble
     if (state.breakers.deflector && rates.bayStats.agg.deflectorCount > 0 && state.res.energy > 1) {
       ctx.save();
-      ctx.strokeStyle = `rgba(121, 191, 217, ${0.32 + 0.12 * Math.sin(animTime * 4)})`;
+      ctx.strokeStyle = `rgba(121, 191, 217, ${0.34 + 0.14 * Math.sin(animTime * 4)})`;
       ctx.lineWidth = 2.5;
       ctx.setLineDash([12, 6]);
       roundRect(ctx, hullX - 16, hullY - 16, hullW + 32, hullH + 32, 26);
@@ -364,35 +504,42 @@ R09.Render = (function () {
       ctx.restore();
     }
 
-    // 5. MAIN CUTAWAY ARMORED HULL SHELL
+    // 2. MAIN CUTAWAY ARMORED HULL SHELL
     ctx.save();
-    // Outer drop shadow against space
-    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-    ctx.shadowBlur = 24;
+    ctx.shadowColor = "rgba(0, 0, 0, 0.88)";
+    ctx.shadowBlur = 26;
     roundRect(ctx, hullX - 7, hullY - 7, hullW + 14, hullH + 14, 15);
     const hullGrad = ctx.createLinearGradient(hullX, hullY - 7, hullX, hullY + hullH + 7);
-    hullGrad.addColorStop(0, orbit.sunFactor > 0.35 ? "#4a5359" : "#2b3238");
+    hullGrad.addColorStop(0, orbit.sunFactor > 0.35 ? "#525c62" : "#2b3238");
     hullGrad.addColorStop(0.18, "#293036");
-    hullGrad.addColorStop(0.85, "#1b2024");
-    hullGrad.addColorStop(1, "#121619");
+    hullGrad.addColorStop(0.85, "#1a1f23");
+    hullGrad.addColorStop(1, "#111518");
     ctx.fillStyle = hullGrad;
     ctx.fill();
     ctx.shadowBlur = 0;
 
-    // Hull edge highlight (warm sunlit rim in daylight, cool steel in eclipse)
     ctx.strokeStyle = orbit.sunFactor > 0.35
-      ? `rgba(240, 194, 120, ${0.55 * orbit.sunFactor + 0.15})`
+      ? `rgba(240, 194, 120, ${0.58 * orbit.sunFactor + 0.15})`
       : "rgba(116, 142, 160, 0.35)";
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
     // Inner recessed bulkhead cavern
     roundRect(ctx, hullX, hullY, hullW, hullH, 9);
-    ctx.fillStyle = "#0e1215";
-    ctx.fill();
+    if (hasImg("hull_tex")) {
+      ctx.save();
+      ctx.clip();
+      drawCoverImage(ctx, ASSETS.hull_tex, hullX, hullY, hullW, hullH, 0.5, 1.0, 0);
+      ctx.fillStyle = "rgba(10, 13, 16, 0.72)";
+      ctx.fillRect(hullX, hullY, hullW, hullH);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#0e1215";
+      ctx.fill();
+    }
 
-    // Rivets along outer hull frame
-    ctx.fillStyle = "rgba(255, 250, 235, 0.18)";
+    // Outer rivets
+    ctx.fillStyle = "rgba(255, 250, 235, 0.2)";
     for (let rx = hullX + 12; rx < hullX + hullW - 8; rx += 22) {
       ctx.fillRect(rx, hullY - 4.5, 2.2, 2.2);
       ctx.fillRect(rx, hullY + hullH + 2.5, 2.2, 2.2);
@@ -401,18 +548,18 @@ R09.Render = (function () {
     // Steel floor beams between decks
     [0.345, 0.655].forEach((fy) => {
       const y = hullY + hullH * fy;
-      ctx.fillStyle = "#22282d";
+      ctx.fillStyle = "#20262b";
       ctx.fillRect(hullX + 2, y - 4, hullW - 4, 8);
-      ctx.fillStyle = "#363f46";
+      ctx.fillStyle = "#3a444b";
       ctx.fillRect(hullX + 2, y - 4, hullW - 4, 1.5);
     });
 
     // Central Vertical Access Ladder Shaft
     const shaftX = hullX + hullW * 0.465;
     const shaftW = hullW * 0.07;
-    ctx.fillStyle = "#12171b";
+    ctx.fillStyle = "#101519";
     ctx.fillRect(shaftX, hullY + 8, shaftW, hullH - 16);
-    ctx.strokeStyle = "#48545c";
+    ctx.strokeStyle = "#4c5961";
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(shaftX + 5, hullY + 12); ctx.lineTo(shaftX + 5, hullY + hullH - 12);
@@ -422,10 +569,10 @@ R09.Render = (function () {
     }
     ctx.stroke();
 
-    // 6. POWER & THERMAL CONDUIT CABLES RUNNING ALONG THE SPINE
+    // 3. LIVE POWER & THERMAL CONDUITS
     drawSpineConduits(ctx, hullX, hullY, hullW, hullH, state, rates);
 
-    // 7. RENDER ALL 6 CUTAWAY ROOMS
+    // 4. ALL 6 CUTAWAY ROOMS
     D.COMPARTMENTS.forEach((comp) => {
       const rl = ROOM_LAYOUT[comp.id];
       const rx = hullX + rl.x * hullW;
@@ -436,31 +583,34 @@ R09.Render = (function () {
       hitRegions.push({ kind: "room", id: comp.id, x: rx, y: ry, w: rw, h: rh });
     });
 
-    // 8. RESIDENT MAINTENANCE ROBOT "BIP-0"
+    // 5. MAINTENANCE ROBOT "BIP-0"
     updateAndDrawBot(ctx, hullX, hullY, hullW, hullH, state, dt);
 
-    // 9. EXTERIOR FLYING DRONES (Launching / Docking at Airlock)
+    // 6. EXTERIOR FLYING DRONES
     extDrones.forEach((d) => {
-      ctx.save();
-      ctx.translate(d.x, d.y);
-      ctx.fillStyle = "#e8a33d";
-      ctx.beginPath();
-      ctx.moveTo(7, 0); ctx.lineTo(-5, -4); ctx.lineTo(-3, 0); ctx.lineTo(-5, 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#6fcf7f";
-      ctx.fillRect(-1, -1.5, 3, 3);
-      ctx.restore();
+      if (hasImg("obj_drone")) {
+        drawSpriteCentered(ctx, ASSETS.obj_drone, d.x, d.y, 26, 26, d.returning ? 0.25 : -0.25, !d.returning);
+      } else {
+        ctx.save();
+        ctx.translate(d.x, d.y);
+        ctx.fillStyle = "#e8a33d";
+        ctx.beginPath();
+        ctx.moveTo(7, 0); ctx.lineTo(-5, -4); ctx.lineTo(-3, 0); ctx.lineTo(-5, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#6fcf7f";
+        ctx.fillRect(-1, -1.5, 3, 3);
+        ctx.restore();
+      }
     });
 
-    // 10. TAPPABLE INCOMING MICROMETEORITES (Crisis)
+    // 7. INCOMING MICROMETEORITES (Tappable Crisis)
     if (state.crisis && state.crisis.id === "micrometeors" && state.crisis.phase === "active") {
       const count = state.crisis.meteorsLeft;
       for (let i = 0; i < count; i++) {
         const progress = 1 - Math.max(0, state.crisis.timer / 50);
         const mx = (i % 2 === 0 ? 18 + progress * (hullX - 20) : w - 18 - progress * (hullX - 20));
         const my = topSafe + 24 + i * 74 + Math.sin(animTime * 2 + i) * 6;
-        // Fiery trail
         ctx.save();
         const dir = i % 2 === 0 ? -1 : 1;
         const trGrad = ctx.createLinearGradient(mx, my, mx + dir * 28, my - 12);
@@ -470,19 +620,22 @@ R09.Render = (function () {
         ctx.lineWidth = 4;
         ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + dir * 28, my - 12); ctx.stroke();
 
-        // Glowing rock + tap target reticle
-        ctx.fillStyle = "#b08968";
-        ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fill();
+        if (hasImg("obj_ore")) {
+          drawSpriteCentered(ctx, ASSETS.obj_ore, mx, my, 20, 20, animTime * 2 + i, false);
+        } else {
+          ctx.fillStyle = "#b08968";
+          ctx.beginPath(); ctx.arc(mx, my, 7, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.strokeStyle = "#e05240";
         ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(mx, my, 13 + Math.sin(animTime * 7) * 2, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(mx, my, 14 + Math.sin(animTime * 7) * 2, 0, Math.PI * 2); ctx.stroke();
         ctx.font = "700 8.5px ui-monospace, monospace";
         ctx.fillStyle = "#f8c6bf";
         ctx.textAlign = "center";
-        ctx.fillText("LASER", mx, my + 22);
+        ctx.fillText("LASER", mx, my + 24);
         ctx.restore();
 
-        hitRegions.push({ kind: "meteor", id: i, x: mx - 22, y: my - 22, w: 44, h: 44, cx: mx, cy: my });
+        hitRegions.push({ kind: "meteor", id: i, x: mx - 24, y: my - 24, w: 48, h: 48, cx: mx, cy: my });
       }
     }
 
@@ -494,7 +647,6 @@ R09.Render = (function () {
     const mastX = hullX + hullW * 0.25;
     const mastTop = hullY - 34;
 
-    // Support mast
     ctx.strokeStyle = "#56636c";
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -502,7 +654,6 @@ R09.Render = (function () {
     ctx.lineTo(mastX, mastTop + 8);
     ctx.stroke();
 
-    // Unfolding left & right wing panels
     const maxSpan = hullW * 0.42;
     const span = 18 + shutterOpenAnim * (maxSpan - 18);
     const panelH = 20;
@@ -522,7 +673,6 @@ R09.Render = (function () {
         ctx.lineWidth = 1.4;
         ctx.stroke();
 
-        // Photovoltaic grid lines
         ctx.strokeStyle = orbit.isDay ? "rgba(232,163,61,0.45)" : "rgba(121,191,217,0.22)";
         ctx.lineWidth = 0.8;
         for (let gx = px + 14; gx < px + span - 4; gx += 14) {
@@ -530,14 +680,12 @@ R09.Render = (function () {
         }
         ctx.beginPath(); ctx.moveTo(px + 2, py + panelH * 0.5); ctx.lineTo(px + span - 2, py + panelH * 0.5); ctx.stroke();
 
-        // Moving sunlight glint
         if (orbit.isDay) {
           const glintX = px + ((animTime * 28) % Math.max(10, span));
-          ctx.fillStyle = "rgba(255, 240, 195, 0.22)";
+          ctx.fillStyle = "rgba(255, 240, 195, 0.24)";
           ctx.fillRect(glintX, py + 1, 8, panelH - 2);
         }
       } else {
-        // Folded / Armored shutters closed
         ctx.fillStyle = "#2b3238";
         ctx.fill();
         ctx.strokeStyle = state.compartments.solar ? "#8c6020" : "#3f4a52";
@@ -547,7 +695,6 @@ R09.Render = (function () {
       ctx.restore();
     });
 
-    // Hub joint
     ctx.fillStyle = state.compartments.solar ? "#e8a33d" : "#4b555c";
     ctx.beginPath(); ctx.arc(mastX, py + panelH * 0.5, 4.5, 0, Math.PI * 2); ctx.fill();
 
@@ -561,26 +708,22 @@ R09.Render = (function () {
     const active = !!state.compartments.radar;
     ctx.save();
     ctx.translate(dx, hullY - 7);
-    // Pedestal
     ctx.fillStyle = "#3e4850";
     ctx.fillRect(-4, -12, 8, 12);
 
     ctx.translate(0, -14);
     ctx.rotate(radarDishAngle);
-    // Parabolic dish arc
     ctx.strokeStyle = active ? "#e8a33d" : "#515c63";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(0, -10, 16, Math.PI * 0.22, Math.PI * 0.78);
     ctx.stroke();
-    // Feed horn
     ctx.strokeStyle = active ? "#6fcf7f" : "#515c63";
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, -11); ctx.stroke();
     ctx.fillStyle = active ? "#6fcf7f" : "#515c63";
     ctx.beginPath(); ctx.arc(0, -12, 2.4, 0, Math.PI * 2); ctx.fill();
 
-    // Expanding subtle scan wave when online
     if (active) {
       const p = (animTime * 0.7) % 1;
       ctx.strokeStyle = `rgba(111, 207, 127, ${(1 - p) * 0.55})`;
@@ -601,13 +744,11 @@ R09.Render = (function () {
     const maxStage = Math.max(bStage, rStage, eStage);
 
     ctx.save();
-    // Scaffolding gantry under belly
     ctx.strokeStyle = selectedId === "protocol" ? "#e8a33d" : "#4b555d";
     ctx.lineWidth = 1.8;
     ctx.strokeRect(cx - 56, bottomY + 5, 112, 26);
 
     if (eStage > 0 && eStage >= bStage && eStage >= rStage) {
-      // Echo harmonic mirror ring assembling!
       const rad = 10 + eStage * 4;
       ctx.strokeStyle = "#e8a33d";
       ctx.lineWidth = 2;
@@ -615,7 +756,6 @@ R09.Render = (function () {
       ctx.fillStyle = "rgba(232, 163, 61, 0.35)";
       ctx.beginPath(); ctx.arc(cx, bottomY + 19, rad * 0.5, 0, Math.PI * 2); ctx.fill();
     } else if (rStage > 0 && rStage >= bStage) {
-      // Ion engine bell!
       ctx.fillStyle = "#3a454d";
       ctx.beginPath();
       ctx.moveTo(cx - 14, bottomY + 6);
@@ -634,7 +774,6 @@ R09.Render = (function () {
         ctx.closePath(); ctx.fill();
       }
     } else if (bStage > 0) {
-      // Giant hyper-gain dish!
       ctx.strokeStyle = "#e8a33d";
       ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(cx, bottomY + 2, 26, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
@@ -661,23 +800,20 @@ R09.Render = (function () {
     const cx = hx + hw * 0.5;
     const hasPower = state.res.energy > 1 || rates.energyIn > 0.5;
 
-    // Power conduit bus line along spine
     ctx.save();
-    ctx.strokeStyle = hasPower ? "rgba(232, 163, 61, 0.42)" : "rgba(68, 78, 86, 0.35)";
+    ctx.strokeStyle = hasPower ? "rgba(232, 163, 61, 0.45)" : "rgba(68, 78, 86, 0.35)";
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.moveTo(cx - 3, hy + 18);
     ctx.lineTo(cx - 3, hy + hh - 18);
     ctx.stroke();
 
-    // Animated golden energy pulses travelling along the cable!
     if (hasPower) {
       const pulseY = hy + 18 + ((animTime * 55) % (hh - 36));
       ctx.fillStyle = "#f5be5b";
       ctx.beginPath(); ctx.arc(cx - 3, pulseY, 2.6, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Thermal pipe right alongside it
     const thermalCol = state.breakers.heater ? "#e05240" : state.breakers.cooler ? "#79bfd9" : "rgba(75,88,96,0.35)";
     ctx.strokeStyle = thermalCol;
     ctx.lineWidth = 2;
@@ -698,283 +834,112 @@ R09.Render = (function () {
     const active = !!state.compartments[comp.id];
     const warmOk = state.temp >= comp.minTemp;
     const canRestore = !active && warmOk && R09.Engine.canAfford(comp.cost);
+    const roomImgKey = "room_" + comp.id;
+    const hasRoomArt = hasImg(roomImgKey);
 
     ctx.save();
     roundRect(ctx, x, y, w, h, 5);
     ctx.clip();
 
-    // Room wall background with interior tungsten lighting if active, cold dark metal if frozen
-    const wallGrad = ctx.createLinearGradient(x, y, x, y + h);
-    if (active) {
-      wallGrad.addColorStop(0, "#232a2c");
-      wallGrad.addColorStop(0.65, "#191f22");
-      wallGrad.addColorStop(1, "#121619");
+    // 1. BASE INTERIOR PAINTING (Dedicated painted room -> hull_tex -> procedural gradient)
+    if (hasRoomArt) {
+      drawCoverImage(ctx, ASSETS[roomImgKey], x, y, w, h, 0.5, 1.0, 0);
+      // Darken offline rooms dramatically so turning them ON feels magical!
+      ctx.fillStyle = active ? "rgba(8, 10, 12, 0.14)" : "rgba(6, 12, 20, 0.58)";
+      ctx.fillRect(x, y, w, h);
+    } else if (hasImg("hull_tex")) {
+      const img = ASSETS.hull_tex;
+      const crop = ROOM_TEX_CROPS[comp.id] || ROOM_TEX_CROPS.core;
+      ctx.drawImage(
+        img,
+        crop.sx * img.naturalWidth, crop.sy * img.naturalHeight,
+        crop.sw * img.naturalWidth, crop.sh * img.naturalHeight,
+        x, y, w, h
+      );
+      ctx.fillStyle = active ? "rgba(12, 16, 19, 0.45)" : "rgba(6, 12, 20, 0.72)";
+      ctx.fillRect(x, y, w, h);
     } else {
-      wallGrad.addColorStop(0, "#121a21");
-      wallGrad.addColorStop(1, "#0b1015");
+      const wallGrad = ctx.createLinearGradient(x, y, x, y + h);
+      if (active) {
+        wallGrad.addColorStop(0, "#232a2c");
+        wallGrad.addColorStop(0.65, "#191f22");
+        wallGrad.addColorStop(1, "#121619");
+      } else {
+        wallGrad.addColorStop(0, "#121a21");
+        wallGrad.addColorStop(1, "#0b1015");
+      }
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(x, y, w, h);
     }
-    ctx.fillStyle = wallGrad;
-    ctx.fillRect(x, y, w, h);
 
-    // Subtle interior wall panel ribbing
-    ctx.strokeStyle = "rgba(255,255,255,0.035)";
-    ctx.lineWidth = 1;
-    for (let px = x + 16; px < x + w; px += 20) {
-      ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke();
-    }
-
-    // Warm overhead tungsten light cone when active!
+    // 2. DYNAMIC OVERHEAD LIGHTING
     if (active) {
-      const lg = ctx.createRadialGradient(x + w * 0.5, y + 4, 4, x + w * 0.5, y + h * 0.5, w * 0.72);
-      lg.addColorStop(0, "rgba(238, 178, 86, 0.22)");
-      lg.addColorStop(0.6, "rgba(232, 163, 61, 0.06)");
+      const lg = ctx.createRadialGradient(x + w * 0.5, y + 4, 4, x + w * 0.5, y + h * 0.5, w * 0.76);
+      lg.addColorStop(0, "rgba(244, 188, 92, 0.24)");
+      lg.addColorStop(0.55, "rgba(232, 163, 61, 0.07)");
       lg.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = lg;
       ctx.fillRect(x, y, w, h);
-      // Ceiling lamp fixture
       ctx.fillStyle = "#f4cb80";
-      ctx.fillRect(x + w * 0.5 - 10, y + 1, 20, 3);
+      ctx.fillRect(x + w * 0.5 - 10, y + 1, 20, 2.5);
     } else {
-      // Dim blinking red emergency lamp
-      const blink = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(animTime * 2.6 + comp.order));
+      const blink = 0.25 + 0.4 * (0.5 + 0.5 * Math.sin(animTime * 2.6 + comp.order));
       ctx.fillStyle = `rgba(224, 82, 64, ${blink})`;
       ctx.fillRect(x + w * 0.5 - 5, y + 1, 10, 2.5);
     }
 
-    // Floor grating strip
-    ctx.fillStyle = "#1d2328";
-    ctx.fillRect(x, y + h - 9, w, 9);
-    ctx.fillStyle = "rgba(255,255,255,0.08)";
-    for (let gx = x + 4; gx < x + w - 4; gx += 9) {
-      ctx.fillRect(gx, y + h - 7, 5, 2);
+    // 3. LIVE ANIMATED OVERLAYS (Carefully aligned to painted room art OR full procedural fallback)
+    if (hasRoomArt) {
+      drawRoomArtLiveOverlays(ctx, comp, x, y, w, h, state, orbit, active);
+    } else {
+      drawRoomProceduralMachinery(ctx, comp, x, y, w, h, state, orbit, active);
     }
 
-    // ---- ROOM-SPECIFIC LIVING MACHINERY ----
-    if (comp.id === "solar") {
-      // Armored porthole window showing space / daylight shaft
-      ctx.fillStyle = orbit.isDay ? "#274763" : "#070b10";
-      roundRect(ctx, x + 10, y + 14, 34, 22, 4); ctx.fill();
-      ctx.strokeStyle = "#48555e"; ctx.lineWidth = 1.6; ctx.stroke();
-      if (orbit.isDay && active) {
-        ctx.fillStyle = "rgba(248, 204, 114, 0.14)";
-        ctx.beginPath();
-        ctx.moveTo(x + 12, y + 36); ctx.lineTo(x + 42, y + 36);
-        ctx.lineTo(x + 62, y + h - 9); ctx.lineTo(x + 18, y + h - 9);
-        ctx.closePath(); ctx.fill();
-      }
-      // Power relay bus cabinet
-      ctx.fillStyle = "#262e34";
-      ctx.fillRect(x + w - 46, y + 20, 36, h - 29);
-      ctx.strokeStyle = active ? "#e8a33d" : "#3a454d"; ctx.lineWidth = 1.1;
-      ctx.strokeRect(x + w - 46, y + 20, 36, h - 29);
-      // Animated charge bars
-      for (let b = 0; b < 4; b++) {
-        const lit = active && orbit.isDay && state.breakers.solarShutters;
-        ctx.fillStyle = lit ? "#e8a33d" : "#2e373d";
-        ctx.fillRect(x + w - 41 + b * 7, y + 28, 4.5, 16);
-      }
-    } else if (comp.id === "radar") {
-      // Back wall CRT Radar Console
-      ctx.fillStyle = "#08100c";
-      ctx.fillRect(x + 10, y + 16, 36, 26);
-      ctx.strokeStyle = active ? "#6fcf7f" : "#3b474f"; ctx.lineWidth = 1.2;
-      ctx.strokeRect(x + 10, y + 16, 36, 26);
-      if (active) {
-        ctx.strokeStyle = "rgba(111,207,127,0.45)";
-        ctx.beginPath(); ctx.arc(x + 28, y + 29, 9, 0, Math.PI * 2); ctx.stroke();
-        const a = animTime * 2.2;
-        ctx.beginPath(); ctx.moveTo(x + 28, y + 29); ctx.lineTo(x + 28 + Math.cos(a) * 9, y + 29 + Math.sin(a) * 9); ctx.stroke();
-      }
-      // Physical docked drones resting on cradles!
-      const freeDrones = R09.Engine.getFreeDrones();
-      for (let d = 0; d < state.drones.count; d++) {
-        const dx = x + 58 + d * 24;
-        const dy = y + h - 22;
-        // Cradle frame
-        ctx.strokeStyle = "#48545c"; ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.moveTo(dx - 8, dy + 11); ctx.lineTo(dx + 8, dy + 11); ctx.stroke();
-        if (d < freeDrones && active) {
-          ctx.fillStyle = "#e8a33d";
-          roundRect(ctx, dx - 7, dy - 3, 14, 9, 3); ctx.fill();
-          ctx.fillStyle = "#6fcf7f";
-          ctx.fillRect(dx + 2, dy, 3, 3);
-        }
-      }
-      // Right-wall Airlock Hatch with hazard chevrons
-      const doorGap = airlockAnim * 12;
-      ctx.fillStyle = "#323c42";
-      ctx.fillRect(x + w - 10, y + 18, 10, (h - 28) * 0.5 - doorGap * 0.5);
-      ctx.fillRect(x + w - 10, y + 18 + (h - 28) * 0.5 + doorGap * 0.5, 10, (h - 28) * 0.5 - doorGap * 0.5);
-      ctx.fillStyle = "#e8a33d";
-      ctx.fillRect(x + w - 12, y + 16, 2, h - 26);
-    } else if (comp.id === "thermal") {
-      // 3 Glowing Resistive Heating Coils!
-      const heating = state.breakers.heater;
-      const cooling = state.breakers.cooler && active;
-      for (let c = 0; c < 3; c++) {
-        const cx = x + 16 + c * 17;
-        ctx.fillStyle = heating ? "#e86a2c" : "#2c343a";
-        roundRect(ctx, cx, y + 20, 9, h - 34, 4); ctx.fill();
-        if (heating) {
-          ctx.fillStyle = `rgba(255, 200, 90, ${0.55 + 0.35 * Math.sin(animTime * 6 + c)})`;
-          ctx.fillRect(cx + 2.5, y + 23, 4, h - 40);
-        }
-      }
-      // Cryo Radiator Turbine Fan on the right
-      const fx = x + w - 30, fy = y + h * 0.52;
-      ctx.fillStyle = "#161c20";
-      ctx.beginPath(); ctx.arc(fx, fy, 17, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = cooling ? "#79bfd9" : "#445058"; ctx.lineWidth = 1.6; ctx.stroke();
-      ctx.save();
-      ctx.translate(fx, fy);
-      ctx.rotate(cooling ? animTime * 8 : active ? animTime * 0.8 : 0);
-      ctx.strokeStyle = cooling ? "#9ad8f0" : "#56636b";
-      ctx.lineWidth = 2.6;
-      for (let b = 0; b < 4; b++) {
-        ctx.rotate(Math.PI * 0.5);
-        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(12, 0); ctx.stroke();
-      }
-      ctx.restore();
-    } else if (comp.id === "core") {
-      // Auxiliary Core Glowing Containment Cylinder
-      const cx = x + 32, cy = y + h * 0.5;
-      ctx.fillStyle = "#151b1f";
-      roundRect(ctx, cx - 18, y + 16, 36, h - 28, 6); ctx.fill();
-      ctx.strokeStyle = active ? "#e8a33d" : "#404c54"; ctx.lineWidth = 1.6; ctx.stroke();
-      if (active) {
-        const pulse = 0.65 + 0.35 * Math.sin(animTime * 3.2);
-        const cg = ctx.createRadialGradient(cx, cy, 2, cx, cy, 18);
-        cg.addColorStop(0, `rgba(255, 226, 150, ${pulse})`);
-        cg.addColorStop(0.5, `rgba(232, 163, 61, ${0.55 * pulse})`);
-        cg.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = cg;
-        ctx.fillRect(cx - 17, y + 18, 34, h - 32);
-      }
-      // Physical Spoked Brass Hand-Crank Flywheel!
-      const fx = x + w - 34, fy = y + h * 0.52;
-      ctx.save();
-      ctx.translate(fx, fy);
-      ctx.rotate(flywheelAngle);
-      ctx.strokeStyle = "#e8a33d";
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.stroke();
-      ctx.lineWidth = 2;
-      for (let s = 0; s < 4; s++) {
-        ctx.rotate(Math.PI * 0.5);
-        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(17, 0); ctx.stroke();
-      }
-      ctx.fillStyle = "#f4cb78";
-      ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(13, 0, 3.2, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    } else if (comp.id === "archive") {
-      // Cassette-Futurism Spinning Magnetic Tape Reels!
-      [x + 26, x + 64].forEach((rx, idx) => {
-        const ry = y + 32;
-        ctx.fillStyle = "#171d21";
-        ctx.fillRect(rx - 15, y + 15, 30, h - 26);
-        ctx.strokeStyle = active ? "#6fcf7f" : "#3a454d"; ctx.lineWidth = 1.1;
-        ctx.strokeRect(rx - 15, y + 15, 30, h - 26);
-
-        ctx.save();
-        ctx.translate(rx, ry);
-        ctx.rotate(active ? animTime * (1.8 + idx * 0.5) : 0);
-        ctx.strokeStyle = active ? "#d6cfc0" : "#4b555c";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.stroke();
-        for (let k = 0; k < 3; k++) {
-          ctx.rotate((Math.PI * 2) / 3);
-          ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(9, 0); ctx.stroke();
-        }
-        ctx.restore();
-      });
-      // 12 live tape LEDs reflecting actual log progress
-      const ledStartX = x + w - 42;
-      D.LOGS.forEach((l, i) => {
-        const st = state.logs[l.id];
-        const col = Math.floor(i / 4);
-        const row = i % 4;
-        ctx.fillStyle = st && st.decrypted ? "#6fcf7f"
-          : st && st.discovered ? (Math.sin(animTime * 4 + i) > 0 ? "#e8a33d" : "#6b4a16")
-          : "#252c31";
-        ctx.fillRect(ledStartX + col * 11, y + 20 + row * 12, 6, 6);
-      });
-    } else if (comp.id === "bay") {
-      // Live miniature 4x4 Modular Rack built right into the cutaway room!
-      const gridSize = Math.min(w - 26, h - 26);
-      const gx = x + (w - gridSize) * 0.5;
-      const gy = y + (h - gridSize) * 0.5 - 2;
-      const cell = gridSize / 4;
-      for (let i = 0; i < 16; i++) {
-        const r = Math.floor(i / 4), c = i % 4;
-        const cx = gx + c * cell, cy = gy + r * cell;
-        const slot = state.bay[i];
-        ctx.fillStyle = slot ? (slot.damaged ? "#6b231b" : "#222c2a") : "#12171b";
-        ctx.fillRect(cx + 1.5, cy + 1.5, cell - 3, cell - 3);
-        ctx.strokeStyle = active ? "#3f4c52" : "#263036";
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(cx + 1.5, cy + 1.5, cell - 3, cell - 3);
-        if (slot) {
-          const colMap = {
-            panneau: "#e8a33d", batterie: "#6fcf7f", fonderie: "#e87838",
-            fablab: "#dfd9c8", reacteur: "#e05240", radiateur: "#79bfd9",
-            calculateur: "#6fcf7f", bouclier: "#79bfd9"
-          };
-          ctx.fillStyle = colMap[slot.id] || "#e8a33d";
-          ctx.fillRect(cx + 4, cy + 4, cell - 8, cell - 8);
-        }
-      }
-    }
-
-    // ---- FROST & ICE OVERLAY FOR FROZEN / OFFLINE ROOMS ----
+    // 4. FROST & ICE OVERLAY FOR FROZEN / OFFLINE ROOMS
     if (!active) {
-      // Frost intensity fades gently as room temperature approaches minTemp
       const coldness = Math.max(0.18, Math.min(1, (comp.minTemp - state.temp + 18) / 45));
       ctx.fillStyle = `rgba(98, 172, 206, ${0.26 * coldness})`;
       ctx.fillRect(x, y, w, h);
 
-      // Jagged hanging icicles along room ceiling
-      ctx.fillStyle = `rgba(182, 228, 248, ${0.65 * coldness})`;
+      ctx.fillStyle = `rgba(182, 228, 248, ${0.68 * coldness})`;
       for (let ix = x + 8; ix < x + w - 8; ix += 14) {
         const ih = (6 + ((ix * 7) % 11)) * coldness;
         ctx.beginPath();
         ctx.moveTo(ix, y); ctx.lineTo(ix + 7, y); ctx.lineTo(ix + 3.5, y + ih);
         ctx.closePath(); ctx.fill();
       }
-      // Frosted corner triangles
       ctx.fillStyle = `rgba(195, 235, 252, ${0.35 * coldness})`;
       ctx.beginPath(); ctx.moveTo(x, y + h); ctx.lineTo(x + 26 * coldness, y + h); ctx.lineTo(x, y + h - 22 * coldness); ctx.closePath(); ctx.fill();
       ctx.beginPath(); ctx.moveTo(x + w, y + h); ctx.lineTo(x + w - 26 * coldness, y + h); ctx.lineTo(x + w, y + h - 22 * coldness); ctx.closePath(); ctx.fill();
     }
 
-    // ---- COMPACT DIEGETIC ROOM NAMEPLATE ----
-    ctx.fillStyle = "rgba(10, 14, 17, 0.78)";
-    ctx.fillRect(x + 4, y + h - 20, w - 8, 15);
-    ctx.font = "800 9px ui-monospace, monospace";
+    // 5. COMPACT DIEGETIC ROOM NAMEPLATE
+    ctx.fillStyle = "rgba(8, 11, 14, 0.82)";
+    ctx.fillRect(x + 4, y + h - 19, w - 8, 15);
+    ctx.font = "800 8.8px ui-monospace, monospace";
     ctx.textAlign = "left";
-    ctx.fillStyle = active ? "#e5dfd1" : "#8fb3c4";
-    ctx.fillText(comp.name.toUpperCase(), x + 8, y + h - 9.5);
+    ctx.fillStyle = active ? "#ece5d5" : "#8fb3c4";
+    ctx.fillText(comp.name.toUpperCase(), x + 8, y + h - 8.5);
 
-    // Status pill right-aligned inside room
     ctx.textAlign = "right";
     if (active) {
       ctx.fillStyle = "#6fcf7f";
-      ctx.fillText("●", x + w - 7, y + h - 9.5);
+      ctx.fillText("●", x + w - 7, y + h - 8.5);
     } else if (canRestore) {
       const pulse = 0.65 + 0.35 * Math.sin(animTime * 6);
       ctx.fillStyle = `rgba(111, 207, 127, ${pulse})`;
-      ctx.fillText("PRÊT!", x + w - 7, y + h - 9.5);
+      ctx.fillText("PRÊT!", x + w - 7, y + h - 8.5);
     } else if (!warmOk) {
       ctx.fillStyle = "#79bfd9";
-      ctx.fillText(`${comp.minTemp}°`, x + w - 7, y + h - 9.5);
+      ctx.fillText(`${comp.minTemp}°`, x + w - 7, y + h - 8.5);
     } else {
       ctx.fillStyle = "#e8a33d";
-      ctx.fillText(`${comp.cost.energy}Wh`, x + w - 7, y + h - 9.5);
+      ctx.fillText(`${comp.cost.energy}Wh`, x + w - 7, y + h - 8.5);
     }
 
     ctx.restore();
 
-    // Room frame border + pulsing highlight if ready or selected
+    // Room frame border
     ctx.save();
     roundRect(ctx, x, y, w, h, 5);
     if (isSelected) {
@@ -984,11 +949,233 @@ R09.Render = (function () {
       ctx.strokeStyle = `rgba(111, 207, 127, ${0.55 + 0.45 * Math.sin(animTime * 5)})`;
       ctx.lineWidth = 2;
     } else {
-      ctx.strokeStyle = active ? "#3d4a52" : "#293944";
+      ctx.strokeStyle = active ? "#46555e" : "#293944";
       ctx.lineWidth = 1.2;
     }
     ctx.stroke();
     ctx.restore();
+  }
+
+  // Subtle live animations composited cleanly ON TOP of the 6 painted room interiors!
+  function drawRoomArtLiveOverlays(ctx, comp, x, y, w, h, state, orbit, active) {
+    if (comp.id === "solar") {
+      // Warm sunbeam pouring through the left armored porthole during daylight!
+      if (orbit.isDay && active && state.breakers.solarShutters) {
+        const sg = ctx.createRadialGradient(x + w * 0.27, y + h * 0.5, 4, x + w * 0.36, y + h * 0.65, w * 0.55);
+        sg.addColorStop(0, "rgba(255, 214, 130, 0.34)");
+        sg.addColorStop(0.55, "rgba(232, 163, 61, 0.12)");
+        sg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = sg;
+        ctx.fillRect(x, y, w, h);
+      }
+      // Subtle pulsing amber busbar LED on right switchgear
+      if (active) {
+        const p = 0.5 + 0.5 * Math.sin(animTime * 4);
+        ctx.fillStyle = orbit.isDay && state.breakers.solarShutters ? `rgba(232, 163, 61, ${0.55 + 0.45 * p})` : "rgba(121, 191, 217, 0.45)";
+        ctx.beginPath(); ctx.arc(x + w * 0.85, y + h * 0.35, 2.5, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (comp.id === "radar") {
+      // Live docked drones hanging inside the painted mechanical ceiling claws!
+      const freeDrones = R09.Engine.getFreeDrones();
+      for (let d = 0; d < Math.min(state.drones.count, 3); d++) {
+        if (d < freeDrones && active) {
+          const dx = x + w * (0.40 + d * 0.17);
+          const dy = y + h * 0.54 + Math.sin(animTime * 2 + d) * 1.2;
+          if (hasImg("obj_drone")) {
+            drawSpriteCentered(ctx, ASSETS.obj_drone, dx, dy, 24, 24, 0, false);
+          } else {
+            ctx.fillStyle = "#e8a33d";
+            roundRect(ctx, dx - 6, dy - 4, 12, 8, 2); ctx.fill();
+          }
+        }
+      }
+      // Green CRT glow pulse over left radar terminal
+      if (active) {
+        const g = ctx.createRadialGradient(x + w * 0.12, y + h * 0.52, 2, x + w * 0.12, y + h * 0.52, 22);
+        g.addColorStop(0, `rgba(111, 207, 127, ${0.24 + 0.12 * Math.sin(animTime * 3)})`);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x, y, w * 0.35, h);
+      }
+      // Airlock warning flash when launching/docking
+      if (airlockAnim > 0.05) {
+        ctx.fillStyle = `rgba(232, 163, 61, ${airlockAnim * 0.45})`;
+        ctx.fillRect(x + w * 0.76, y + h * 0.35, w * 0.2, h * 0.45);
+      }
+    } else if (comp.id === "thermal") {
+      // Glowing warm orange-red radiance over the 3 left heat exchanger columns when heater is ON!
+      if (state.breakers.heater) {
+        const p = 0.55 + 0.35 * Math.sin(animTime * 5.5);
+        const hg = ctx.createRadialGradient(x + w * 0.26, y + h * 0.52, 4, x + w * 0.26, y + h * 0.52, w * 0.38);
+        hg.addColorStop(0, `rgba(255, 130, 48, ${0.42 * p})`);
+        hg.addColorStop(0.6, `rgba(232, 92, 36, ${0.18 * p})`);
+        hg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = hg;
+        ctx.fillRect(x, y, w * 0.65, h);
+      }
+      // Spinning blue airflow motion over the right circular turbine when cooler is ON!
+      const cooling = state.breakers.cooler && active;
+      if (cooling) {
+        const fx = x + w * 0.76, fy = y + h * 0.50;
+        ctx.save();
+        ctx.translate(fx, fy);
+        ctx.rotate(animTime * 9);
+        ctx.strokeStyle = "rgba(145, 218, 248, 0.55)";
+        ctx.lineWidth = 2.2;
+        for (let b = 0; b < 4; b++) {
+          ctx.rotate(Math.PI * 0.5);
+          ctx.beginPath(); ctx.arc(0, 0, 12, 0, 0.8); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (comp.id === "core") {
+      // Pulsing warm amber reactor glow over the left cylindrical containment core
+      if (active) {
+        const p = 0.6 + 0.4 * Math.sin(animTime * 3.2);
+        const cg = ctx.createRadialGradient(x + w * 0.20, y + h * 0.52, 3, x + w * 0.20, y + h * 0.52, w * 0.34);
+        cg.addColorStop(0, `rgba(255, 224, 140, ${0.42 * p})`);
+        cg.addColorStop(0.55, `rgba(232, 163, 61, ${0.18 * p})`);
+        cg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = cg;
+        ctx.fillRect(x, y, w * 0.55, h);
+      }
+      // Live spinning brass flywheel over the right mechanical gearbox!
+      const fx = x + w * 0.77, fy = y + h * 0.64;
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(flywheelAngle);
+      ctx.strokeStyle = "rgba(232, 163, 61, 0.9)";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.6;
+      for (let s = 0; s < 4; s++) {
+        ctx.rotate(Math.PI * 0.5);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(13, 0); ctx.stroke();
+      }
+      ctx.fillStyle = "#f4cb78";
+      ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (comp.id === "archive") {
+      // Live status LEDs reflecting actual tape progress across the racks
+      D.LOGS.forEach((l, i) => {
+        const st = state.logs[l.id];
+        const col = Math.floor(i / 4);
+        const row = i % 4;
+        const lx = x + w * (0.14 + col * 0.33);
+        const ly = y + h * (0.28 + row * 0.13);
+        ctx.fillStyle = st && st.decrypted ? "#6fcf7f"
+          : st && st.discovered ? (Math.sin(animTime * 4 + i) > 0 ? "#e8a33d" : "#6b4a16")
+          : "rgba(45, 55, 62, 0.6)";
+        ctx.beginPath(); ctx.arc(lx, ly, 2.2, 0, Math.PI * 2); ctx.fill();
+      });
+    } else if (comp.id === "bay") {
+      // Live miniature 4x4 rack mounted right onto the painted central workshop bay wall!
+      const gridSize = Math.min(w * 0.54, h * 0.58);
+      const gx = x + (w - gridSize) * 0.5;
+      const gy = y + h * 0.23;
+      const cell = gridSize / 4;
+      ctx.fillStyle = "rgba(8, 12, 15, 0.72)";
+      roundRect(ctx, gx - 3, gy - 3, gridSize + 6, gridSize + 6, 3);
+      ctx.fill();
+      for (let i = 0; i < 16; i++) {
+        const r = Math.floor(i / 4), c = i % 4;
+        const cx = gx + c * cell, cy = gy + r * cell;
+        const slot = state.bay[i];
+        ctx.fillStyle = slot ? (slot.damaged ? "#6b231b" : "#1d2625") : "rgba(18, 24, 29, 0.75)";
+        ctx.fillRect(cx + 1, cy + 1, cell - 2, cell - 2);
+        if (slot) {
+          const mKey = "mod_" + slot.id;
+          if (hasImg(mKey)) {
+            ctx.drawImage(ASSETS[mKey], cx + 1.5, cy + 1.5, cell - 3, cell - 3);
+          } else {
+            const colMap = {
+              panneau: "#e8a33d", batterie: "#6fcf7f", fonderie: "#e87838",
+              fablab: "#dfd9c8", reacteur: "#e05240", radiateur: "#79bfd9",
+              calculateur: "#6fcf7f", bouclier: "#79bfd9"
+            };
+            ctx.fillStyle = colMap[slot.id] || "#e8a33d";
+            ctx.fillRect(cx + 3, cy + 3, cell - 6, cell - 6);
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback procedural room machinery if room_*.jpg files are not yet uploaded
+  function drawRoomProceduralMachinery(ctx, comp, x, y, w, h, state, orbit, active) {
+    ctx.fillStyle = "#1d2328";
+    ctx.fillRect(x, y + h - 9, w, 9);
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    for (let gx = x + 4; gx < x + w - 4; gx += 9) ctx.fillRect(gx, y + h - 7, 5, 2);
+
+    if (comp.id === "solar") {
+      ctx.fillStyle = orbit.isDay ? "#274763" : "#070b10";
+      roundRect(ctx, x + 10, y + 14, 34, 22, 4); ctx.fill();
+      ctx.strokeStyle = "#48555e"; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.fillStyle = "#262e34";
+      ctx.fillRect(x + w - 46, y + 20, 36, h - 29);
+      ctx.strokeStyle = active ? "#e8a33d" : "#3a454d"; ctx.lineWidth = 1.1;
+      ctx.strokeRect(x + w - 46, y + 20, 36, h - 29);
+      for (let b = 0; b < 4; b++) {
+        const lit = active && orbit.isDay && state.breakers.solarShutters;
+        ctx.fillStyle = lit ? "#e8a33d" : "#2e373d";
+        ctx.fillRect(x + w - 41 + b * 7, y + 28, 4.5, 16);
+      }
+    } else if (comp.id === "radar") {
+      ctx.fillStyle = "#08100c";
+      ctx.fillRect(x + 10, y + 16, 36, 26);
+      ctx.strokeStyle = active ? "#6fcf7f" : "#3b474f"; ctx.lineWidth = 1.2;
+      ctx.strokeRect(x + 10, y + 16, 36, 26);
+      const freeDrones = R09.Engine.getFreeDrones();
+      for (let d = 0; d < state.drones.count; d++) {
+        const dx = x + 58 + d * 24, dy = y + h - 22;
+        if (d < freeDrones && active) {
+          if (hasImg("obj_drone")) drawSpriteCentered(ctx, ASSETS.obj_drone, dx, dy, 20, 20, 0, false);
+          else { ctx.fillStyle = "#e8a33d"; roundRect(ctx, dx - 7, dy - 3, 14, 9, 3); ctx.fill(); }
+        }
+      }
+    } else if (comp.id === "thermal") {
+      const heating = state.breakers.heater;
+      const cooling = state.breakers.cooler && active;
+      for (let c = 0; c < 3; c++) {
+        const cx = x + 16 + c * 17;
+        ctx.fillStyle = heating ? "#e86a2c" : "#2c343a";
+        roundRect(ctx, cx, y + 20, 9, h - 34, 4); ctx.fill();
+      }
+      const fx = x + w - 30, fy = y + h * 0.52;
+      ctx.fillStyle = "#161c20";
+      ctx.beginPath(); ctx.arc(fx, fy, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = cooling ? "#79bfd9" : "#445058"; ctx.lineWidth = 1.6; ctx.stroke();
+    } else if (comp.id === "core") {
+      const cx = x + 32, cy = y + h * 0.5;
+      ctx.fillStyle = "#151b1f";
+      roundRect(ctx, cx - 18, y + 16, 36, h - 28, 6); ctx.fill();
+      ctx.strokeStyle = active ? "#e8a33d" : "#404c54"; ctx.lineWidth = 1.6; ctx.stroke();
+      const fx = x + w - 34, fy = y + h * 0.52;
+      ctx.save(); ctx.translate(fx, fy); ctx.rotate(flywheelAngle);
+      ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, 17, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    } else if (comp.id === "archive") {
+      [x + 26, x + 64].forEach((rx, idx) => {
+        ctx.save(); ctx.translate(rx, y + 32);
+        ctx.rotate(active ? animTime * (1.8 + idx * 0.5) : 0);
+        ctx.strokeStyle = active ? "#d6cfc0" : "#4b555c"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      });
+    } else if (comp.id === "bay") {
+      const gridSize = Math.min(w - 26, h - 26);
+      const gx = x + (w - gridSize) * 0.5, gy = y + (h - gridSize) * 0.5 - 2;
+      const cell = gridSize / 4;
+      for (let i = 0; i < 16; i++) {
+        const r = Math.floor(i / 4), c = i % 4;
+        const cx = gx + c * cell, cy = gy + r * cell;
+        const slot = state.bay[i];
+        ctx.fillStyle = slot ? "#222c2a" : "#12171b";
+        ctx.fillRect(cx + 1.5, cy + 1.5, cell - 3, cell - 3);
+      }
+    }
   }
 
   function updateAndDrawBot(ctx, hx, hy, hw, hh, state, dt) {
@@ -1004,9 +1191,7 @@ R09.Render = (function () {
     const tx = rl.x + rl.w * 0.5;
     const ty = rl.y + rl.h - 0.04;
 
-    // Move smoothly along decks & central ladder shaft
     if (Math.abs(bot.y - ty) > 0.02) {
-      // Go to center shaft first
       if (Math.abs(bot.x - 0.5) > 0.02) {
         const dx = 0.5 - bot.x;
         bot.facing = dx >= 0 ? 1 : -1;
@@ -1025,30 +1210,27 @@ R09.Render = (function () {
 
     const bx = hx + bot.x * hw;
     const by = hy + bot.y * hh;
-    ctx.save();
-    ctx.translate(bx, by);
-    // Tiny tracked utility robot BIP-0
-    ctx.fillStyle = "#2b3238";
-    roundRect(ctx, -6, -4, 12, 5, 2); ctx.fill();
-    ctx.fillStyle = "#d99b38";
-    roundRect(ctx, -5, -12, 10, 8, 2.5); ctx.fill();
-    // Visor eye
-    ctx.fillStyle = "#0b1114";
-    ctx.fillRect(bot.facing > 0 ? 0 : -4, -10, 4, 3);
-    ctx.fillStyle = "#6fcf7f";
-    ctx.fillRect(bot.facing > 0 ? 2 : -3, -9.5, 1.8, 1.8);
-    // Tiny antenna
-    ctx.strokeStyle = "#cfc9b8"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, -16); ctx.stroke();
-    ctx.restore();
+    if (hasImg("obj_bot")) {
+      drawSpriteCentered(ctx, ASSETS.obj_bot, bx, by - 11, 26, 26, 0, bot.facing < 0);
+    } else {
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.fillStyle = "#2b3238"; roundRect(ctx, -6, -4, 12, 5, 2); ctx.fill();
+      ctx.fillStyle = "#d99b38"; roundRect(ctx, -5, -12, 10, 8, 2.5); ctx.fill();
+      ctx.fillStyle = "#0b1114"; ctx.fillRect(bot.facing > 0 ? 0 : -4, -10, 4, 3);
+      ctx.fillStyle = "#6fcf7f"; ctx.fillRect(bot.facing > 0 ? 2 : -3, -9.5, 1.8, 1.8);
+      ctx.strokeStyle = "#cfc9b8"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, -16); ctx.stroke();
+      ctx.restore();
+    }
 
     if (bot.weldTimer > 0 && Math.random() < 0.3) {
-      spawnSparks(bx + bot.facing * 7, by - 7, "#ffdb8c", 2);
+      spawnSparks(bx + bot.facing * 9, by - 9, "#ffdb8c", 2);
     }
   }
 
   // ========================================================================
-  // VIEW 2: FULLSCREEN LIVING ORBITAL SPACE VIEW (Illustrated Objects!)
+  // VIEW 2: FULLSCREEN LIVING ORBITAL SPACE VIEW (Painted HD Sprites!)
   // ========================================================================
   function drawOrbitView(ctx, w, h, state, orbit, selectedTargetId) {
     drawSpaceBackdrop(ctx, w, h, state, orbit, false);
@@ -1060,20 +1242,20 @@ R09.Render = (function () {
     const maxR = Math.min(w * 0.45, (h - topSafe - botSafe) * 0.45);
     const maxRing = R09.Engine.getUnlockedRing();
 
-    // Green Optimal Transfer Window Sector (top)
+    // Optimal Transfer Window Sector
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, maxR, Math.PI * 1.5 - 0.78, Math.PI * 1.5 + 0.78);
     ctx.closePath();
-    ctx.fillStyle = "rgba(111, 207, 127, 0.075)";
+    ctx.fillStyle = "rgba(111, 207, 127, 0.08)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(111, 207, 127, 0.28)";
+    ctx.strokeStyle = "rgba(111, 207, 127, 0.30)";
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = 1.1;
     ctx.stroke();
     ctx.font = "800 9.5px ui-monospace, monospace";
-    ctx.fillStyle = "rgba(111, 207, 127, 0.75)";
+    ctx.fillStyle = "rgba(111, 207, 127, 0.8)";
     ctx.textAlign = "center";
     ctx.fillText("FENÊTRE OPTIMALE (-25% Wh)", cx, cy - maxR - 7);
     ctx.restore();
@@ -1085,7 +1267,7 @@ R09.Render = (function () {
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-      ctx.strokeStyle = open ? "rgba(232, 163, 61, 0.26)" : "rgba(110, 125, 138, 0.14)";
+      ctx.strokeStyle = open ? "rgba(232, 163, 61, 0.28)" : "rgba(110, 125, 138, 0.14)";
       ctx.setLineDash(open ? [2, 4] : [5, 8]);
       ctx.lineWidth = 1.2;
       ctx.stroke();
@@ -1095,7 +1277,7 @@ R09.Render = (function () {
     // Subtle radar sweep
     const sweep = (animTime * 0.55) % (Math.PI * 2);
     ctx.save();
-    ctx.strokeStyle = "rgba(111, 207, 127, 0.28)";
+    ctx.strokeStyle = "rgba(111, 207, 127, 0.26)";
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
@@ -1103,19 +1285,18 @@ R09.Render = (function () {
     ctx.stroke();
     ctx.restore();
 
-    // Center Miniature Illustrated Relais 09!
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.fillStyle = "#2b465c";
-    ctx.fillRect(-16, -3, 32, 6);
-    ctx.strokeStyle = "#e8a33d";
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(-16, -3, 32, 6);
-    ctx.fillStyle = "#cfc9b8";
-    ctx.fillRect(-5, -7, 10, 14);
-    ctx.fillStyle = "#e8a33d";
-    ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    // Center Miniature Relais 09 Sprite!
+    if (hasImg("obj_station")) {
+      drawSpriteCentered(ctx, ASSETS.obj_station, cx, cy, 46, 46, Math.sin(animTime * 0.4) * 0.08, false);
+    } else {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = "#2b465c"; ctx.fillRect(-16, -3, 32, 6);
+      ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.2; ctx.strokeRect(-16, -3, 32, 6);
+      ctx.fillStyle = "#cfc9b8"; ctx.fillRect(-5, -7, 10, 14);
+      ctx.fillStyle = "#e8a33d"; ctx.beginPath(); ctx.arc(0, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
 
     // Illustrated Orbital Targets
     const targets = R09.Engine.getVisibleTargets();
@@ -1125,7 +1306,6 @@ R09.Render = (function () {
       const tx = cx + Math.cos(ts.angle) * rr;
       const ty = cy + Math.sin(ts.angle) * rr;
 
-      // Beacon telemetry stream
       if (ts.beacon) {
         ctx.save();
         ctx.strokeStyle = "rgba(111, 207, 127, 0.35)";
@@ -1140,19 +1320,20 @@ R09.Render = (function () {
         ctx.save();
         ctx.strokeStyle = "#e8a33d";
         ctx.lineWidth = 1.8;
-        ctx.beginPath(); ctx.arc(tx, ty, 19, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(tx, ty, 22, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
 
       drawIllustratedSpaceObject(ctx, t.type, tx, ty, ts.beacon, animTime);
 
-      // Clean compact label
       ctx.font = "800 9.5px ui-monospace, monospace";
       ctx.textAlign = "center";
-      ctx.fillStyle = isSel ? "#fff6df" : ts.beacon ? "#6fcf7f" : "#c7c3b8";
-      ctx.fillText(t.short, tx, ty + 21);
+      ctx.fillStyle = "#06080a";
+      ctx.fillText(t.short, tx + 1, ty + 25);
+      ctx.fillStyle = isSel ? "#fff6df" : ts.beacon ? "#6fcf7f" : "#d5d0c4";
+      ctx.fillText(t.short, tx, ty + 24);
 
-      hitRegions.push({ kind: "target", id: t.id, x: tx - 24, y: ty - 24, w: 48, h: 48 });
+      hitRegions.push({ kind: "target", id: t.id, x: tx - 26, y: ty - 26, w: 52, h: 52 });
     });
 
     // Active Drones Flying Along Curved Intercept Trajectories
@@ -1178,14 +1359,17 @@ R09.Render = (function () {
       const dx = inv * inv * cx + 2 * inv * u * midX + u * u * tx;
       const dy = inv * inv * cy + 2 * inv * u * midY + u * u * ty;
 
-      // Drone craft + glow
-      ctx.fillStyle = "#6fcf7f";
-      ctx.beginPath(); ctx.arc(dx, dy, 4.5, 0, Math.PI * 2); ctx.fill();
+      if (hasImg("obj_drone")) {
+        drawSpriteCentered(ctx, ASSETS.obj_drone, dx, dy, 22, 22, 0, prog > 0.5);
+      } else {
+        ctx.fillStyle = "#6fcf7f";
+        ctx.beginPath(); ctx.arc(dx, dy, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(dx, dy, 8, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(dx, dy, 12, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2); ctx.stroke();
       ctx.font = "800 9px ui-monospace, monospace";
       ctx.fillStyle = "#6fcf7f";
-      ctx.fillText(`D0${m.droneNum}`, dx + 13, dy - 4);
+      ctx.fillText(`D0${m.droneNum}`, dx + 15, dy - 6);
       ctx.restore();
     });
 
@@ -1193,6 +1377,24 @@ R09.Render = (function () {
   }
 
   function drawIllustratedSpaceObject(ctx, type, x, y, hasBeacon, t) {
+    const key = "obj_" + type;
+    if (hasImg(key)) {
+      const rot = (type === "ore" || type === "crystal") ? t * 0.14
+        : (type === "anomaly") ? t * 0.22
+        : (type === "node") ? Math.sin(t * 0.6) * 0.16
+        : Math.sin(t * 0.5 + x) * 0.08;
+      const sz = type === "anomaly" ? 42 : type === "shuttle" || type === "sat" ? 40 : 36;
+      drawSpriteCentered(ctx, ASSETS[key], x, y, sz, sz, rot, false);
+      if (hasBeacon) {
+        const bx = x + Math.cos(t * 2.5) * 18;
+        const by = y + Math.sin(t * 2.5) * 18;
+        ctx.fillStyle = "#6fcf7f";
+        ctx.beginPath(); ctx.arc(bx, by, 3, 0, Math.PI * 2); ctx.fill();
+      }
+      return;
+    }
+
+    // Procedural fallback
     ctx.save();
     ctx.translate(x, y);
     if (type === "shuttle") {
@@ -1202,9 +1404,7 @@ R09.Render = (function () {
       ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.2; ctx.stroke();
     } else if (type === "ore") {
       ctx.fillStyle = "#7a766d";
-      ctx.beginPath();
-      ctx.moveTo(8, -2); ctx.lineTo(4, -8); ctx.lineTo(-6, -6); ctx.lineTo(-9, 2); ctx.lineTo(-2, 8); ctx.lineTo(7, 5);
-      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(8, -2); ctx.lineTo(4, -8); ctx.lineTo(-6, -6); ctx.lineTo(-9, 2); ctx.lineTo(-2, 8); ctx.lineTo(7, 5); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = "#b8b0a0"; ctx.lineWidth = 1.1; ctx.stroke();
     } else if (type === "sat") {
       ctx.rotate(0.35);
@@ -1212,13 +1412,11 @@ R09.Render = (function () {
       ctx.strokeStyle = "#79bfd9"; ctx.lineWidth = 1; ctx.strokeRect(-13, -3, 26, 6);
       ctx.fillStyle = "#e8a33d"; ctx.fillRect(-4, -5, 8, 10);
     } else if (type === "pod") {
-      ctx.fillStyle = "#87b9cf";
-      roundRect(ctx, -8, -5, 16, 10, 3); ctx.fill();
+      ctx.fillStyle = "#87b9cf"; roundRect(ctx, -8, -5, 16, 10, 3); ctx.fill();
       ctx.fillStyle = "#e8a33d"; ctx.fillRect(-2, -5, 4, 10);
     } else if (type === "crystal") {
       ctx.fillStyle = "#a5d8ee";
       ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(8, 0); ctx.lineTo(0, 10); ctx.lineTo(-8, 0); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.stroke();
     } else if (type === "probe") {
       ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(0, 2, 7, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
@@ -1226,32 +1424,24 @@ R09.Render = (function () {
     } else if (type === "capsule") {
       ctx.fillStyle = "#d4cec2";
       ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(8, 6); ctx.lineTo(-8, 6); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.2; ctx.stroke();
     } else if (type === "node") {
       ctx.rotate(t * 0.5);
-      ctx.strokeStyle = "#6fcf7f"; ctx.lineWidth = 1.6;
-      ctx.strokeRect(-7, -7, 14, 14);
+      ctx.strokeStyle = "#6fcf7f"; ctx.lineWidth = 1.6; ctx.strokeRect(-7, -7, 14, 14);
       ctx.fillStyle = "#e8a33d"; ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
     } else if (type === "anomaly") {
       ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(0, 0, 10 + Math.sin(t * 3) * 2, 0, Math.PI * 2); ctx.stroke();
-      ctx.strokeStyle = "#e05240"; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = "#fff1cc"; ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
     }
-
-    // Orbiting green beacon dot if deployed
     if (hasBeacon) {
-      const bx = Math.cos(t * 2.5) * 14;
-      const by = Math.sin(t * 2.5) * 14;
-      ctx.fillStyle = "#6fcf7f";
-      ctx.beginPath(); ctx.arc(bx, by, 2.8, 0, Math.PI * 2); ctx.fill();
+      const bx = Math.cos(t * 2.5) * 14, by = Math.sin(t * 2.5) * 14;
+      ctx.fillStyle = "#6fcf7f"; ctx.beginPath(); ctx.arc(bx, by, 2.8, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
 
   // ========================================================================
-  // VIEW 3: FULLSCREEN CUTAWAY 4x4 ENGINEERING BAY
+  // VIEW 3: FULLSCREEN CUTAWAY 4x4 ENGINEERING BAY (Painted Modules!)
   // ========================================================================
   function drawBayView(ctx, w, h, state, orbit, selectedCell, moveSourceCell, bayMode) {
     drawSpaceBackdrop(ctx, w, h, state, orbit, false);
@@ -1267,15 +1457,23 @@ R09.Render = (function () {
     // Industrial armored bay frame
     ctx.save();
     roundRect(ctx, gx - 10, gy - 10, size + 20, size + 20, 12);
-    ctx.fillStyle = "#1b2126";
-    ctx.fill();
+    if (hasImg("hull_tex")) {
+      ctx.save();
+      ctx.clip();
+      drawCoverImage(ctx, ASSETS.hull_tex, gx - 10, gy - 10, size + 20, size + 20, 0.5, 1.0, 0);
+      ctx.fillStyle = "rgba(12, 16, 20, 0.65)";
+      ctx.fillRect(gx - 10, gy - 10, size + 20, size + 20);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "#1b2126";
+      ctx.fill();
+    }
     ctx.strokeStyle = "#48545d";
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Header label etched on frame
     ctx.font = "800 10px ui-monospace, monospace";
-    ctx.fillStyle = "#9aa4aa";
+    ctx.fillStyle = "#b7c0c6";
     ctx.textAlign = "left";
     ctx.fillText(`BAIE 4×4 · ${bayStats.agg.occupiedCount}/16`, gx, gy - 16);
     ctx.textAlign = "right";
@@ -1286,18 +1484,14 @@ R09.Render = (function () {
     const cell = (size - gap * 3) / 4;
     lastBayRects = [];
 
-    // Compute cell rects
     for (let i = 0; i < 16; i++) {
       const r = Math.floor(i / 4), c = i % 4;
-      const cx = gx + c * (cell + gap);
-      const cy = gy + r * (cell + gap);
-      lastBayRects.push({ x: cx, y: cy, w: cell, h: cell });
+      lastBayRects.push({ x: gx + c * (cell + gap), y: gy + r * (cell + gap), w: cell, h: cell });
     }
 
-    // Draw live glowing synergy conduit pipes BETWEEN adjacent cells!
+    // Glowing synergy conduit pipes between adjacent cells
     bayStats.links.forEach((lnk) => {
-      const ra = lastBayRects[lnk.a];
-      const rb = lastBayRects[lnk.b];
+      const ra = lastBayRects[lnk.a], rb = lastBayRects[lnk.b];
       if (!ra || !rb) return;
       const ax = ra.x + ra.w * 0.5, ay = ra.y + ra.h * 0.5;
       const bx = rb.x + rb.w * 0.5, by = rb.y + rb.h * 0.5;
@@ -1312,7 +1506,6 @@ R09.Render = (function () {
       ctx.restore();
     });
 
-    // Draw each of the 16 bulkhead bays
     for (let i = 0; i < 16; i++) {
       const rect = lastBayRects[i];
       const slot = state.bay[i];
@@ -1321,40 +1514,39 @@ R09.Render = (function () {
 
       ctx.save();
       roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 7);
-      ctx.fillStyle = info.overheated ? "#2d1614" : isCore ? "#171e21" : "#12171b";
+      ctx.fillStyle = info.overheated ? "#2d1614" : isCore ? "rgba(23, 30, 33, 0.9)" : "rgba(16, 21, 25, 0.9)";
       ctx.fill();
 
-      // Perimeter hull vent stripes on outer hull cells
       if (!isCore) {
         ctx.strokeStyle = "rgba(121, 191, 217, 0.14)";
         ctx.lineWidth = 1;
         ctx.strokeRect(rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6);
       }
 
-      // Draw living animated machine inside cell!
       if (slot) {
         drawBayMachine(ctx, slot.id, rect.x, rect.y, rect.w, rect.h, info);
       } else {
         ctx.font = "700 9px ui-monospace, monospace";
-        ctx.fillStyle = isCore ? "rgba(232,163,61,0.35)" : "rgba(130,145,155,0.28)";
+        ctx.fillStyle = isCore ? "rgba(232,163,61,0.38)" : "rgba(130,145,155,0.3)";
         ctx.textAlign = "center";
         ctx.fillText(isCore ? "NOYAU" : "COQUE", rect.x + rect.w * 0.5, rect.y + rect.h * 0.53);
       }
 
-      // Badge top-right
       if (info.badge) {
-        ctx.font = "800 9px ui-monospace, monospace";
+        ctx.fillStyle = "rgba(8, 11, 14, 0.8)";
+        roundRect(ctx, rect.x + rect.w - 30, rect.y + 3, 27, 12, 3);
+        ctx.fill();
+        ctx.font = "800 8.5px ui-monospace, monospace";
         ctx.textAlign = "right";
         ctx.fillStyle = info.overheated || info.damaged ? "#e05240" : "#6fcf7f";
         ctx.fillText(info.badge, rect.x + rect.w - 5, rect.y + 12);
       }
 
-      // Cell border
       roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 7);
       ctx.strokeStyle = moveSourceCell === i ? "#6fcf7f"
         : selectedCell === i ? "#e8a33d"
         : info.overheated || info.damaged ? "#e05240"
-        : isCore ? "#4d4633" : "#2f3940";
+        : isCore ? "#5a5038" : "#354149";
       ctx.lineWidth = (selectedCell === i || moveSourceCell === i) ? 2.4 : 1.3;
       ctx.stroke();
       ctx.restore();
@@ -1362,9 +1554,9 @@ R09.Render = (function () {
       hitRegions.push({ kind: "bayCell", id: i, x: rect.x, y: rect.y, w: rect.w, h: rect.h });
     }
 
-    // Move Mode toggle pill etched right below the bay frame
+    // Move Mode toggle pill
     const btnY = gy + size + 16;
-    const btnW = 180, btnH = 30, btnX = cxCenter(w, btnW);
+    const btnW = 180, btnH = 30, btnX = (w - btnW) * 0.5;
     roundRect(ctx, btnX, btnY, btnW, btnH, 6);
     ctx.fillStyle = bayMode === "move" ? "rgba(111, 207, 127, 0.2)" : "rgba(20, 25, 29, 0.9)";
     ctx.fill();
@@ -1381,48 +1573,49 @@ R09.Render = (function () {
     drawParticlesAndFloats(ctx);
   }
 
-  function cxCenter(w, bw) { return (w - bw) * 0.5; }
-
   function drawBayMachine(ctx, modId, x, y, w, h, info) {
+    const key = "mod_" + modId;
+    const def = R09.Engine.getModuleDef(modId);
+
+    if (hasImg(key)) {
+      ctx.save();
+      roundRect(ctx, x + 2, y + 2, w - 4, h - 4, 5);
+      ctx.clip();
+      drawSpriteCentered(ctx, ASSETS[key], x + w * 0.5, y + h * 0.46, w * 0.92, h * 0.86, 0, false);
+      if (info.overheated || info.damaged) {
+        ctx.fillStyle = `rgba(224, 82, 64, ${0.22 + 0.14 * Math.sin(animTime * 6)})`;
+        ctx.fillRect(x, y, w, h);
+      }
+      ctx.fillStyle = "rgba(8, 11, 14, 0.78)";
+      ctx.fillRect(x + 2, y + h - 14, w - 4, 12);
+      ctx.font = "800 8px ui-monospace, monospace";
+      ctx.fillStyle = "#ece5d5";
+      ctx.textAlign = "center";
+      ctx.fillText(def ? def.code : "", x + w * 0.5, y + h - 5);
+      ctx.restore();
+      return;
+    }
+
+    // Procedural fallback
     const cx = x + w * 0.5, cy = y + h * 0.46;
     const s = Math.min(w, h) * 0.32;
     ctx.save();
     if (modId === "panneau") {
-      ctx.fillStyle = "#1c3c57";
-      ctx.fillRect(cx - s, cy - s * 0.7, s * 2, s * 1.4);
-      ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.5;
-      ctx.strokeRect(cx - s, cy - s * 0.7, s * 2, s * 1.4);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - s * 0.7); ctx.lineTo(cx, cy + s * 0.7);
-      ctx.moveTo(cx - s, cy); ctx.lineTo(cx + s, cy);
-      ctx.stroke();
+      ctx.fillStyle = "#1c3c57"; ctx.fillRect(cx - s, cy - s * 0.7, s * 2, s * 1.4);
+      ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 1.5; ctx.strokeRect(cx - s, cy - s * 0.7, s * 2, s * 1.4);
     } else if (modId === "batterie") {
       ctx.strokeStyle = "#6fcf7f"; ctx.lineWidth = 1.6;
       roundRect(ctx, cx - s * 0.75, cy - s * 0.8, s * 1.5, s * 1.6, 3); ctx.stroke();
-      const lvl = 0.55 + 0.45 * Math.sin(animTime * 2);
-      ctx.fillStyle = `rgba(111, 207, 127, ${0.4 + 0.4 * lvl})`;
-      ctx.fillRect(cx - s * 0.5, cy - s * 0.2, s, s * 0.8);
+      ctx.fillStyle = "rgba(111, 207, 127, 0.65)"; ctx.fillRect(cx - s * 0.5, cy - s * 0.2, s, s * 0.8);
     } else if (modId === "fonderie") {
-      ctx.fillStyle = "#332218";
-      ctx.beginPath(); ctx.moveTo(cx - s, cy - s * 0.5); ctx.lineTo(cx + s, cy - s * 0.5);
-      ctx.lineTo(cx + s * 0.65, cy + s * 0.8); ctx.lineTo(cx - s * 0.65, cy + s * 0.8); ctx.closePath();
-      ctx.fill(); ctx.strokeStyle = "#e87838"; ctx.lineWidth = 1.6; ctx.stroke();
-      ctx.fillStyle = `rgba(255, 174, 66, ${0.65 + 0.35 * Math.sin(animTime * 5)})`;
-      ctx.beginPath(); ctx.arc(cx, cy + 2, s * 0.38, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#332218"; ctx.fillRect(cx - s * 0.7, cy - s * 0.5, s * 1.4, s * 1.2);
+      ctx.strokeStyle = "#e87838"; ctx.lineWidth = 1.6; ctx.strokeRect(cx - s * 0.7, cy - s * 0.5, s * 1.4, s * 1.2);
     } else if (modId === "fablab") {
-      ctx.strokeStyle = "#d6d0c0"; ctx.lineWidth = 1.5;
-      ctx.strokeRect(cx - s * 0.75, cy - s * 0.75, s * 1.5, s * 1.5);
-      const scanX = cx + Math.sin(animTime * 3) * s * 0.45;
-      ctx.fillStyle = "#e8a33d";
-      ctx.fillRect(scanX - 2, cy - s * 0.5, 4, s);
+      ctx.strokeStyle = "#d6d0c0"; ctx.lineWidth = 1.5; ctx.strokeRect(cx - s * 0.75, cy - s * 0.75, s * 1.5, s * 1.5);
     } else if (modId === "reacteur") {
-      ctx.save(); ctx.translate(cx, cy); ctx.rotate(animTime * 1.5);
-      ctx.strokeStyle = "#e05240"; ctx.lineWidth = 1.8; ctx.setLineDash([5, 3]);
-      ctx.beginPath(); ctx.arc(0, 0, s * 0.9, 0, Math.PI * 2); ctx.stroke();
-      ctx.restore();
-      const p = 0.6 + 0.4 * Math.sin(animTime * 4);
-      ctx.fillStyle = `rgba(232, 163, 61, ${p})`;
-      ctx.beginPath(); ctx.arc(cx, cy, s * 0.48, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#e05240"; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(cx, cy, s * 0.85, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#e8a33d"; ctx.beginPath(); ctx.arc(cx, cy, s * 0.45, 0, Math.PI * 2); ctx.fill();
     } else if (modId === "radiateur") {
       ctx.strokeStyle = "#79bfd9"; ctx.lineWidth = 2.2;
       for (let k = -1.5; k <= 1.5; k += 1) {
@@ -1430,25 +1623,11 @@ R09.Render = (function () {
       }
     } else if (modId === "calculateur") {
       ctx.strokeStyle = info.overheated ? "#e05240" : "#6fcf7f"; ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        const a = (k * Math.PI) / 3;
-        const px = cx + Math.cos(a) * s * 0.85, py = cy + Math.sin(a) * s * 0.85;
-        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.closePath(); ctx.stroke();
-      ctx.fillStyle = info.overheated ? "#e05240" : "#6fcf7f";
-      ctx.beginPath(); ctx.arc(cx, cy, s * 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeRect(cx - s * 0.75, cy - s * 0.75, s * 1.5, s * 1.5);
     } else if (modId === "bouclier") {
       ctx.strokeStyle = "#79bfd9"; ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - s * 0.9); ctx.lineTo(cx + s * 0.8, cy - s * 0.3);
-      ctx.lineTo(cx + s * 0.6, cy + s * 0.6); ctx.lineTo(cx, cy + s * 0.95);
-      ctx.lineTo(cx - s * 0.6, cy + s * 0.6); ctx.lineTo(cx - s * 0.8, cy - s * 0.3);
-      ctx.closePath(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, s * 0.8, 0, Math.PI * 2); ctx.stroke();
     }
-    // Machine code label at bottom of cell
-    const def = R09.Engine.getModuleDef(modId);
     ctx.font = "800 8.5px ui-monospace, monospace";
     ctx.fillStyle = "#e5dfd1";
     ctx.textAlign = "center";
@@ -1483,7 +1662,6 @@ R09.Render = (function () {
   }
 
   function hitTest(x, y) {
-    // Check in reverse order so top-most elements (meteors, buttons) win
     for (let i = hitRegions.length - 1; i >= 0; i--) {
       const r = hitRegions[i];
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r;
@@ -1494,6 +1672,7 @@ R09.Render = (function () {
   return {
     drawFrame,
     hitTest,
-    triggerFX
+    triggerFX,
+    getLoadedAssetInfo
   };
 })();
