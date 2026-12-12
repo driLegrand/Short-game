@@ -1,5 +1,6 @@
 /* ==========================================================================
-   RELAIS 09 — UI Controller, Throttled DOM Sync & Interactive Modals
+   RELAIS 09 v2 — Fullscreen Canvas Interaction Controller, Contextual Sheet
+   & Tactile Instrument Modals (Zero Scroll / Direct World Touch)
    ========================================================================== */
 window.R09 = window.R09 || {};
 
@@ -8,55 +9,486 @@ R09.UI = (function () {
   const D = R09.Data;
   const R = R09.Render;
 
-  let activeTab = "station";
+  let viewMode = "station"; // "station" | "orbit" | "bay"
+  let sheetContext = null;  // { kind: "room"|"protocol"|"target"|"bayCell", id }
   let selectedTargetId = "navette";
-  let selectedBayCell = 0;
-  let bayMode = "build"; // "build" | "move"
+  let selectedBayCell = null;
+  let bayMode = "build";    // "build" | "move"
   let moveSourceCell = null;
 
-  let lastFrameTime = 0;
-  let uiAccum = 0;
-  let lastAffordSig = "";
+  let crankVisualAngle = 0;
+  let lastFrame = 0;
+  let hudAccum = 0;
+  let lastSheetSig = "";
   let modalCleanups = [];
 
   const $ = (id) => document.getElementById(id);
 
-  // ========================================================================
-  // HELPERS
-  // ========================================================================
-  function resLabel(k) {
-    return k === "energy" ? "Wh"
-      : k === "ti" ? "Ti"
-      : k === "si" ? "Si"
-      : k === "cells" ? "Iso"
-      : k === "data" ? "Ko" : k;
+  function resLbl(k) {
+    return k === "energy" ? "Wh" : k === "ti" ? "Ti" : k === "si" ? "Si" : k === "cells" ? "Iso" : k === "data" ? "Ko" : k;
   }
 
-  function renderCostPills(cost, state) {
+  function costChips(cost, s) {
     if (!cost) return "";
     return Object.entries(cost).map(([k, v]) => {
-      const have = state.res[k] || 0;
-      const cls = have >= v ? "ok" : "missing";
-      return `<span class="cost-pill ${cls}">${v} ${resLabel(k)}</span>`;
+      const ok = (s.res[k] || 0) >= v;
+      return `<span class="cost-chip ${ok ? "ok" : "no"}">${v} ${resLbl(k)}</span>`;
     }).join("");
   }
 
   function formatDuration(sec) {
-    const m = Math.floor(sec / 60);
-    const h = Math.floor(m / 60);
-    const remM = m % 60;
-    const remS = Math.floor(sec % 60);
-    if (h > 0) return `${h}h ${String(remM).padStart(2, "0")}m`;
-    return `${remM}m ${String(remS).padStart(2, "0")}s`;
+    const m = Math.floor(sec / 60), h = Math.floor(m / 60);
+    if (h > 0) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
+    return `${m}m ${String(Math.floor(sec % 60)).padStart(2, "0")}s`;
   }
 
   // ========================================================================
-  // MODAL FRAMEWORK
+  // TOAST FEEDBACK
   // ========================================================================
-  function openModal(title, htmlContent, opts = {}) {
+  function showToast(text, cls = "") {
+    const stack = $("toast-stack");
+    const el = document.createElement("div");
+    el.className = "toast-item " + cls;
+    el.textContent = text;
+    stack.prepend(el);
+    while (stack.children.length > 3) stack.lastChild.remove();
+    setTimeout(() => {
+      el.style.opacity = "0";
+      el.style.transition = "opacity 0.35s ease";
+      setTimeout(() => el.remove(), 380);
+    }, 3600);
+  }
+
+  // ========================================================================
+  // CONTEXTUAL BOTTOM SHEET
+  // ========================================================================
+  function openSheet(ctx) {
+    sheetContext = ctx;
+    renderSheet();
+    $("context-sheet").classList.remove("hidden");
+  }
+
+  function closeSheet() {
+    sheetContext = null;
+    $("context-sheet").classList.add("hidden");
+  }
+
+  function renderSheet() {
+    if (!sheetContext) return;
+    const s = E.getState();
+
+    if (sheetContext.kind === "room") {
+      renderRoomSheet(sheetContext.id, s);
+    } else if (sheetContext.kind === "protocol") {
+      renderProtocolSheet(s);
+    } else if (sheetContext.kind === "target") {
+      renderTargetSheet(sheetContext.id, s);
+    } else if (sheetContext.kind === "bayCell") {
+      renderBayCellSheet(sheetContext.id, s);
+    }
+  }
+
+  function renderRoomSheet(roomId, s) {
+    const comp = D.COMPARTMENTS.find((c) => c.id === roomId);
+    if (!comp) return closeSheet();
+    const active = !!s.compartments[roomId];
+    const warmOk = s.temp >= comp.minTemp;
+    const canRestore = !active && warmOk && E.canAfford(comp.cost);
+
+    $("sheet-dot").className = "status-dot " + (active ? "green" : warmOk ? "" : "cold");
+    $("sheet-title").textContent = comp.name.toUpperCase();
+    $("sheet-badge").textContent = active ? "EN LIGNE" : warmOk ? "PRÊT" : `REQ. ${comp.minTemp}°C`;
+
+    let html = `<p class="sheet-desc">${comp.desc}</p>`;
+
+    if (!active) {
+      html += `
+        <div class="cost-row">
+          <span class="cost-chip ${warmOk ? "ok" : "no"}">≥ ${comp.minTemp}°C</span>
+          ${costChips(comp.cost, s)}
+        </div>
+        <button class="game-btn ${canRestore ? "green" : ""}" id="sh-restore" ${canRestore ? "" : "disabled"}>
+          ${comp.requiresScope ? "CALIBRER & ACTIVER" : "RESTAURER LA SALLE"}
+        </button>
+      `;
+    } else {
+      // Quick contextual action for active rooms
+      if (roomId === "radar") {
+        const free = E.getFreeDrones();
+        html += `<button class="game-btn green" id="sh-go-orbit">OUVRIR VUE ORBITE (${free}/${s.drones.count} DRONE LIBRE)</button>`;
+      } else if (roomId === "bay") {
+        html += `<button class="game-btn green" id="sh-go-bay">ZOOMER DANS LA BAIE 4×4</button>`;
+      } else if (roomId === "archive") {
+        html += `<button class="game-btn green" id="sh-go-logs">OUVRIR LECTEUR DE BANDES (${E.getDecryptedCount()}/${D.LOGS.length})</button>`;
+      } else if (roomId === "core" && s.act >= 4) {
+        html += `<button class="game-btn green" id="sh-go-proto">OUVRIR LES PROTOCOLES FINAUX (ACTE IV)</button>`;
+      } else if (roomId === "solar") {
+        html += `<button class="game-btn steel" id="sh-shutters">${s.breakers.solarShutters ? "FERMER VOLETS SOLAIRES" : "OUVRIR VOLETS SOLAIRES"}</button>`;
+      }
+
+      // Room-attached Upgrades
+      const ups = D.UPGRADES.filter((u) => u.room === roomId && !s.upgrades[u.id] && s.compartments[u.reqComp]);
+      if (ups.length > 0) {
+        html += ups.map((u) => {
+          const ok = E.canAfford(u.cost);
+          return `
+            <div class="mini-row">
+              <div class="mini-row-info">
+                <div class="mini-row-title">${u.name}</div>
+                <div class="mini-row-sub">${u.desc}</div>
+                <div class="cost-row" style="margin-top:3px;">${costChips(u.cost, s)}</div>
+              </div>
+              <button class="game-btn" data-up="${u.id}" ${ok ? "" : "disabled"}>POSER</button>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    $("sheet-body").innerHTML = html;
+
+    const rBtn = $("sh-restore");
+    if (rBtn) rBtn.onclick = () => E.restoreCompartment(roomId);
+    const oBtn = $("sh-go-orbit");
+    if (oBtn) oBtn.onclick = () => { closeSheet(); switchView("orbit"); };
+    const bBtn = $("sh-go-bay");
+    if (bBtn) bBtn.onclick = () => { closeSheet(); switchView("bay"); };
+    const lBtn = $("sh-go-logs");
+    if (lBtn) lBtn.onclick = () => { closeSheet(); openTapeDeckModal(); };
+    const pBtn = $("sh-go-proto");
+    if (pBtn) pBtn.onclick = () => openSheet({ kind: "protocol", id: "protocol" });
+    const sBtn = $("sh-shutters");
+    if (sBtn) sBtn.onclick = () => E.toggleBreaker("solarShutters");
+
+    $("sheet-body").querySelectorAll("[data-up]").forEach((btn) => {
+      btn.onclick = () => E.buyUpgrade(btn.dataset.up);
+    });
+  }
+
+  function renderProtocolSheet(s) {
+    $("sheet-dot").className = "status-dot";
+    $("sheet-title").textContent = "PROTOCOLES FINAUX";
+    $("sheet-badge").textContent = "ACTE IV";
+
+    $("sheet-body").innerHTML = D.PROTOCOLS.map((p) => {
+      const locked = p.requiresFlag && !s.flags[p.requiresFlag];
+      const step = s.protocols[p.id] || 0;
+      const stage = p.stages[step];
+      const done = step >= p.stages.length;
+      const ok = !locked && !done && E.canAfford(stage.cost);
+      return `
+        <div class="mini-row" style="flex-direction:column;align-items:stretch;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="mini-row-title" style="color:var(--amber)">${p.name}</span>
+            <span class="sheet-badge">${locked ? "VERROUILLÉ" : `${step}/${p.stages.length}`}</span>
+          </div>
+          <div class="mini-row-sub">${locked ? p.lockHint : done ? "Complété !" : `${stage.name} — ${p.subtitle}`}</div>
+          ${(!locked && !done) ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
+              <div class="cost-row">${costChips(stage.cost, s)}</div>
+              <button class="game-btn ${stage.interactive ? "green" : ""}" data-proto="${p.id}" ${ok ? "" : "disabled"}>
+                ${stage.interactive ? "LANCER FINAL" : "BÂTIR"}
+              </button>
+            </div>
+          ` : ""}
+          ${done ? `<button class="game-btn green" style="margin-top:4px;" data-rev="${p.id}">VOIR LE BILAN</button>` : ""}
+        </div>
+      `;
+    }).join("");
+
+    $("sheet-body").querySelectorAll("[data-proto]").forEach((btn) => {
+      btn.onclick = () => E.advanceProtocol(btn.dataset.proto);
+    });
+    $("sheet-body").querySelectorAll("[data-rev]").forEach((btn) => {
+      btn.onclick = () => {
+        const pr = D.PROTOCOLS.find((x) => x.id === btn.dataset.rev);
+        if (pr) openEndingModal(pr);
+      };
+    });
+  }
+
+  function renderTargetSheet(targetId, s) {
+    const t = D.TARGETS.find((x) => x.id === targetId);
+    if (!t) return closeSheet();
+    const ts = s.targetsState[t.id];
+    const inWin = E.isTargetInWindow(t.id);
+    const free = E.getFreeDrones();
+    const eCost = Math.round(t.energyCost * (inWin ? 0.75 : 1.0));
+    const canLaunch = free > 0 && s.res.energy >= eCost;
+
+    $("sheet-dot").className = "status-dot " + (ts.beacon ? "green" : inWin ? "green" : "");
+    $("sheet-title").textContent = t.name.toUpperCase();
+    $("sheet-badge").textContent = `A${t.ring} · ${ts.beacon ? "BALISE" : inWin ? "OPTIMAL" : ts.explored ? "EXPLORÉ" : "NOUVEAU"}`;
+
+    const yieldStr = Object.entries(t.yields).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${resLbl(k)}`).join(" · ");
+    const payloadsHtml = D.PAYLOADS.map((pl) => `
+      <button class="payload-opt ${s.drones.selectedPayload === pl.id ? "active" : ""}" data-pl="${pl.id}">
+        <strong>${pl.name}</strong>${pl.bonus}
+      </button>
+    `).join("");
+
+    // Pending encounter button if a drone is waiting there
+    const pendingM = s.drones.missions.find((m) => m.targetId === t.id && m.encounterPending);
+
+    let beaconHtml = "";
+    if (s.upgrades.beacons_tech && ts.explored && !ts.beacon) {
+      const okB = E.canAfford(t.beaconCost);
+      beaconHtml = `
+        <div class="mini-row">
+          <div class="mini-row-info">
+            <div class="mini-row-title">Balise Autonome</div>
+            <div class="cost-row" style="margin-top:2px;">${costChips(t.beaconCost, s)}</div>
+          </div>
+          <button class="game-btn green" id="sh-beacon" ${okB ? "" : "disabled"}>ANCRER</button>
+        </div>
+      `;
+    } else if (ts.beacon) {
+      const br = Object.entries(t.beaconRate).filter(([, v]) => v > 0).map(([k, v]) => `+${v.toFixed(2)} ${resLbl(k)}/s`).join(" · ");
+      beaconHtml = `<div class="mini-row"><span class="mini-row-sub green">BALISE ACTIVE : ${br}</span></div>`;
+    }
+
+    $("sheet-body").innerHTML = `
+      <p class="sheet-desc">${t.desc} <strong style="color:var(--cream)">(${yieldStr})</strong></p>
+      ${pendingM ? `<button class="game-btn green" id="sh-enc">OUVRIR RAPPORT DE CONTACT !</button>` : ""}
+      <div class="payload-grid">${payloadsHtml}</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <div class="cost-row">
+          <span class="cost-chip ${s.res.energy >= eCost ? "ok" : "no"}">${eCost} Wh${inWin ? " (-25%)" : ""}</span>
+          <span class="cost-chip">~${Math.round(t.flightTime * (inWin ? 0.72 : 1))}s</span>
+        </div>
+        <button class="game-btn" id="sh-launch" ${canLaunch ? "" : "disabled"}>
+          ${free > 0 ? `LANCER (${free}/${s.drones.count})` : "DRONES EN VOL"}
+        </button>
+      </div>
+      ${beaconHtml}
+    `;
+
+    $("sheet-body").querySelectorAll("[data-pl]").forEach((b) => { b.onclick = () => E.setPayload(b.dataset.pl); });
+    const lBtn = $("sh-launch");
+    if (lBtn) lBtn.onclick = () => E.launchDrone(t.id);
+    const bBtn = $("sh-beacon");
+    if (bBtn) bBtn.onclick = () => E.deployBeacon(t.id);
+    const eBtn = $("sh-enc");
+    if (eBtn && pendingM) eBtn.onclick = () => openEncounterModal(pendingM, t);
+  }
+
+  function renderBayCellSheet(cellIdx, s) {
+    const bayStats = E.computeBayStats();
+    const slot = s.bay[cellIdx];
+    const info = bayStats.cellsInfo[cellIdx];
+
+    $("sheet-dot").className = "status-dot " + (info.damaged || info.overheated ? "red" : slot ? "green" : "off");
+    $("sheet-title").textContent = `ALVÉOLE #${cellIdx + 1}`;
+    $("sheet-badge").textContent = info.zone === "hull" ? "COQUE EXT." : "NOYAU (+15%)";
+
+    if (slot) {
+      const def = E.getModuleDef(slot.id);
+      const synHtml = info.synergies.length > 0
+        ? info.synergies.map((sy) => `<div class="mini-row-sub ${sy.cls}">• ${sy.text}</div>`).join("")
+        : `<div class="mini-row-sub">Aucune synergie adjacente active.</div>`;
+      $("sheet-body").innerHTML = `
+        <div class="mini-row-title" style="color:var(--amber)">${def.name} (${def.code})</div>
+        <p class="sheet-desc">${def.desc}</p>
+        <div class="mini-row" style="flex-direction:column;align-items:flex-start;gap:2px;">${synHtml}</div>
+        <div style="display:flex;gap:6px;">
+          ${info.damaged ? `<button class="game-btn green" style="flex:1" id="sh-bay-rep" ${E.canAfford({ ti: 8, si: 5 }) ? "" : "disabled"}>RÉPARER (8 Ti, 5 Si)</button>` : ""}
+          <button class="game-btn red" style="flex:1" id="sh-bay-del">DÉMANTELER (80%)</button>
+        </div>
+      `;
+      const rep = $("sh-bay-rep");
+      if (rep) rep.onclick = () => E.repairBayModule(cellIdx);
+      $("sh-bay-del").onclick = () => E.dismantleBayModule(cellIdx);
+    } else {
+      $("sheet-body").innerHTML = `<div class="bay-build-grid">${D.BAY_MODULES.map((m) => {
+        const zOk = !m.hullOnly || info.zone === "hull";
+        const ok = zOk && E.canAfford(m.cost);
+        const costStr = Object.entries(m.cost).map(([k, v]) => `${v}${resLbl(k)}`).join(" ");
+        return `
+          <button class="bay-mod-btn" data-bmod="${m.id}" ${ok ? "" : "disabled"}>
+            <strong>${m.name}</strong>
+            <span>${m.desc}</span>
+            <span style="color:${ok ? "var(--green)" : "var(--red)"};font-family:var(--font-mono);font-size:9.5px;">${zOk ? costStr : "COQUE REQ."}</span>
+          </button>
+        `;
+      }).join("")}</div>`;
+      $("sheet-body").querySelectorAll("[data-bmod]").forEach((btn) => {
+        btn.onclick = () => E.placeBayModule(cellIdx, btn.dataset.bmod);
+      });
+    }
+  }
+
+  // ========================================================================
+  // VIEW SWITCHING & BOTTOM SWITCH STRIP
+  // ========================================================================
+  function switchView(next) {
+    const s = E.getState();
+    if (next === "orbit" && !s.compartments.radar) return;
+    if (next === "bay" && !s.compartments.bay) return;
+    if (next === "logs") {
+      if (!s.flags.coreCalibrated && !s.compartments.archive) return;
+      s.badges.logs = false;
+      R09.Audio.click(1.05);
+      closeSheet();
+      openTapeDeckModal();
+      return;
+    }
+
+    viewMode = next;
+    moveSourceCell = null;
+    if (next === "orbit") s.badges.orbit = false;
+    if (next === "bay") s.badges.bay = false;
+    closeSheet();
+    R09.Audio.click(1.05);
+
+    document.querySelectorAll(".cam-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === viewMode);
+    });
+    updateHUD();
+  }
+
+  function renderSwitches(s) {
+    const strip = $("switch-strip");
+    if (!s.flags.breakersUnlocked) {
+      strip.classList.add("hidden");
+      return;
+    }
+    const vis = D.BREAKERS.filter((b) => {
+      if (b.unlockAt === "breakers") return true;
+      if (b.unlockAt === "act4") return s.act >= 4;
+      return !!s.compartments[b.unlockAt];
+    });
+    strip.classList.remove("hidden");
+    strip.innerHTML = vis.map((b) => {
+      const on = !!s.breakers[b.id];
+      const alert = (b.id === "solarShutters" && on && s.crisis && s.crisis.id === "solar_flare");
+      return `
+        <button class="rocker-pill ${on ? "is-on" : ""} ${b.cool ? "is-cool" : ""} ${alert ? "is-alert" : ""}" data-bk="${b.id}">
+          <span class="rk-led"></span>
+          <span>${b.short}</span>
+        </button>
+      `;
+    }).join("");
+    strip.querySelectorAll("[data-bk]").forEach((btn) => {
+      btn.onclick = () => E.toggleBreaker(btn.dataset.bk);
+    });
+  }
+
+  // ========================================================================
+  // HUD UPDATE (~5Hz)
+  // ========================================================================
+  function updateHUD() {
+    const s = E.getState();
+    const orbit = E.getOrbitInfo();
+    const rates = E.computeRates();
+    const cap = E.getEnergyCap();
+
+    $("hud-act").textContent = ["I", "II", "III", "IV"][s.act - 1] || "IV";
+    $("hud-orbit").textContent = (orbit.isDay ? "☀ " : "☾ ") + orbit.remSec + "s";
+    $("hud-orbit").style.color = orbit.isDay ? "#e8a33d" : "#79bfd9";
+    $("hud-alt").classList.toggle("hidden", s.act < 4);
+    $("hud-alt").textContent = `${s.altitude.toFixed(0)} km`;
+    $("hud-alt").style.color = s.altitude < 350 ? "#e05240" : "#e5dfd1";
+
+    $("sys-dot").className = "status-dot " + (
+      E.isPaused() ? "off"
+        : (s.crisis && s.crisis.phase === "active") || s.overheatCooldown > 0 ? "red blink"
+        : s.temp >= 10 && s.temp <= 65 ? "green" : ""
+    );
+
+    $("btn-speed").textContent = E.getSpeed() + "×";
+    $("btn-speed").classList.toggle("on-amber", E.getSpeed() === 2);
+    $("btn-pause").textContent = E.isPaused() ? "▶" : "II";
+    $("btn-pause").classList.toggle("on-red", E.isPaused());
+    $("btn-sound").classList.toggle("on-green", R09.Audio.isEnabled());
+
+    $("val-energy").textContent = `${s.res.energy.toFixed(0)}/${cap}`;
+    $("rate-energy").textContent = `${rates.energyNet >= 0 ? "+" : ""}${rates.energyNet.toFixed(1)}`;
+    $("rate-energy").style.color = rates.energyNet < -0.05 ? "#e05240" : rates.energyNet > 0.05 ? "#6fcf7f" : "#8c9396";
+
+    const tEl = $("val-temp");
+    tEl.textContent = `${s.temp >= 0 ? "+" : ""}${s.temp.toFixed(0)}°`;
+    tEl.className = "res-num " + (s.temp < -20 ? "cold" : s.temp > 70 ? "hot" : s.temp >= 10 ? "green" : "amber");
+    $("rate-temp").textContent = s.overheatCooldown > 0 ? `SÉCU ${Math.ceil(s.overheatCooldown)}s`
+      : `${rates.tempDelta >= 0 ? "+" : ""}${rates.tempDelta.toFixed(1)}°`;
+
+    const showA2 = s.compartments.radar || s.res.ti > 0 || s.res.si > 0;
+    $("chip-ti").classList.toggle("hidden", !showA2);
+    $("chip-si").classList.toggle("hidden", !showA2);
+    $("chip-cells").classList.toggle("hidden", !(s.upgrades.ring_2 || s.res.cells > 0 || s.compartments.bay));
+    $("chip-data").classList.toggle("hidden", !(s.compartments.radar || s.res.data > 0));
+    $("val-ti").textContent = Math.floor(s.res.ti);
+    $("val-si").textContent = Math.floor(s.res.si);
+    $("val-cells").textContent = s.res.cells.toFixed(1);
+    $("val-data").textContent = Math.floor(s.res.data);
+
+    $("objective-text").textContent = E.getCurrentDirective();
+
+    // Floating Crank FAB (visible on Station view, tucked gently once Bay is active)
+    const fab = $("btn-crank-fab");
+    fab.classList.toggle("hidden", viewMode !== "station" || !!sheetContext);
+    fab.style.opacity = s.compartments.bay ? "0.45" : "1";
+    $("crank-lbl").textContent = s.upgrades.dynamo_gear ? "+8 Wh" : "+4 Wh";
+
+    // Crisis Pill
+    const cp = $("crisis-pill");
+    if (!s.crisis) {
+      cp.classList.add("hidden");
+    } else {
+      const def = D.CRISES.find((c) => c.id === s.crisis.id);
+      cp.classList.remove("hidden");
+      cp.classList.toggle("warn", s.crisis.phase === "warning");
+      $("crisis-title").textContent = (s.crisis.phase === "warning" ? "PRÉ-ALERTE · " : "") + def.name;
+      $("crisis-timer").textContent = Math.max(0, Math.ceil(s.crisis.timer)) + "s";
+      $("crisis-desc").textContent = s.crisis.phase === "warning" ? def.warnDesc : def.activeDesc;
+
+      const acts = $("crisis-actions");
+      if (s.crisis.id === "micrometeors" && s.crisis.phase === "active" && s.crisis.meteorsLeft > 0) {
+        acts.innerHTML = `<button class="game-btn red" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-laser" ${s.res.energy >= 14 ? "" : "disabled"}>LASER (-14 Wh) · ${s.crisis.meteorsLeft} REST.</button>`;
+        const b = $("cr-laser"); if (b) b.onclick = () => E.fireMeteorLaser();
+      } else if (s.crisis.id === "mag_storm" && s.crisis.phase === "active") {
+        acts.innerHTML = `<button class="game-btn" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-mag" ${s.res.data >= 12 ? "" : "disabled"}>FILTRE (-12 Ko)</button>`;
+        const b = $("cr-mag"); if (b) b.onclick = () => E.clearMagStorm();
+      } else if (s.crisis.id === "solar_flare" && s.breakers.solarShutters) {
+        acts.innerHTML = `<button class="game-btn" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-shut">FERMER VOLETS</button>`;
+        const b = $("cr-shut"); if (b) b.onclick = () => E.toggleBreaker("solarShutters");
+      } else {
+        acts.innerHTML = "";
+      }
+    }
+
+    // Bottom camera dock unlock states & badges
+    $("cam-orbit").classList.toggle("locked", !s.compartments.radar);
+    $("badge-orbit").classList.toggle("hidden", !s.badges.orbit);
+    $("cam-bay").classList.toggle("locked", !s.compartments.bay);
+    $("badge-bay").classList.toggle("hidden", !s.badges.bay);
+    $("cam-logs").classList.toggle("locked", !(s.flags.coreCalibrated || s.compartments.archive));
+    $("badge-logs").classList.toggle("hidden", !s.badges.logs);
+
+    renderSwitches(s);
+
+    // Refresh open contextual sheet only when relevant affordability/status actually changed
+    if (sheetContext) {
+      const sig = [
+        sheetContext.kind, sheetContext.id, s.act,
+        Math.floor(s.res.energy / 6), Math.floor(s.res.ti / 4), Math.floor(s.res.si / 4),
+        Math.floor(s.res.cells), Math.floor(s.res.data / 4), Math.floor(s.temp / 4),
+        s.drones.missions.map((m) => m.id + (m.encounterPending ? "!" : "")).join(","),
+        sheetContext.kind === "target" ? (E.isTargetInWindow(sheetContext.id) ? "W" : "N") : ""
+      ].join("|");
+      if (sig !== lastSheetSig) {
+        lastSheetSig = sig;
+        renderSheet();
+      }
+    }
+  }
+
+  // ========================================================================
+  // MODALS (Tape Deck, Oscilloscope, Cascading Signal Aligner, Burn, Ending, System)
+  // ========================================================================
+  function openModal(title, html, opts = {}) {
     closeModal();
     $("modal-title").textContent = title;
-    $("modal-body").innerHTML = htmlContent;
+    $("modal-body").innerHTML = html;
     $("modal-close").classList.toggle("hidden", !!opts.hideClose);
     $("modal-backdrop").classList.remove("hidden");
   }
@@ -68,1112 +500,417 @@ R09.UI = (function () {
     $("modal-body").innerHTML = "";
   }
 
-  // ========================================================================
-  // TAB SWITCHING
-  // ========================================================================
-  function switchTab(tab) {
+  function openTapeDeckModal() {
     const s = E.getState();
-    if (tab === "radar" && !s.compartments.radar) return;
-    if (tab === "bay" && !s.compartments.bay) return;
-    if (tab === "logs" && !s.flags.coreCalibrated && !s.compartments.archive) return;
-
-    activeTab = tab;
-    if (s.badges[tab]) s.badges[tab] = false;
-    R09.Audio.click(1.05);
-
-    document.querySelectorAll(".tab-panel").forEach((el) => {
-      el.classList.toggle("active", el.id === "panel-" + tab);
-    });
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === tab);
-    });
-
-    $("viewport").scrollTop = 0;
-    fullRender();
-  }
-
-  // ========================================================================
-  // FAST TELEMETRY UPDATE (~5Hz, ZERO BUTTON REBUILDS)
-  // ========================================================================
-  function updateTelemetryOnly() {
-    const s = E.getState();
-    const orbit = E.getOrbitInfo();
-    const rates = E.computeRates();
-    const cap = E.getEnergyCap();
-
-    // Top Header
-    $("act-badge").textContent = "ACTE " + (["I", "II", "III", "IV"][s.act - 1] || "IV");
-    $("orbit-phase-label").textContent = orbit.isDay ? "ENSOLEILLÉ" : "ÉCLIPSE";
-    $("orbit-phase-label").style.color = orbit.isDay ? "#E8A33D" : "#75B4CF";
-    $("orbit-timer").textContent = (orbit.isDay ? "NUIT DANS " : "JOUR DANS ") + orbit.remSec + "s";
-    $("orbit-alt-label").textContent = `ALT ${s.altitude.toFixed(1)} km`;
-    $("orbit-alt-label").style.color = s.altitude < 350 ? "#D94A38" : "#CFC9B8";
-    $("orbit-num-label").textContent = `ORB #${String(s.orbits).padStart(3, "0")}`;
-
-    // System LED
-    const sysLed = $("sys-led");
-    sysLed.className = "led " + (
-      E.isPaused() ? "led-off"
-        : (s.crisis && s.crisis.phase === "active") || s.overheatCooldown > 0 ? "led-red blink"
-        : s.temp >= 10 && s.temp <= 65 ? "led-green" : "led-amber"
-    );
-
-    // Controls active states
-    $("btn-speed").textContent = E.getSpeed() + "X";
-    $("btn-speed").classList.toggle("active-amber", E.getSpeed() === 2);
-    $("btn-pause").textContent = E.isPaused() ? "▶" : "II";
-    $("btn-pause").classList.toggle("active-red", E.isPaused());
-    $("btn-sound").classList.toggle("active-green", R09.Audio.isEnabled());
-
-    // Resources bar
-    $("val-energy").innerHTML = `${s.res.energy.toFixed(1)}<small>/${cap}</small>`;
-    const eSign = rates.energyNet >= 0 ? "+" : "";
-    $("rate-energy").textContent = `${eSign}${rates.energyNet.toFixed(1)}/s`;
-    $("rate-energy").style.color = rates.energyNet < -0.05 ? "#D94A38" : rates.energyNet > 0.05 ? "#6FCF7F" : "#848073";
-
-    const tEl = $("val-temp");
-    tEl.textContent = `${s.temp >= 0 ? "+" : ""}${s.temp.toFixed(1)}°C`;
-    tEl.className = "tele-val " + (s.temp < -20 ? "cold" : s.temp > 70 ? "hot" : s.temp >= 10 ? "green" : "amber");
-    const tLabel = s.overheatCooldown > 0
-      ? `SÉCU ${Math.ceil(s.overheatCooldown)}s`
-      : s.temp < -20 ? "GEL"
-      : s.temp < 10 ? "FROID"
-      : s.temp <= 55 ? "NOMINAL"
-      : s.temp <= 75 ? "CHAUD" : "CRITIQUE";
-    $("rate-temp").textContent = `${tLabel} (${rates.tempDelta >= 0 ? "+" : ""}${rates.tempDelta.toFixed(1)}°)`;
-
-    const showAct2Res = s.compartments.radar || s.res.ti > 0 || s.res.si > 0;
-    $("tele-ti").classList.toggle("hidden", !showAct2Res);
-    $("tele-si").classList.toggle("hidden", !showAct2Res);
-    $("tele-cells").classList.toggle("hidden", !(s.upgrades.ring_2 || s.res.cells > 0 || s.compartments.bay));
-    $("tele-data").classList.toggle("hidden", !(s.compartments.radar || s.res.data > 0));
-
-    if (showAct2Res) {
-      $("val-ti").textContent = Math.floor(s.res.ti);
-      $("rate-ti").textContent = `+${rates.tiRate.toFixed(2)}/s`;
-      $("val-si").textContent = Math.floor(s.res.si);
-      $("rate-si").textContent = `+${rates.siRate.toFixed(2)}/s`;
-    }
-    $("val-cells").textContent = s.res.cells.toFixed(1);
-    const cMin = rates.cellsRate * 60;
-    $("rate-cells").textContent = `${cMin >= 0 ? "+" : ""}${cMin.toFixed(1)}/m`;
-    $("val-data").textContent = Math.floor(s.res.data);
-    $("rate-data").textContent = `+${rates.dataRate.toFixed(2)}/s`;
-
-    // Dynamo cooldown fill
-    const cd = E.getDynamoCooldown();
-    $("dynamo-cd-bar").style.transform = `scaleX(${1 - Math.min(1, cd / 0.28)})`;
-    $("dynamo-sub").textContent = s.upgrades.dynamo_gear ? "+8.0 Wh // +0.5°C" : "+4.0 Wh // +0.5°C";
-
-    // Analog Gauges (SVG light update)
-    if (activeTab === "station") {
-      R.renderGauges($("svg-gauge-energy"), $("svg-gauge-temp"), s, cap);
-      $("station-status-tag").textContent = s.overheatCooldown > 0
-        ? "COUPURE THERM."
-        : s.temp < -20 ? "VEILLE FROIDE"
-        : s.temp < 10 ? "DÉGIVRAGE"
-        : "OPÉRATIONNEL";
-      $("breaker-load-tag").textContent = `CONSO ${rates.energyOut.toFixed(1)} Wh/s`;
-      $("directive-text").textContent = E.getCurrentDirective();
-    }
-
-    // Crisis Banner timer & visibility
-    renderCrisisBanner(s);
-
-    // Update Radar transfer window tag & drone progress bars smoothly
-    if (activeTab === "radar") {
-      const inWin = selectedTargetId && E.isTargetInWindow(selectedTargetId);
-      $("radar-window-tag").textContent = inWin ? "FENÊTRE: OPTIMALE" : "FENÊTRE: STANDARD";
-      $("radar-window-tag").style.color = inWin ? "#6FCF7F" : "#848073";
-      updateDroneBars(s);
-    }
-
-    // Bottom Nav unlock states & LEDs
-    $("nav-radar").classList.toggle("locked", !s.compartments.radar);
-    $("nav-radar").classList.toggle("has-badge", !!s.badges.radar);
-    $("nav-bay").classList.toggle("locked", !s.compartments.bay);
-    $("nav-bay").classList.toggle("has-badge", !!s.badges.bay);
-    const logsOpen = s.flags.coreCalibrated || s.compartments.archive;
-    $("nav-logs").classList.toggle("locked", !logsOpen);
-    $("nav-logs").classList.toggle("has-badge", !!s.badges.logs);
-
-    // Check if affordability or temperature thresholds changed so buttons refresh cleanly
-    const compSig = D.COMPARTMENTS.map((c) =>
-      (s.compartments[c.id] ? "2" : (s.temp >= c.minTemp && E.canAfford(c.cost) ? "1" : "0"))
-    ).join("");
-    const upSig = D.UPGRADES.map((u) =>
-      (s.upgrades[u.id] ? "2" : (E.canAfford(u.cost) ? "1" : "0"))
-    ).join("");
-    const protoSig = D.PROTOCOLS.map((p) => {
-      const st = s.protocols[p.id] || 0;
-      const stage = p.stages[st];
-      return st + (stage && E.canAfford(stage.cost) ? "y" : "n");
-    }).join("");
-    const radarWinSig = activeTab === "radar" && selectedTargetId ? (E.isTargetInWindow(selectedTargetId) ? "W" : "N") : "";
-    const sig = [
-      s.act,
-      compSig,
-      upSig,
-      protoSig,
-      radarWinSig,
-      Math.floor(s.res.energy / 14),
-      Math.floor(s.res.ti / 8),
-      Math.floor(s.res.si / 8),
-      Math.floor(s.res.cells),
-      Math.floor(s.res.data / 6),
-      s.drones.missions.map((m) => m.id + (m.encounterPending ? "!" : "")).join(","),
-      s.crisis ? s.crisis.phase + s.crisis.meteorsLeft : "none",
-      s.console.length
-    ].join("|");
-    if (sig !== lastAffordSig) {
-      lastAffordSig = sig;
-      fullRender();
-    }
-  }
-
-  function renderCrisisBanner(s) {
-    const banner = $("crisis-banner");
-    if (!s.crisis) {
-      banner.classList.add("hidden");
-      return;
-    }
-    const def = D.CRISES.find((c) => c.id === s.crisis.id);
-    banner.classList.remove("hidden");
-    banner.classList.toggle("warning-only", s.crisis.phase === "warning");
-
-    $("crisis-title").textContent = (s.crisis.phase === "warning" ? "PRÉ-ALERTE — " : "ALERTE — ") + def.name;
-    $("crisis-timer").textContent = Math.max(0, Math.ceil(s.crisis.timer)) + "s";
-    $("crisis-desc").textContent = s.crisis.phase === "warning" ? def.warnDesc : def.activeDesc;
-
-    const actEl = $("crisis-actions");
-    if (s.crisis.id === "micrometeors" && s.crisis.phase === "active" && s.crisis.meteorsLeft > 0) {
-      const canFire = s.res.energy >= 14;
-      actEl.innerHTML = `<button class="action-btn red" id="btn-crisis-laser" ${canFire ? "" : "disabled"}>LASER DE POINTAGE (-14 Wh) — ${s.crisis.meteorsLeft} REST.</button>`;
-      const b = $("btn-crisis-laser");
-      if (b) b.onclick = () => E.fireMeteorLaser();
-    } else if (s.crisis.id === "mag_storm" && s.crisis.phase === "active") {
-      const canFilter = s.res.data >= 12;
-      actEl.innerHTML = `<button class="action-btn" id="btn-crisis-filter" ${canFilter ? "" : "disabled"}>APPLIQUER FILTRE DE PHASE (-12 Ko)</button>`;
-      const b = $("btn-crisis-filter");
-      if (b) b.onclick = () => E.clearMagStorm();
-    } else if (s.crisis.id === "solar_flare" && s.breakers.solarShutters) {
-      actEl.innerHTML = `<button class="action-btn" id="btn-crisis-shutter">FERMER VOLETS SOLAIRES</button>`;
-      const b = $("btn-crisis-shutter");
-      if (b) b.onclick = () => E.toggleBreaker("solarShutters");
-    } else {
-      actEl.innerHTML = "";
-    }
-  }
-
-  function updateDroneBars(s) {
-    s.drones.missions.forEach((m) => {
-      const bar = document.getElementById("dbar-" + m.id);
-      const lbl = document.getElementById("dlbl-" + m.id);
-      if (bar) {
-        const pct = Math.min(100, (m.elapsed / (m.totalTime || 1)) * 100);
-        bar.style.width = pct.toFixed(1) + "%";
-      }
-      if (lbl) {
-        const rem = Math.max(0, Math.ceil(m.totalTime - m.elapsed));
-        lbl.textContent = m.encounterPending ? "CONTACT EN ATTENTE !" : (rem + "s");
-      }
-    });
-  }
-
-  // ========================================================================
-  // STRUCTURAL RENDERERS PER TAB
-  // ========================================================================
-  function fullRender() {
-    const s = E.getState();
-    if (activeTab === "station") renderStationTab(s);
-    else if (activeTab === "radar") renderRadarTab(s);
-    else if (activeTab === "bay") renderBayTab(s);
-    else if (activeTab === "logs") renderLogsTab(s);
-  }
-
-  function renderStationTab(s) {
-    // 1. Breakers
-    const showBreakers = s.flags.breakersUnlocked;
-    $("box-breakers").classList.toggle("hidden", !showBreakers);
-    if (showBreakers) {
-      const grid = $("breakers-grid");
-      const visibleBreakers = D.BREAKERS.filter((b) => {
-        if (b.unlockAt === "breakers") return true;
-        if (b.unlockAt === "act4") return s.act >= 4;
-        return !!s.compartments[b.unlockAt];
-      });
-      grid.innerHTML = visibleBreakers.map((b) => {
-        const isOn = !!s.breakers[b.id];
-        const alertClass = (b.id === "solarShutters" && isOn && s.crisis && s.crisis.id === "solar_flare") ? "is-alert" : "";
-        return `
-          <div class="breaker-card ${isOn ? "is-on" : ""} ${alertClass}" data-breaker="${b.id}">
-            <div class="breaker-top">
-              <span class="breaker-name">${b.name}</span>
-              <span class="rocker"><span class="rocker-knob"></span></span>
-            </div>
-            <div class="breaker-meta">${b.energyDraw > 0 ? `-${b.energyDraw.toFixed(1)} Wh/s // ` : ""}${b.desc}</div>
-          </div>
-        `;
-      }).join("");
-      grid.querySelectorAll(".breaker-card").forEach((el) => {
-        el.onclick = () => E.toggleBreaker(el.dataset.breaker);
-      });
-    }
-
-    // 2. Schematic & Compartments
-    $("box-schematic").classList.toggle("hidden", !showBreakers);
-    if (showBreakers) {
-      R.renderStationSVG($("svg-station"), s);
-      const doneCount = Object.values(s.compartments).filter(Boolean).length;
-      $("comp-progress-tag").textContent = `${doneCount}/${D.COMPARTMENTS.length} ACTIFS`;
-
-      const list = $("compartments-list");
-      // Show active + next available compartments progressively so screen stays clean
-      const visibleComps = D.COMPARTMENTS.filter((c, idx) => {
-        if (s.compartments[c.id]) return true;
-        if (idx === 0) return true;
-        const prev = D.COMPARTMENTS[idx - 1];
-        return !!s.compartments[prev.id];
-      });
-
-      list.innerHTML = visibleComps.map((c) => {
-        const done = !!s.compartments[c.id];
-        const warmOk = s.temp >= c.minTemp;
-        const canBuy = !done && warmOk && E.canAfford(c.cost);
-        return `
-          <div class="item-card ${done ? "done" : ""}">
-            <div class="item-head">
-              <span class="item-title">
-                <span class="led ${done ? "led-green" : warmOk ? "led-amber" : "led-off"}"></span>
-                ${c.code} · ${c.name}
-              </span>
-              <span class="item-status ${done ? "ok" : warmOk ? "" : "cold"}">
-                ${done ? "EN LIGNE" : warmOk ? "PRÊT" : `REQ. ${c.minTemp}°C`}
-              </span>
-            </div>
-            <p class="item-desc">${c.desc}</p>
-            ${done ? "" : `
-              <div class="item-foot">
-                <div class="cost-pills">
-                  <span class="cost-pill ${warmOk ? "ok" : "missing"}">≥ ${c.minTemp}°C</span>
-                  ${renderCostPills(c.cost, s)}
-                </div>
-                <button class="action-btn" data-comp="${c.id}" ${canBuy ? "" : "disabled"}>
-                  ${c.requiresScope ? "CALIBRER & ACTIVER" : "RESTAURER"}
-                </button>
-              </div>
-            `}
-          </div>
-        `;
-      }).join("");
-      list.querySelectorAll("[data-comp]").forEach((btn) => {
-        btn.onclick = () => E.restoreCompartment(btn.dataset.comp);
-      });
-    }
-
-    // 3. Engineering Upgrades
-    const availUpgrades = D.UPGRADES.filter((u) => !s.upgrades[u.id] && s.compartments[u.reqComp]);
-    $("box-upgrades").classList.toggle("hidden", availUpgrades.length === 0);
-    if (availUpgrades.length > 0) {
-      const uList = $("upgrades-list");
-      uList.innerHTML = availUpgrades.map((u) => {
-        const canBuy = E.canAfford(u.cost);
-        return `
-          <div class="item-card">
-            <div class="item-head">
-              <span class="item-title">${u.name}</span>
-            </div>
-            <p class="item-desc">${u.desc}</p>
-            <div class="item-foot">
-              <div class="cost-pills">${renderCostPills(u.cost, s)}</div>
-              <button class="action-btn" data-up="${u.id}" ${canBuy ? "" : "disabled"}>INSTALLER</button>
-            </div>
-          </div>
-        `;
-      }).join("");
-      uList.querySelectorAll("[data-up]").forEach((btn) => {
-        btn.onclick = () => E.buyUpgrade(btn.dataset.up);
-      });
-    }
-
-    // 4. Act IV Final Protocols
-    $("box-protocol").classList.toggle("hidden", s.act < 4);
-    if (s.act >= 4) {
-      const pList = $("protocol-list");
-      pList.innerHTML = D.PROTOCOLS.map((p) => {
-        const locked = p.requiresFlag && !s.flags[p.requiresFlag];
-        const step = s.protocols[p.id] || 0;
-        const stage = p.stages[step];
-        const done = step >= p.stages.length;
-        const canAdv = !locked && !done && E.canAfford(stage.cost);
-        return `
-          <div class="item-card ${done ? "done" : ""}">
-            <div class="item-head">
-              <span class="item-title">${p.name}</span>
-              <span class="item-status ${done ? "ok" : ""}">${locked ? "VERROUILLÉ" : `${step}/${p.stages.length}`}</span>
-            </div>
-            <div class="dim-text" style="color:var(--amber);font-family:var(--font-mono);font-size:10.5px;">${p.subtitle}</div>
-            <p class="item-desc">${locked ? p.lockHint : p.desc}</p>
-            ${(!locked && !done) ? `
-              <div class="dim-text" style="color:var(--cream);font-family:var(--font-mono);font-size:11px;margin-top:4px;">Étape : ${stage.name}</div>
-              <div class="item-foot">
-                <div class="cost-pills">${renderCostPills(stage.cost, s)}</div>
-                <button class="action-btn ${stage.interactive ? "green" : ""}" data-proto="${p.id}" ${canAdv ? "" : "disabled"}>
-                  ${stage.interactive ? "LANCER SÉQUENCE FINALE" : "CONSTRUIRE"}
-                </button>
-              </div>
-            ` : ""}
-            ${done ? `<button class="action-btn green" data-review="${p.id}">RELIRE LE BILAN DE FIN</button>` : ""}
-          </div>
-        `;
-      }).join("");
-      pList.querySelectorAll("[data-proto]").forEach((btn) => {
-        btn.onclick = () => E.advanceProtocol(btn.dataset.proto);
-      });
-      pList.querySelectorAll("[data-review]").forEach((btn) => {
-        btn.onclick = () => {
-          const pr = D.PROTOCOLS.find((x) => x.id === btn.dataset.review);
-          if (pr) openEndingModal(pr);
-        };
-      });
-    }
-
-    // 5. Console Ticker
-    $("console-feed").innerHTML = s.console.slice(0, 18).map((line) =>
-      `<div class="console-line ${line.cls}"><span class="ts">[${line.ts}]</span>${line.text}</div>`
-    ).join("");
-  }
-
-  // ========================================================================
-  // TAB 2: RADAR & DRONES
-  // ========================================================================
-  function renderRadarTab(s) {
-    const visible = E.getVisibleTargets();
-    if (!visible.some((t) => t.id === selectedTargetId) && visible.length > 0) {
-      selectedTargetId = visible[0].id;
-    }
-
-    const free = E.getFreeDrones();
-    $("drone-count-tag").textContent = `${free}/${s.drones.count} LIBRE(S)`;
-
-    // Selected Target Inspector
-    const target = visible.find((t) => t.id === selectedTargetId);
-    if (target) {
-      const ts = s.targetsState[target.id];
-      const inWin = E.isTargetInWindow(target.id);
-      const eCost = Math.round(target.energyCost * (inWin ? 0.75 : 1.0));
-      const canLaunch = free > 0 && s.res.energy >= eCost;
-
-      $("target-name").textContent = target.name.toUpperCase();
-      $("target-ring").textContent = `ANNEAU ${target.ring} · ${ts.beacon ? "BALISÉ" : ts.explored ? "EXPLORÉ" : "INCONNU"}`;
-
-      const yieldText = Object.entries(target.yields)
-        .filter(([, v]) => v > 0)
-        .map(([k, v]) => `${v} ${resLabel(k)}`)
-        .join(" · ");
-
-      const payloadHtml = D.PAYLOADS.map((pl) => `
-        <button class="payload-btn ${s.drones.selectedPayload === pl.id ? "selected" : ""}" data-payload="${pl.id}">
-          <strong>${pl.name}</strong>${pl.bonus}
-        </button>
-      `).join("");
-
-      let beaconHtml = "";
-      if (s.upgrades.beacons_tech && ts.explored && !ts.beacon) {
-        const canB = E.canAfford(target.beaconCost);
-        const bRates = Object.entries(target.beaconRate)
-          .filter(([, v]) => v > 0)
-          .map(([k, v]) => `+${v.toFixed(2)} ${resLabel(k)}/s`).join(" ");
-        beaconHtml = `
-          <div class="item-card" style="margin-top:8px;">
-            <div class="item-head">
-              <span class="item-title">DÉPLOYER BALISE AUTONOME</span>
-              <span class="item-status ok">AUTO</span>
-            </div>
-            <p class="item-desc">Flux continu : ${bRates}</p>
-            <div class="item-foot">
-              <div class="cost-pills">${renderCostPills(target.beaconCost, s)}</div>
-              <button class="action-btn green" id="btn-deploy-beacon" ${canB ? "" : "disabled"}>ANCRER BALISE</button>
-            </div>
-          </div>
-        `;
-      } else if (ts.beacon) {
-        const bRates = Object.entries(target.beaconRate)
-          .filter(([, v]) => v > 0)
-          .map(([k, v]) => `+${v.toFixed(2)} ${resLabel(k)}/s`).join(" · ");
-        beaconHtml = `<div class="synergy-list"><span class="syn-pos">BALISE ACTIVE : ${bRates}</span></div>`;
-      }
-
-      $("target-details").innerHTML = `
-        <p class="item-desc">${target.desc}</p>
-        <div class="dim-text" style="font-family:var(--font-mono);font-size:10.5px;">Récolte de base : <strong style="color:var(--cream)">${yieldText}</strong></div>
-        <div class="payload-row">${payloadHtml}</div>
-        <div class="item-foot">
-          <div class="cost-pills">
-            <span class="cost-pill ${s.res.energy >= eCost ? "ok" : "missing"}">${eCost} Wh ${inWin ? "(-25%)" : ""}</span>
-            <span class="cost-pill">~${Math.round(target.flightTime * (inWin ? 0.72 : 1))}s</span>
-          </div>
-          <button class="action-btn" id="btn-launch-drone" ${canLaunch ? "" : "disabled"}>
-            ${free > 0 ? "LANCER DRONE" : "HANGAR VIDE"}
-          </button>
-        </div>
-        ${beaconHtml}
-      `;
-
-      $("target-details").querySelectorAll("[data-payload]").forEach((btn) => {
-        btn.onclick = () => E.setPayload(btn.dataset.payload);
-      });
-      const lBtn = $("btn-launch-drone");
-      if (lBtn) lBtn.onclick = () => E.launchDrone(target.id);
-      const bBtn = $("btn-deploy-beacon");
-      if (bBtn) bBtn.onclick = () => E.deployBeacon(target.id);
-    }
-
-    // Active Drone Missions
-    const mList = $("drone-missions-list");
-    if (s.drones.missions.length === 0) {
-      mList.innerHTML = `<div class="dim-text">Aucun drone en vol. Tous les appareils sont arrimés au hangar.</div>`;
-    } else {
-      mList.innerHTML = s.drones.missions.map((m) => {
-        const t = D.TARGETS.find((x) => x.id === m.targetId);
-        const pct = Math.min(100, (m.elapsed / (m.totalTime || 1)) * 100);
-        return `
-          <div class="drone-row">
-            <div class="drone-row-top">
-              <span style="color:var(--amber)">DRN-0${m.droneNum} → ${t ? t.name : m.targetId}</span>
-              <span id="dlbl-${m.id}">${m.encounterPending ? "CONTACT !" : Math.ceil(m.totalTime - m.elapsed) + "s"}</span>
-            </div>
-            <div class="progress-track"><div class="progress-fill ${m.encounterPending ? "green" : ""}" id="dbar-${m.id}" style="width:${pct.toFixed(1)}%"></div></div>
-            ${m.encounterPending ? `<button class="action-btn green" style="margin-top:6px;width:100%" data-enc="${m.id}">OUVRIR RAPPORT DE CONTACT</button>` : ""}
-          </div>
-        `;
-      }).join("");
-      mList.querySelectorAll("[data-enc]").forEach((btn) => {
-        btn.onclick = () => {
-          const m = s.drones.missions.find((x) => x.id === btn.dataset.enc);
-          const t = m && D.TARGETS.find((x) => x.id === m.targetId);
-          if (m && t) openEncounterModal(m, t);
-        };
-      });
-    }
-
-    // Quick Targets List
-    const qList = $("radar-targets-quick");
-    qList.innerHTML = visible.map((t) => {
-      const ts = s.targetsState[t.id];
-      const inWin = E.isTargetInWindow(t.id);
-      return `
-        <button class="quick-target-btn ${t.id === selectedTargetId ? "selected" : ""} ${inWin ? "in-window" : ""}" data-qt="${t.id}">
-          <span class="qt-name">${t.name}</span>
-          <span class="qt-sub">A${t.ring} · ${ts.beacon ? "BALISE OK" : ts.explored ? "Exploré" : "Nouveau"}${inWin ? " · OPTIMAL" : ""}</span>
-        </button>
-      `;
-    }).join("");
-    qList.querySelectorAll("[data-qt]").forEach((btn) => {
-      btn.onclick = () => {
-        selectedTargetId = btn.dataset.qt;
-        R09.Audio.click(1.1);
-        renderRadarTab(E.getState());
-      };
-    });
-  }
-
-  // ========================================================================
-  // TAB 3: 4x4 MODULAR BAY
-  // ========================================================================
-  function renderBayTab(s) {
-    const bayStats = E.computeBayStats();
-    const agg = bayStats.agg;
-
-    $("bay-summary-tag").textContent = `${agg.occupiedCount}/16 OCCUPÉS`;
-    $("bay-mode-build").classList.toggle("active", bayMode === "build");
-    $("bay-mode-move").classList.toggle("active", bayMode === "move");
-
-    $("bay-metrics-strip").innerHTML = `
-      <div class="bay-metric"><span>BILAN ÉNERGIE</span><strong style="color:var(--amber)">+${agg.energyDay.toFixed(1)} / -${agg.energyUse.toFixed(1)}</strong></div>
-      <div class="bay-metric"><span>FLUX THERMIQUE</span><strong style="color:${agg.heatNet > 0.6 ? "var(--red)" : "var(--green)"}">${agg.heatNet >= 0 ? "+" : ""}${agg.heatNet.toFixed(1)}°C/s</strong></div>
-      <div class="bay-metric"><span>PRODUCTION</span><strong style="color:var(--cream)">${agg.tiRate.toFixed(2)}Ti · ${agg.siRate.toFixed(2)}Si</strong></div>
-    `;
-
-    // 4x4 Grid
-    const grid = $("bay-grid");
-    grid.innerHTML = s.bay.map((slot, idx) => {
-      const info = bayStats.cellsInfo[idx];
-      const def = slot ? E.getModuleDef(slot.id) : null;
-      const cls = [
-        "bay-cell",
-        info.zone === "hull" ? "zone-hull" : "zone-core",
-        idx === selectedBayCell ? "selected" : "",
-        moveSourceCell === idx ? "move-source" : "",
-        info.overheated ? "overheated" : "",
-        info.damaged ? "damaged" : ""
-      ].join(" ");
-      return `
-        <div class="${cls}" data-cell="${idx}">
-          <span class="bay-cell-zone-tag">${info.zone === "hull" ? "COQ" : "NOY"}</span>
-          ${info.badge ? `<span class="bay-cell-badge ${info.overheated || info.damaged ? "warn" : ""}">${info.badge}</span>` : ""}
-          ${def ? R.getBayModuleSVG(def.id) + `<span class="bay-mod-code">${def.code}</span>` : `<span class="dim" style="font-family:var(--font-mono);font-size:9px;">VIDE</span>`}
-        </div>
-      `;
-    }).join("");
-
-    grid.querySelectorAll(".bay-cell").forEach((el) => {
-      el.onclick = () => {
-        const idx = parseInt(el.dataset.cell, 10);
-        if (bayMode === "move") {
-          if (moveSourceCell === null) {
-            if (s.bay[idx]) {
-              moveSourceCell = idx;
-              selectedBayCell = idx;
-              R09.Audio.click(1.1);
-            }
-          } else {
-            if (moveSourceCell !== idx) {
-              const ok = E.moveBayModule(moveSourceCell, idx);
-              if (!ok) R09.Audio.alertBeep();
-            }
-            moveSourceCell = null;
-            selectedBayCell = idx;
-          }
-        } else {
-          selectedBayCell = idx;
-          R09.Audio.click(1.05);
-        }
-        renderBayTab(E.getState());
-      };
-    });
-
-    // Inspector / Build Palette for selected cell
-    const slot = s.bay[selectedBayCell];
-    const info = bayStats.cellsInfo[selectedBayCell];
-    $("bay-cell-title").textContent = `ALVÉOLE #${selectedBayCell + 1}`;
-    $("bay-cell-zone").textContent = info.zone === "hull" ? "COQUE EXTÉRIEURE" : "NOYAU (+15% BONUS)";
-
-    const content = $("bay-cell-content");
-    if (bayMode === "move") {
-      content.innerHTML = `<p class="dim-text">${moveSourceCell === null
-        ? "Touchez un module installé pour le sélectionner, puis touchez sa nouvelle case (gratuit). Attention : Solaires et Radiateurs exigent une case COQUE."
-        : `Déplacement depuis l'alvéole #${moveSourceCell + 1} : touchez la case de destination.`}</p>`;
-      return;
-    }
-
-    if (slot) {
-      const def = E.getModuleDef(slot.id);
-      const synHtml = info.synergies.length > 0
-        ? `<div class="synergy-list">${info.synergies.map((sy) => `<div class="${sy.cls}">• ${sy.text}</div>`).join("")}</div>`
-        : `<div class="synergy-list"><span class="syn-neu">Aucune synergie d'adjacence active sur cette case.</span></div>`;
-      content.innerHTML = `
-        <div class="item-head" style="margin-bottom:4px;">
-          <span class="item-title">${def.name} (${def.code})</span>
-          <span class="item-status ${info.active ? "ok" : ""}">${info.damaged ? "ENDOMMAGÉ" : info.overheated ? "SURCHAUFFE" : "ACTIF"}</span>
-        </div>
-        <p class="item-desc">${def.desc}</p>
-        ${synHtml}
-        <div class="item-foot" style="margin-top:8px;">
-          ${info.damaged ? `<button class="action-btn green" id="btn-bay-repair" ${E.canAfford({ ti: 8, si: 5 }) ? "" : "disabled"}>RÉPARER (8 Ti, 5 Si)</button>` : ""}
-          <button class="action-btn red" id="btn-bay-dismantle">DÉMANTELER (80% REMB.)</button>
-        </div>
-      `;
-      const repBtn = $("btn-bay-repair");
-      if (repBtn) repBtn.onclick = () => E.repairBayModule(selectedBayCell);
-      $("btn-bay-dismantle").onclick = () => E.dismantleBayModule(selectedBayCell);
-    } else {
-      // Build Palette
-      content.innerHTML = `<div class="mod-palette">${D.BAY_MODULES.map((m) => {
-        const zoneOk = !m.hullOnly || info.zone === "hull";
-        const canBuy = zoneOk && E.canAfford(m.cost);
-        return `
-          <div class="item-card" style="${zoneOk ? "" : "opacity:0.45"}">
-            <div class="item-head">
-              <span class="item-title">${m.name}</span>
-              <span class="item-status">${m.hullOnly ? "COQUE REQ." : "LIBRE"}</span>
-            </div>
-            <p class="item-desc">${m.desc}</p>
-            <div class="item-foot">
-              <div class="cost-pills">${renderCostPills(m.cost, s)}</div>
-              <button class="action-btn" data-build="${m.id}" ${canBuy ? "" : "disabled"}>POSER</button>
-            </div>
-          </div>
-        `;
-      }).join("")}</div>`;
-      content.querySelectorAll("[data-build]").forEach((btn) => {
-        btn.onclick = () => E.placeBayModule(selectedBayCell, btn.dataset.build);
-      });
-    }
-  }
-
-  // ========================================================================
-  // TAB 4: ARCHIVES & FRAME DECODER
-  // ========================================================================
-  function renderLogsTab(s) {
-    const decCount = E.getDecryptedCount();
-    $("logs-count-tag").textContent = `${decCount}/${D.LOGS.length} DÉCRYPTÉS`;
-    const hasDecoder = !!s.compartments.archive;
-    $("logs-intro").textContent = hasDecoder
-      ? "Décodeur de trames opérationnel. Sélectionnez une archive corrompue pour reconstruire son signal."
-      : "Les fragments clairs sont lisibles immédiatement. Restaurez les Banques Mémoire (SEC-06) pour décrypter les entrées corrompues.";
-
-    const list = $("logs-list");
-    list.innerHTML = D.LOGS.map((l) => {
+    const hasDec = !!s.compartments.archive;
+    const gridHtml = D.LOGS.map((l) => {
       const st = s.logs[l.id];
       if (!st || !st.discovered) {
-        return `
-          <div class="log-card undiscovered">
-            <div class="log-meta">ARCHIVE #${l.num} // SEGMENT NON LOCALISÉ</div>
-            <div class="log-corrupt">[ EN ATTENTE DE RÉCUPÉRATION SUR LE RADAR OU LA STATION ]</div>
-          </div>
-        `;
+        return `<div class="tape-slot unk"><small>BANDE #${l.num}</small><strong>NON LOCALISÉE</strong></div>`;
       }
       if (st.decrypted) {
-        return `
-          <div class="log-card decrypted">
-            <div class="log-meta">ARCHIVE #${l.num} · ${l.date} · ${l.author}</div>
-            <div class="item-title" style="margin-bottom:4px;">${l.title}</div>
-            <p class="log-excerpt">${l.body}</p>
-          </div>
-        `;
+        return `<button class="tape-slot dec" data-read="${l.id}"><small>#${l.num} · ${l.date}</small><strong>${l.title}</strong></button>`;
       }
-      // Discovered but encrypted
-      const canDecode = hasDecoder && E.canAfford({ data: l.dataCost });
-      return `
-        <div class="log-card encrypted">
-          <div class="log-meta">ARCHIVE #${l.num} · ${l.date} · TRAME CORROMPUE</div>
-          <div class="item-title">${l.title}</div>
-          <div class="log-corrupt" style="margin:4px 0;">[ SIGNAL FRAGMENTÉ — PARITÉ INVALIDE ]</div>
-          <div class="item-foot">
-            <div class="cost-pills">
-              <span class="cost-pill ${s.res.data >= l.dataCost ? "ok" : "missing"}">${l.dataCost} Ko</span>
-              ${hasDecoder ? "" : `<span class="cost-pill missing">REQ. BANQUES MÉMOIRE</span>`}
-            </div>
-            <button class="action-btn" data-decode="${l.id}" ${canDecode ? "" : "disabled"}>RECONSTRUIRE TRAME</button>
-          </div>
-        </div>
-      `;
+      return `<button class="tape-slot enc" data-dec="${l.id}"><small>#${l.num} · CORROMPUE (${l.dataCost} Ko)</small><strong>${l.title}</strong></button>`;
     }).join("");
 
-    list.querySelectorAll("[data-decode]").forEach((btn) => {
+    openModal(`LECTEUR DE BANDES (${E.getDecryptedCount()}/${D.LOGS.length})`, `
+      <p class="sheet-desc">${hasDec ? "Touchez une bande verte pour l'écouter, ou une bande ambre pour reconstruire sa trame." : "Restaurez les Banques Mémoire (bas-gauche) pour décrypter les bandes ambre."}</p>
+      <div class="tape-grid">${gridHtml}</div>
+    `);
+
+    $("modal-body").querySelectorAll("[data-read]").forEach((btn) => {
       btn.onclick = () => {
-        const log = D.LOGS.find((x) => x.id === btn.dataset.decode);
-        if (!log) return;
+        const l = D.LOGS.find((x) => x.id === btn.dataset.read);
+        if (!l) return;
+        R09.Audio.click(1.1);
+        openModal(`BANDE #${l.num} — ${l.title.toUpperCase()}`, `
+          <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">${l.date} · ${l.author}</div>
+          <div class="story-card">${l.body}</div>
+          <button class="game-btn steel" id="btn-back-tapes">◀ RETOUR AUX BANDES</button>
+        `);
+        $("btn-back-tapes").onclick = () => openTapeDeckModal();
+      };
+    });
+
+    $("modal-body").querySelectorAll("[data-dec]").forEach((btn) => {
+      btn.onclick = () => {
+        const l = D.LOGS.find((x) => x.id === btn.dataset.dec);
+        if (!l) return;
+        if (!hasDec) { showToast("Restaurez les Banques Mémoire d'abord.", "amber"); return; }
+        if (!E.canAfford({ data: l.dataCost })) { showToast(`Il faut ${l.dataCost} Ko de données.`, "red"); return; }
         openFramePuzzleModal({
-          title: `DÉCODAGE — ARCHIVE #${log.num}`,
-          puzzle: log.puzzle,
+          title: `DÉCODAGE — BANDE #${l.num}`,
+          puzzle: l.puzzle,
           onSuccess: () => {
-            E.completeLogDecryption(log.id);
+            E.completeLogDecryption(l.id);
+            openTapeDeckModal();
           }
         });
       };
     });
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 1: ANALOG OSCILLOSCOPE CALIBRATION
-  // ========================================================================
   function openOscilloscopeModal(opts) {
     const targetF = opts.hard ? 2.6 : 2.1;
     const targetA = opts.hard ? 0.78 : 0.72;
     const targetP = opts.hard ? 2.3 : 1.7;
+    let userF = 1.2, userA = 0.45, userP = 0.4, locked = false, raf = null;
 
-    let userF = 1.2, userA = 0.45, userP = 0.4;
-    let locked = false;
-    let rafId = null;
-
-    openModal(opts.title || "CALIBRAGE OSCILLOSCOPE", `
-      <p class="dim-text">${opts.subtitle || "Superposez l'onde verte sur l'onde ambre de référence."}</p>
-      <div class="crt-well scope-well">
-        <canvas id="canvas-scope" width="400" height="150"></canvas>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:11px;">
-        <span>SYNCHRONISATION</span>
-        <strong id="scope-sync-val" style="color:var(--amber)">0%</strong>
-      </div>
-      <div class="slider-group">
-        <div class="slider-label"><span>FRÉQUENCE</span><span id="lbl-f">1.20 Hz</span></div>
-        <input type="range" class="hw-slider" id="sl-f" min="0.8" max="3.5" step="0.05" value="${userF}" />
-      </div>
-      <div class="slider-group">
-        <div class="slider-label"><span>AMPLITUDE</span><span id="lbl-a">45%</span></div>
-        <input type="range" class="hw-slider" id="sl-a" min="0.2" max="1.0" step="0.02" value="${userA}" />
-      </div>
-      <div class="slider-group">
-        <div class="slider-label"><span>PHASE</span><span id="lbl-p">0.40 rad</span></div>
-        <input type="range" class="hw-slider" id="sl-p" min="0" max="6.2" step="0.1" value="${userP}" />
-      </div>
-      <button class="action-btn green" id="btn-scope-lock" disabled style="width:100%;">VERROUILLER LE SIGNAL (≥ 90%)</button>
+    openModal(opts.title || "OSCILLOSCOPE", `
+      <p class="sheet-desc">${opts.subtitle || "Alignez l'onde verte sur l'onde ambre."}</p>
+      <div class="crt-frame"><canvas id="canvas-scope" width="400" height="150"></canvas></div>
+      <div class="slider-lbl"><span>SYNCHRONISATION</span><strong id="sc-sync" class="amber">0%</strong></div>
+      <div class="slider-group"><div class="slider-lbl"><span>FRÉQUENCE</span><span id="sc-f">1.20 Hz</span></div><input type="range" class="hw-slider" id="in-f" min="0.8" max="3.5" step="0.05" value="1.2"></div>
+      <div class="slider-group"><div class="slider-lbl"><span>AMPLITUDE</span><span id="sc-a">45%</span></div><input type="range" class="hw-slider" id="in-a" min="0.2" max="1.0" step="0.02" value="0.45"></div>
+      <div class="slider-group"><div class="slider-lbl"><span>PHASE</span><span id="sc-p">0.40 rad</span></div><input type="range" class="hw-slider" id="in-p" min="0" max="6.2" step="0.1" value="0.4"></div>
+      <button class="game-btn green" id="btn-sc-ok" disabled>VERROUILLER (≥ 90%)</button>
     `);
 
-    const canvas = $("canvas-scope");
-    const ctx = canvas.getContext("2d");
-
-    function calcSync() {
+    const cv = $("canvas-scope"), ctx = cv.getContext("2d");
+    let anim = 0;
+    function syncVal() {
       const df = Math.abs(userF - targetF) / 1.5;
       const da = Math.abs(userA - targetA) / 0.7;
       let dp = Math.abs(userP - targetP) % (Math.PI * 2);
       if (dp > Math.PI) dp = Math.PI * 2 - dp;
-      const dpNorm = dp / Math.PI;
-      const err = df * 0.42 + da * 0.28 + dpNorm * 0.30;
-      return Math.max(0, Math.min(100, Math.round((1 - err) * 100)));
+      return Math.max(0, Math.min(100, Math.round((1 - (df * 0.42 + da * 0.28 + (dp / Math.PI) * 0.30)) * 100)));
     }
-
-    let phaseAnim = 0;
     function loop() {
-      phaseAnim += 0.04;
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.fillStyle = "#080b08";
-      ctx.fillRect(0, 0, w, h);
-
-      // CRT Grid
-      ctx.strokeStyle = "rgba(111,207,127,0.1)";
-      ctx.lineWidth = 1;
+      anim += 0.04;
+      const w = cv.width, h = cv.height;
+      ctx.fillStyle = "#070a08"; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(111,207,127,0.1)"; ctx.lineWidth = 1;
       for (let x = 0; x <= w; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
       for (let y = 0; y <= h; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
 
-      // Target Wave (Amber Dashed)
-      ctx.save();
-      ctx.strokeStyle = "#E8A33D";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([6, 4]);
-      ctx.beginPath();
+      ctx.save(); ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath();
       for (let x = 0; x < w; x += 3) {
-        const t = (x / w) * Math.PI * 2;
-        const y = h * 0.5 + Math.sin(t * targetF + targetP + phaseAnim) * (h * 0.38 * targetA);
+        const y = h * 0.5 + Math.sin((x / w) * Math.PI * 2 * targetF + targetP + anim) * (h * 0.38 * targetA);
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke(); ctx.restore();
+
+      const sv = syncVal();
+      ctx.strokeStyle = sv >= 90 ? "#6fcf7f" : "#89c9a2"; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let x = 0; x < w; x += 3) {
+        const y = h * 0.5 + Math.sin((x / w) * Math.PI * 2 * userF + userP + anim) * (h * 0.38 * userA);
         if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
-      ctx.restore();
-
-      // User Wave (Phosphor Green)
-      const sync = calcSync();
-      ctx.save();
-      ctx.strokeStyle = sync >= 90 ? "#6FCF7F" : "#89c9a2";
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let x = 0; x < w; x += 3) {
-        const t = (x / w) * Math.PI * 2;
-        const jitter = sync >= 90 ? 0 : (Math.random() - 0.5) * 1.4;
-        const y = h * 0.5 + Math.sin(t * userF + userP + phaseAnim) * (h * 0.38 * userA) + jitter;
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      ctx.restore();
-
-      $("scope-sync-val").textContent = sync + "%";
-      $("scope-sync-val").style.color = sync >= 90 ? "#6FCF7F" : "#E8A33D";
-      $("btn-scope-lock").disabled = sync < 90;
-
-      if (!locked) rafId = requestAnimationFrame(loop);
+      $("sc-sync").textContent = sv + "%";
+      $("sc-sync").style.color = sv >= 90 ? "#6fcf7f" : "#e8a33d";
+      $("btn-sc-ok").disabled = sv < 90;
+      if (!locked) raf = requestAnimationFrame(loop);
     }
-
-    $("sl-f").oninput = (e) => { userF = parseFloat(e.target.value); $("lbl-f").textContent = userF.toFixed(2) + " Hz"; };
-    $("sl-a").oninput = (e) => { userA = parseFloat(e.target.value); $("lbl-a").textContent = Math.round(userA * 100) + "%"; };
-    $("sl-p").oninput = (e) => { userP = parseFloat(e.target.value); $("lbl-p").textContent = userP.toFixed(2) + " rad"; };
-
-    $("btn-scope-lock").onclick = () => {
-      locked = true;
-      cancelAnimationFrame(rafId);
-      closeModal();
-      if (opts.onSuccess) opts.onSuccess();
-    };
-
-    rafId = requestAnimationFrame(loop);
-    modalCleanups.push(() => cancelAnimationFrame(rafId));
+    $("in-f").oninput = (e) => { userF = parseFloat(e.target.value); $("sc-f").textContent = userF.toFixed(2) + " Hz"; };
+    $("in-a").oninput = (e) => { userA = parseFloat(e.target.value); $("sc-a").textContent = Math.round(userA * 100) + "%"; };
+    $("in-p").oninput = (e) => { userP = parseFloat(e.target.value); $("sc-p").textContent = userP.toFixed(2) + " rad"; };
+    $("btn-sc-ok").onclick = () => { locked = true; cancelAnimationFrame(raf); closeModal(); if (opts.onSuccess) opts.onSuccess(); };
+    raf = requestAnimationFrame(loop);
+    modalCleanups.push(() => cancelAnimationFrame(raf));
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 2: SIGNAL FRAME RECONSTRUCTION PUZZLE
-  // ========================================================================
   function openFramePuzzleModal(opts) {
     const p = opts.puzzle;
-    const positions = p.starts.slice();
-    const len = 9;
-    const targetCol = 4;
+    const pos = p.starts.slice();
+    const len = 9, targetCol = 4;
 
-    openModal(opts.title || "RECONSTRUCTION DE TRAME", `
-      <p class="dim-text">Alignez tous les pics de signal sur la colonne centrale (<strong>5</strong>). ${p.coupling ? "<span style='color:var(--amber)'>Couplage en cascade : décaler une piste décale aussi la suivante (la dernière piste reste libre).</span>" : ""}</p>
-      <div id="frame-tracks-box" style="display:flex;flex-direction:column;gap:7px;"></div>
-      <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:11px;margin-top:4px;">
-        <span>PARITÉ DE TRAME</span>
-        <strong id="frame-parity-val" style="color:var(--amber)">0%</strong>
-      </div>
-      <button class="action-btn green" id="btn-frame-confirm" disabled style="width:100%;">VALIDER ET DÉCRYPTER</button>
+    openModal(opts.title || "ALIGNEMENT TRAME", `
+      <p class="sheet-desc">Alignez chaque pic sur la colonne <strong>5</strong>. ${p.coupling ? "<span class='amber'>Couplage en cascade : bouger une piste décale aussi la suivante (la dernière est libre).</span>" : ""}</p>
+      <div id="fp-box" style="display:flex;flex-direction:column;gap:6px;"></div>
+      <div class="slider-lbl"><span>PARITÉ</span><strong id="fp-pct" class="amber">0%</strong></div>
+      <button class="game-btn green" id="fp-ok" disabled>VALIDER</button>
     `);
 
-    function renderTracks() {
-      let aligned = 0;
-      const html = positions.map((pos, idx) => {
-        const isOk = pos === targetCol;
-        if (isOk) aligned++;
+    function drawTracks() {
+      let okCount = 0;
+      $("fp-box").innerHTML = pos.map((v, idx) => {
+        const ok = v === targetCol;
+        if (ok) okCount++;
         let cells = "";
         for (let c = 0; c < len; c++) {
-          const isPeak = c === pos;
-          const isNear = Math.abs(c - pos) === 1;
-          cells += `<div class="frame-cell ${c === targetCol ? "target-col" : ""} ${isPeak ? "lit" : ""} ${isPeak && isOk ? "locked" : ""}">${isPeak ? "▲" : isNear ? "·" : c + 1}</div>`;
+          cells += `<div class="frame-cell ${c === targetCol ? "target-col" : ""} ${c === v ? "lit" : ""} ${c === v && ok ? "locked" : ""}">${c === v ? "▲" : c + 1}</div>`;
         }
         return `
           <div class="frame-track">
             <div class="frame-cells">${cells}</div>
-            <div class="frame-controls">
-              <span class="mono-micro">PISTE 0${idx + 1} ${isOk ? "<span style='color:var(--green)'>[OK]</span>" : ""}</span>
-              <div style="display:flex;gap:6px;">
-                <button class="hw-btn" data-shift="${idx}:-1">◀ -1</button>
-                <button class="hw-btn" data-shift="${idx}:1">+1 ▶</button>
+            <div class="frame-ctrls">
+              <span>PISTE 0${idx + 1} ${ok ? "<strong class='green'>OK</strong>" : ""}</span>
+              <div style="display:flex;gap:5px;">
+                <button class="pill-btn" data-sh="${idx}:-1">◀ -1</button>
+                <button class="pill-btn" data-sh="${idx}:1">+1 ▶</button>
               </div>
             </div>
           </div>
         `;
       }).join("");
+      const pct = Math.round((okCount / pos.length) * 100);
+      $("fp-pct").textContent = pct + "%";
+      $("fp-pct").style.color = pct === 100 ? "#6fcf7f" : "#e8a33d";
+      $("fp-ok").disabled = pct < 100;
 
-      $("frame-tracks-box").innerHTML = html;
-      const pct = Math.round((aligned / positions.length) * 100);
-      $("frame-parity-val").textContent = pct + "%";
-      $("frame-parity-val").style.color = pct === 100 ? "#6FCF7F" : "#E8A33D";
-      $("btn-frame-confirm").disabled = pct < 100;
-
-      $("frame-tracks-box").querySelectorAll("[data-shift]").forEach((btn) => {
+      $("fp-box").querySelectorAll("[data-sh]").forEach((btn) => {
         btn.onclick = () => {
-          const [iStr, dStr] = btn.dataset.shift.split(":");
-          const idx = parseInt(iStr, 10);
-          const delta = parseInt(dStr, 10);
-          positions[idx] = (positions[idx] + delta + len) % len;
-          if (p.coupling && idx + 1 < positions.length) {
-            positions[idx + 1] = (positions[idx + 1] + delta + len) % len;
-          }
-          R09.Audio.click(1.0 + idx * 0.08);
-          renderTracks();
+          const [iS, dS] = btn.dataset.sh.split(":");
+          const idx = parseInt(iS, 10), delta = parseInt(dS, 10);
+          pos[idx] = (pos[idx] + delta + len) % len;
+          if (p.coupling && idx + 1 < pos.length) pos[idx + 1] = (pos[idx + 1] + delta + len) % len;
+          R09.Audio.click(1 + idx * 0.08);
+          drawTracks();
         };
       });
     }
-
-    $("btn-frame-confirm").onclick = () => {
-      closeModal();
-      if (opts.onSuccess) opts.onSuccess();
-    };
-    renderTracks();
+    $("fp-ok").onclick = () => { closeModal(); if (opts.onSuccess) opts.onSuccess(); };
+    drawTracks();
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 3: RETROGRADE BURN FINALE (Protocole RETOUR)
-  // ========================================================================
   function openBurnFinaleModal(opts) {
-    let thrust = 50;
-    let angle = 82;
-    openModal("SÉQUENCE DE POUSSÉE — PROTOCOLE RETOUR", `
-      <p class="dim-text">Réglez la poussée ionique et l'angle d'entrée atmosphérique dans la fenêtre verte (<strong>Poussée 74–82%</strong>, <strong>Angle -6.5° à -5.5°</strong>) avant d'allumer la tuyère.</p>
-      <div class="narrative-box" id="burn-readout" style="font-family:var(--font-mono);font-size:11.5px;"></div>
-      <div class="slider-group">
-        <div class="slider-label"><span>POUSSÉE IONIQUE</span><span id="burn-t-val">50%</span></div>
-        <input type="range" class="hw-slider" id="burn-t" min="20" max="100" step="1" value="50" />
-      </div>
-      <div class="slider-group">
-        <div class="slider-label"><span>ANGLE D'ENTRÉE</span><span id="burn-a-val">-8.2°</span></div>
-        <input type="range" class="hw-slider" id="burn-a" min="30" max="90" step="1" value="82" />
-      </div>
-      <button class="action-btn green" id="btn-burn-go" disabled style="width:100%;">ALLUMER LA TUYÈRE RÉTROGRADE</button>
+    let thrust = 50, angle = 82;
+    openModal("POUSSÉE RÉTROGRADE — RETOUR", `
+      <p class="sheet-desc">Calibrez dans le couloir vert : <strong>Poussée 74–82%</strong> et <strong>Angle -6.5° à -5.5°</strong>.</p>
+      <div class="story-card" id="br-info" style="font-family:var(--font-mono);font-size:11px;"></div>
+      <div class="slider-group"><div class="slider-lbl"><span>POUSSÉE</span><span id="br-t">50%</span></div><input type="range" class="hw-slider" id="in-bt" min="20" max="100" value="50"></div>
+      <div class="slider-group"><div class="slider-lbl"><span>ANGLE</span><span id="br-a">-8.2°</span></div><input type="range" class="hw-slider" id="in-ba" min="30" max="90" value="82"></div>
+      <button class="game-btn green" id="btn-br-go" disabled>ALLUMER LA TUYÈRE</button>
     `);
-
-    function updateBurn() {
-      const realAngle = -(angle / 10);
+    function upd() {
+      const ang = -(angle / 10);
       const tOk = thrust >= 74 && thrust <= 82;
-      const aOk = realAngle <= -5.5 && realAngle >= -6.5;
-      $("burn-t-val").textContent = thrust + "%";
-      $("burn-a-val").textContent = realAngle.toFixed(1) + "°";
-      $("burn-readout").innerHTML =
-        `CORRIDOR DE RENTRÉE :\n` +
-        `• Poussée : ${tOk ? "<span style='color:var(--green)'>NOMINALE</span>" : "<span style='color:var(--amber)'>HORS FENÊTRE (visez 74–82%)</span>"}\n` +
-        `• Couloir thermique : ${aOk ? "<span style='color:var(--green)'>SÉCURISÉ</span>" : "<span style='color:var(--amber)'>RISQUE REBOND / SURCHAUFFE (visez -6.5° à -5.5°)</span>"}`;
-      $("btn-burn-go").disabled = !(tOk && aOk);
+      const aOk = ang <= -5.5 && ang >= -6.5;
+      $("br-t").textContent = thrust + "%";
+      $("br-a").textContent = ang.toFixed(1) + "°";
+      $("br-info").innerHTML = `• Poussée : ${tOk ? "<span class='green'>NOMINALE</span>" : "<span class='amber'>HORS FENÊTRE</span>"}\n• Angle : ${aOk ? "<span class='green'>SÉCURISÉ</span>" : "<span class='amber'>HORS COULOIR</span>"}`;
+      $("btn-br-go").disabled = !(tOk && aOk);
     }
-
-    $("burn-t").oninput = (e) => { thrust = parseInt(e.target.value, 10); updateBurn(); };
-    $("burn-a").oninput = (e) => { angle = parseInt(e.target.value, 10); updateBurn(); };
-    $("btn-burn-go").onclick = () => {
-      closeModal();
-      if (opts.onSuccess) opts.onSuccess();
-    };
-    updateBurn();
+    $("in-bt").oninput = (e) => { thrust = parseInt(e.target.value, 10); upd(); };
+    $("in-ba").oninput = (e) => { angle = parseInt(e.target.value, 10); upd(); };
+    $("btn-br-go").onclick = () => { closeModal(); if (opts.onSuccess) opts.onSuccess(); };
+    upd();
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 4: DRONE FIRST-CONTACT ENCOUNTER
-  // ========================================================================
   function openEncounterModal(mission, target) {
     const enc = target.encounter;
-    const choicesHtml = enc.choices.map((c, idx) => `
-      <button class="choice-btn" data-choice="${idx}">
-        <strong>${c.label}</strong>
-        <span>${c.sub}</span>
-      </button>
-    `).join("");
-
     openModal(enc.title, `
-      <div class="narrative-box">${enc.text}</div>
-      <div style="display:flex;flex-direction:column;gap:7px;">${choicesHtml}</div>
+      <div class="story-card">${enc.text}</div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        ${enc.choices.map((c, idx) => `<button class="choice-card" data-ch="${idx}"><strong>${c.label}</strong><span>${c.sub}</span></button>`).join("")}
+      </div>
     `, { hideClose: true });
-
-    $("modal-body").querySelectorAll("[data-choice]").forEach((btn) => {
-      btn.onclick = () => {
-        const idx = parseInt(btn.dataset.choice, 10);
-        closeModal();
-        E.resolveEncounter(mission.id, idx);
-      };
+    $("modal-body").querySelectorAll("[data-ch]").forEach((b) => {
+      b.onclick = () => { closeModal(); E.resolveEncounter(mission.id, parseInt(b.dataset.ch, 10)); };
     });
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 5: MISSION ENDING EPILOGUE
-  // ========================================================================
   function openEndingModal(proto) {
     const s = E.getState();
     openModal(proto.endingTitle, `
-      <div class="narrative-box">${proto.endingText}</div>
+      <div class="story-card">${proto.endingText}</div>
       <div class="stats-grid">
-        <div class="stat-tile"><small>DURÉE DE MISSION</small><strong>${formatDuration(s.simTime)}</strong></div>
-        <div class="stat-tile"><small>ORBITES COMPLÉTÉES</small><strong>#${s.orbits}</strong></div>
-        <div class="stat-tile"><small>ARCHIVES DÉCRYPTÉES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
-        <div class="stat-tile"><small>SORTIES DE DRONES</small><strong>${s.stats.droneFlights}</strong></div>
+        <div class="stat-box"><small>DURÉE</small><strong>${formatDuration(s.simTime)}</strong></div>
+        <div class="stat-box"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
+        <div class="stat-box"><small>BANDES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
+        <div class="stat-box"><small>DRONES</small><strong>${s.stats.droneFlights}</strong></div>
       </div>
-      <button class="action-btn green" id="btn-end-rewind" style="width:100%;">REVENIR AVANT LE PROTOCOLE FINAL (AUTRE FIN)</button>
-      <button class="action-btn secondary" id="btn-end-close" style="width:100%;">CONTINUER EN MODE LIBRE</button>
+      <button class="game-btn green" id="end-rew">REVENIR AVANT LE FINAL (AUTRE FIN)</button>
+      <button class="game-btn steel" id="end-free">CONTINUER EN MODE LIBRE</button>
     `);
-    $("btn-end-rewind").onclick = () => {
-      closeModal();
-      E.restorePreEnding();
-    };
-    $("btn-end-close").onclick = () => {
-      closeModal();
-      E.setPaused(false);
-    };
+    $("end-rew").onclick = () => { closeModal(); E.restorePreEnding(); };
+    $("end-free").onclick = () => { closeModal(); E.setPaused(false); };
   }
 
-  // ========================================================================
-  // INTERACTIVE MODAL 6: SYSTEM & SAVE MENU
-  // ========================================================================
   function openSystemModal() {
     const s = E.getState();
-    let confirmReset = false;
+    let armed = false;
     openModal("SYSTÈME & SAUVEGARDE", `
       <div class="stats-grid">
-        <div class="stat-tile"><small>TEMPS DE VOL</small><strong>${formatDuration(s.simTime)}</strong></div>
-        <div class="stat-tile"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
-        <div class="stat-tile"><small>ARCHIVES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
-        <div class="stat-tile"><small>CRISES GÉRÉES</small><strong>${s.stats.crisesHandled}</strong></div>
+        <div class="stat-box"><small>TEMPS DE VOL</small><strong>${formatDuration(s.simTime)}</strong></div>
+        <div class="stat-box"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
+        <div class="stat-box"><small>BANDES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
+        <div class="stat-box"><small>CRISES</small><strong>${s.stats.crisesHandled}</strong></div>
       </div>
-      <p class="dim-text">Sauvegarde automatique active toutes les 5 secondes. Vous pouvez aussi copier/coller votre code de sauvegarde ci-dessous :</p>
-      <textarea class="save-textarea" id="save-code-area" placeholder="Collez un code de sauvegarde ici ou cliquez sur Exporter..."></textarea>
+      <textarea class="save-box" id="sv-area" placeholder="Sauvegarde auto toutes les 5s. Exportez ou collez un code ici..."></textarea>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-        <button class="action-btn secondary" id="btn-save-export">EXPORTER CODE</button>
-        <button class="action-btn" id="btn-save-import">IMPORTER CODE</button>
+        <button class="game-btn steel" id="sv-exp">EXPORTER</button>
+        <button class="game-btn" id="sv-imp">IMPORTER</button>
       </div>
-      <div id="save-msg" class="dim-text" style="color:var(--green);min-height:16px;"></div>
-      <button class="action-btn red" id="btn-reset-save" style="width:100%;margin-top:4px;">RÉINITIALISER LA CAMPAGNE</button>
+      <div id="sv-msg" class="mini-row-sub green"></div>
+      <button class="game-btn red" id="sv-rst">RÉINITIALISER LA PARTIE</button>
     `);
-
-    $("btn-save-export").onclick = () => {
+    $("sv-exp").onclick = () => {
       const code = E.exportSaveString();
-      $("save-code-area").value = code;
-      $("save-code-area").select();
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).catch(() => {});
-      }
-      $("save-msg").textContent = "Code généré et copié dans le presse-papiers.";
+      $("sv-area").value = code;
+      $("sv-area").select();
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).catch(() => {});
+      $("sv-msg").textContent = "Code copié dans le presse-papiers.";
     };
-    $("btn-save-import").onclick = () => {
-      const ok = E.importSaveString($("save-code-area").value);
-      $("save-msg").style.color = ok ? "var(--green)" : "var(--red)";
-      $("save-msg").textContent = ok ? "Sauvegarde restaurée avec succès !" : "Code invalide.";
-      if (ok) fullRender();
+    $("sv-imp").onclick = () => {
+      const ok = E.importSaveString($("sv-area").value);
+      $("sv-msg").className = "mini-row-sub " + (ok ? "green" : "hot");
+      $("sv-msg").textContent = ok ? "Sauvegarde restaurée !" : "Code invalide.";
+      if (ok) updateHUD();
     };
-    $("btn-reset-save").onclick = () => {
-      if (!confirmReset) {
-        confirmReset = true;
-        $("btn-reset-save").textContent = "CONFIRMER : EFFACER TOUTE LA PROGRESSION ?";
-        return;
-      }
-      E.resetCampaign();
-      closeModal();
-      switchTab("station");
+    $("sv-rst").onclick = () => {
+      if (!armed) { armed = true; $("sv-rst").textContent = "CONFIRMER EFFACEMENT ?"; return; }
+      E.resetCampaign(); closeModal(); switchView("station");
     };
   }
 
   // ========================================================================
-  // MAIN ANIMATION & TICK LOOP
+  // DIRECT WORLD CANVAS TAP HANDLER
+  // ========================================================================
+  function handleCanvasTap(e) {
+    const rect = $("game-canvas").getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const hit = R.hitTest(x, y);
+    const s = E.getState();
+
+    if (!hit) {
+      closeSheet();
+      return;
+    }
+
+    if (hit.kind === "meteor") {
+      if (!E.fireMeteorLaser(hit.cx, hit.cy)) {
+        showToast("14 Wh requis pour le laser !", "red");
+      }
+      return;
+    }
+
+    if (hit.kind === "solarWings") {
+      if (s.compartments.solar) {
+        E.toggleBreaker("solarShutters");
+        showToast(s.breakers.solarShutters ? "Volets solaires OUVERTS" : "Volets solaires FERMÉS", "amber");
+      } else {
+        R09.Audio.click();
+        openSheet({ kind: "room", id: "solar" });
+      }
+      return;
+    }
+
+    if (hit.kind === "radarDish") {
+      if (s.compartments.radar) switchView("orbit");
+      else { R09.Audio.click(); openSheet({ kind: "room", id: "radar" }); }
+      return;
+    }
+
+    if (hit.kind === "protocolBay") {
+      R09.Audio.click();
+      openSheet({ kind: "protocol", id: "protocol" });
+      return;
+    }
+
+    if (hit.kind === "room") {
+      // Early Act I: tapping Core directly cranks the dynamo for instant tactile joy!
+      if (hit.id === "core" && !s.flags.breakersUnlocked) {
+        triggerCrankAction();
+        return;
+      }
+      R09.Audio.click(1.05);
+      openSheet({ kind: "room", id: hit.id });
+      return;
+    }
+
+    if (hit.kind === "target") {
+      selectedTargetId = hit.id;
+      R09.Audio.ping();
+      openSheet({ kind: "target", id: hit.id });
+      return;
+    }
+
+    if (hit.kind === "bayMoveToggle") {
+      bayMode = bayMode === "build" ? "move" : "build";
+      moveSourceCell = null;
+      R09.Audio.click();
+      closeSheet();
+      showToast(bayMode === "move" ? "Touchez un module puis sa destination." : "Mode Construction / Inspection", "amber");
+      return;
+    }
+
+    if (hit.kind === "bayCell") {
+      const idx = hit.id;
+      if (bayMode === "move") {
+        if (moveSourceCell === null) {
+          if (s.bay[idx]) { moveSourceCell = idx; selectedBayCell = idx; R09.Audio.click(1.1); }
+        } else {
+          if (moveSourceCell !== idx) {
+            if (!E.moveBayModule(moveSourceCell, idx)) {
+              R09.Audio.alertBeep();
+              showToast("Placement impossible (Solaires/Radiateurs = COQUE).", "red");
+            }
+          }
+          moveSourceCell = null;
+          selectedBayCell = idx;
+        }
+      } else {
+        selectedBayCell = idx;
+        R09.Audio.click(1.05);
+        openSheet({ kind: "bayCell", id: idx });
+      }
+    }
+  }
+
+  function triggerCrankAction() {
+    if (E.crankDynamo()) {
+      crankVisualAngle += 75;
+      const arm = $("crank-arm");
+      if (arm) arm.setAttribute("transform", `rotate(${crankVisualAngle} 28 28)`);
+    }
+  }
+
+  // ========================================================================
+  // MAIN ANIMATION LOOP
   // ========================================================================
   function frame(ts) {
-    if (!lastFrameTime) lastFrameTime = ts;
-    const rawDt = Math.min(0.25, (ts - lastFrameTime) / 1000);
-    lastFrameTime = ts;
+    if (!lastFrame) lastFrame = ts;
+    const rawDt = Math.min(0.25, (ts - lastFrame) / 1000);
+    lastFrame = ts;
 
     E.tick(rawDt);
 
-    const s = E.getState();
-    R.drawOrbitStrip($("canvas-orbit"), s, E.getOrbitInfo());
-    if (activeTab === "radar") {
-      R.drawRadar($("canvas-radar"), s, selectedTargetId, E.isPaused() ? 0 : rawDt * E.getSpeed());
-    }
+    R.drawFrame($("game-canvas"), viewMode, {
+      selectedRoomId: sheetContext && sheetContext.kind === "room" ? sheetContext.id : (sheetContext && sheetContext.kind === "protocol" ? "protocol" : null),
+      selectedTargetId,
+      selectedBayCell,
+      moveSourceCell,
+      bayMode
+    }, rawDt);
 
-    uiAccum += rawDt;
-    if (uiAccum >= 0.18) {
-      uiAccum = 0;
-      updateTelemetryOnly();
+    hudAccum += rawDt;
+    if (hudAccum >= 0.16) {
+      hudAccum = 0;
+      updateHUD();
     }
 
     requestAnimationFrame(frame);
   }
 
-  // ========================================================================
-  // INITIALIZATION
-  // ========================================================================
   function init() {
     E.init();
 
-    // Top hardware controls
-    $("btn-speed").onclick = () => { E.toggleSpeed(); updateTelemetryOnly(); };
-    $("btn-pause").onclick = () => { E.togglePause(); updateTelemetryOnly(); };
-    $("btn-sound").onclick = () => { R09.Audio.toggle(); updateTelemetryOnly(); };
+    $("btn-speed").onclick = () => { E.toggleSpeed(); updateHUD(); };
+    $("btn-pause").onclick = () => { E.togglePause(); updateHUD(); };
+    $("btn-sound").onclick = () => { R09.Audio.toggle(); updateHUD(); };
     $("btn-menu").onclick = () => openSystemModal();
+    $("sheet-close").onclick = () => closeSheet();
     $("modal-close").onclick = () => closeModal();
+    $("btn-crank-fab").onclick = () => triggerCrankAction();
 
-    // Primary Dynamo
-    $("btn-dynamo").onclick = () => E.crankDynamo();
-
-    // Bottom Navigation
-    document.querySelectorAll(".nav-btn").forEach((btn) => {
-      btn.onclick = () => switchTab(btn.dataset.tab);
+    document.querySelectorAll(".cam-btn").forEach((btn) => {
+      btn.onclick = () => switchView(btn.dataset.view);
     });
 
-    // Bay mode buttons
-    $("bay-mode-build").onclick = () => {
-      bayMode = "build";
-      moveSourceCell = null;
-      R09.Audio.click();
-      renderBayTab(E.getState());
-    };
-    $("bay-mode-move").onclick = () => {
-      bayMode = "move";
-      moveSourceCell = null;
-      R09.Audio.click();
-      renderBayTab(E.getState());
-    };
+    $("game-canvas").addEventListener("click", handleCanvasTap);
 
-    // Radar canvas tap selection
-    $("canvas-radar").addEventListener("click", (e) => {
-      const rect = e.target.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const hit = R.hitTestRadar(x, y);
-      if (hit) {
-        selectedTargetId = hit;
-        R09.Audio.ping();
-        renderRadarTab(E.getState());
-      }
-    });
-
-    // Engine event hooks
     E.onEvent((ev, payload) => {
       if (ev === "stateChanged") {
-        fullRender();
-        updateTelemetryOnly();
+        updateHUD();
+        if (sheetContext) renderSheet();
+      } else if (ev === "toast") {
+        showToast(payload.text, payload.cls);
+      } else if (ev === "fx") {
+        R.triggerFX(payload);
       } else if (ev === "openOscilloscope") {
         openOscilloscopeModal(payload);
       } else if (ev === "openFramePuzzle") {
@@ -1187,11 +924,10 @@ R09.UI = (function () {
       }
     });
 
-    fullRender();
-    updateTelemetryOnly();
+    updateHUD();
     requestAnimationFrame(frame);
   }
 
   document.addEventListener("DOMContentLoaded", init);
-  return { switchTab };
+  return { switchView };
 })();

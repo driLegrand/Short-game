@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RELAIS 09 — Core Simulation Engine, Bay Adjacency Solver & Save System
+   RELAIS 09 v2 — Core Simulation Engine + Visual FX Emitter
    ========================================================================== */
 window.R09 = window.R09 || {};
 
@@ -10,20 +10,16 @@ R09.Engine = (function () {
 
   let state = null;
   let paused = false;
-  let speed = 1; // 1 or 2
+  let speed = 1;
   let dynamoCooldown = 0;
+  let flywheelVel = 0; // Visual spin speed of the core hand-crank flywheel
   let saveTimer = 0;
   let listeners = [];
 
-  // Create fresh campaign state
   function createFreshState() {
     const targetsState = {};
     D.TARGETS.forEach((t) => {
-      targetsState[t.id] = {
-        angle: t.angle0,
-        explored: false,
-        beacon: false
-      };
+      targetsState[t.id] = { angle: t.angle0, explored: false, beacon: false };
     });
 
     const logs = {};
@@ -37,19 +33,13 @@ R09.Engine = (function () {
     return {
       version: 1,
       simTime: 0,
-      orbitAngle: 0.35, // Start in daylight (~60s before first eclipse)
+      orbitAngle: 0.32,
       orbits: 1,
       altitude: 420.0,
       act: 1,
       temp: -62.0,
       overheatCooldown: 0,
-      res: {
-        energy: 4.0,
-        ti: 0,
-        si: 0,
-        cells: 0,
-        data: 0
-      },
+      res: { energy: 4.0, ti: 0, si: 0, cells: 0, data: 0 },
       flags: {
         breakersUnlocked: false,
         coreCalibrated: false,
@@ -81,76 +71,43 @@ R09.Engine = (function () {
       targetsState,
       bay: new Array(16).fill(null),
       logs,
-      protocols: {
-        balise: 0,
-        retour: 0,
-        echo: 0
-      },
+      protocols: { balise: 0, retour: 0, echo: 0 },
       crisis: null,
       nextCrisisAt: 999999,
-      badges: {
-        radar: false,
-        bay: false,
-        logs: false
-      },
-      stats: {
-        dynamoClicks: 0,
-        droneFlights: 0,
-        crisesHandled: 0,
-        logsDecrypted: 1
-      },
-      console: [
-        { ts: "00:00", text: "RÉVEIL D'URGENCE — Bus primaire hors ligne. Température critique (-62°C).", cls: "amber" },
-        { ts: "00:00", text: "Actionnez la dynamo auxiliaire pour amorcer le tableau de disjoncteurs.", cls: "" }
-      ]
+      badges: { orbit: false, bay: false, logs: false },
+      stats: { dynamoClicks: 0, droneFlights: 0, crisesHandled: 0, logsDecrypted: 1 }
     };
   }
 
-  function formatSimTime(sec) {
-    const s = Math.max(0, Math.floor(sec));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
-  }
-
-  function addConsole(text, cls = "") {
-    if (!state) return;
-    state.console.unshift({
-      ts: formatSimTime(state.simTime),
-      text,
-      cls
-    });
-    if (state.console.length > 42) state.console.pop();
-  }
-
-  function emit(eventName, payload) {
+  function emit(ev, payload) {
     listeners.forEach((fn) => {
-      try { fn(eventName, payload); } catch (e) { console.error(e); }
+      try { fn(ev, payload); } catch (e) { console.error(e); }
     });
   }
 
-  function onEvent(fn) {
-    listeners.push(fn);
-  }
+  function onEvent(fn) { listeners.push(fn); }
+  function toast(text, cls = "") { emit("toast", { text, cls }); }
+  function fx(type, data) { emit("fx", { type, ...data }); }
 
-  // ========================================================================
-  // ORBITAL HELPERS
-  // ========================================================================
   function getOrbitInfo() {
-    const frac = ((state.orbitAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2);
+    const frac = (((state.orbitAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2);
     const isDay = frac < D.SUNLIT_RATIO;
     const remFrac = isDay ? (D.SUNLIT_RATIO - frac) : (1 - frac);
     const remSec = Math.ceil(remFrac * D.ORBIT_PERIOD);
-    return { frac, isDay, remSec };
+    // Smooth sunlight factor 0..1 for atmospheric lighting transitions
+    let sunFactor = 0;
+    if (frac < 0.04) sunFactor = frac / 0.04;
+    else if (frac < D.SUNLIT_RATIO - 0.04) sunFactor = 1;
+    else if (frac < D.SUNLIT_RATIO + 0.04) sunFactor = 1 - (frac - (D.SUNLIT_RATIO - 0.04)) / 0.08;
+    else if (frac > 0.96) sunFactor = (frac - 0.96) / 0.04;
+    return { frac, isDay, remSec, sunFactor: Math.max(0, Math.min(1, sunFactor)) };
   }
 
-  // Transfer window on radar: angle between -0.75 rad and +0.75 rad (top-right arc)
   function isTargetInWindow(targetId) {
     const ts = state.targetsState[targetId];
     if (!ts) return false;
     let a = ts.angle % (Math.PI * 2);
     if (a < 0) a += Math.PI * 2;
-    // Green transfer arc sits around top (-PI/2 => 3*PI/2 = 4.712 rad, +- 0.78 rad)
     const center = Math.PI * 1.5;
     let diff = Math.abs(a - center);
     if (diff > Math.PI) diff = Math.PI * 2 - diff;
@@ -173,7 +130,7 @@ R09.Engine = (function () {
   }
 
   // ========================================================================
-  // 4x4 MODULAR BAY ADJACENCY SOLVER
+  // 4x4 MODULAR BAY SOLVER (Also exports visual pipe connections!)
   // ========================================================================
   function cellZone(idx) {
     const r = Math.floor(idx / 4);
@@ -199,22 +156,13 @@ R09.Engine = (function () {
   function computeBayStats(bayArray) {
     const bay = bayArray || state.bay;
     const cellsInfo = new Array(16);
+    const links = []; // Visual glowing conduits between synergistic adjacent cells!
     const agg = {
-      energyDay: 0,
-      energyNight: 0,
-      energyUse: 0,
-      capBonus: 0,
-      tiRate: 0,
-      siRate: 0,
-      dataRate: 0,
-      cellUse: 0,
-      heatNet: 0,
-      droneSpeedMult: 1,
-      deflectorCount: 0,
-      occupiedCount: 0
+      energyDay: 0, energyNight: 0, energyUse: 0, capBonus: 0,
+      tiRate: 0, siRate: 0, dataRate: 0, cellUse: 0,
+      heatNet: 0, droneSpeedMult: 1, deflectorCount: 0, occupiedCount: 0
     };
 
-    // Pass 1: detect damaged & calculator overheating (adjacent to reactor with no radiator cooling either)
     const calcOverheated = new Array(16).fill(false);
     for (let i = 0; i < 16; i++) {
       const slot = bay[i];
@@ -229,39 +177,33 @@ R09.Engine = (function () {
           );
           if (!hasRadSelf && !hasRadReactor) {
             calcOverheated[i] = true;
+            adjReactors.forEach((ri) => links.push({ a: i, b: ri, color: "#e05240" }));
           }
         }
       }
     }
 
-    // Pass 2: compute synergies & aggregate rates
     for (let i = 0; i < 16; i++) {
       const zone = cellZone(i);
       const slot = bay[i];
       const info = {
-        zone,
-        active: false,
-        overheated: calcOverheated[i],
-        damaged: !!(slot && slot.damaged),
-        synergies: [],
-        badge: ""
+        zone, active: false, overheated: calcOverheated[i],
+        damaged: !!(slot && slot.damaged), synergies: [], badge: ""
       };
       cellsInfo[i] = info;
-
       if (!slot) continue;
       agg.occupiedCount++;
       const def = getModuleDef(slot.id);
       if (!def) continue;
 
       if (slot.damaged) {
-        info.synergies.push({ cls: "syn-neg", text: "ENDOMMAGÉ — Réparation requise." });
+        info.synergies.push({ cls: "hot", text: "Endommagé — Réparation requise" });
         info.badge = "HS";
         continue;
       }
-
       if (calcOverheated[i]) {
-        info.synergies.push({ cls: "syn-neg", text: "SURCHAUFFE — Adjacent à un Réacteur sans Radiateur !" });
-        info.badge = "CHAUD";
+        info.synergies.push({ cls: "hot", text: "Surchauffe ! Éloignez du Réacteur ou ajoutez un Radiateur" });
+        info.badge = "HOT";
         continue;
       }
 
@@ -270,43 +212,38 @@ R09.Engine = (function () {
       const coreMult = zone === "core" ? 1.15 : 1.0;
 
       if (def.id === "panneau") {
-        const adjSolar = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "panneau").length;
-        const gen = def.energyDay + adjSolar * 0.45;
-        agg.energyDay += gen;
+        const adj = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "panneau");
+        agg.energyDay += def.energyDay + adj.length * 0.45;
         agg.heatNet += def.heat;
-        if (adjSolar > 0) {
-          info.synergies.push({ cls: "syn-pos", text: `+${(adjSolar * 0.45).toFixed(2)} Wh/s (réseau solaire ×${adjSolar})` });
-          info.badge = `+${adjSolar}`;
+        adj.forEach((ni) => { if (ni > i) links.push({ a: i, b: ni, color: "#e8a33d" }); });
+        if (adj.length > 0) {
+          info.synergies.push({ cls: "green", text: `+${(adj.length * 0.45).toFixed(2)} Wh/s (réseau solaire)` });
+          info.badge = `+${adj.length}`;
         }
       } else if (def.id === "batterie") {
-        const adjBat = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "batterie").length;
-        const cap = Math.round((def.capBonus + adjBat * 18) * coreMult);
+        const adj = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "batterie");
+        const cap = Math.round((def.capBonus + adj.length * 18) * coreMult);
         agg.capBonus += cap;
-        if (zone === "core") info.synergies.push({ cls: "syn-pos", text: "+15% capacité (NOYAU blindé)" });
-        if (adjBat > 0) info.synergies.push({ cls: "syn-pos", text: `+${adjBat * 18} Wh (banque accu ×${adjBat})` });
-        if (adjBat > 0 || zone === "core") info.badge = `+${cap}`;
+        adj.forEach((ni) => { if (ni > i) links.push({ a: i, b: ni, color: "#6fcf7f" }); });
+        if (zone === "core") info.synergies.push({ cls: "green", text: "+15% capacité (NOYAU)" });
+        if (adj.length > 0) info.synergies.push({ cls: "green", text: `+${adj.length * 18} Wh (accu voisin)` });
+        if (adj.length > 0 || zone === "core") info.badge = `+${cap}`;
       } else if (def.id === "fonderie") {
-        const hasReactor = nbs.some((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "reacteur");
-        const mult = (hasReactor ? 1.5 : 1.0) * coreMult;
+        const adjR = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "reacteur");
+        const mult = (adjR.length > 0 ? 1.5 : 1.0) * coreMult;
         agg.tiRate += def.tiRate * mult;
         agg.energyUse += def.energyUse;
         agg.heatNet += def.heat;
-        if (hasReactor) {
-          info.synergies.push({ cls: "syn-pos", text: "+50% rendement (couplage Réacteur)" });
-          info.badge = "+50%";
-        }
-        if (zone === "core") info.synergies.push({ cls: "syn-pos", text: "+15% rendement (NOYAU)" });
+        adjR.forEach((ni) => links.push({ a: i, b: ni, color: "#e8a33d" }));
+        if (adjR.length > 0) { info.synergies.push({ cls: "green", text: "+50% Ti (Réacteur voisin)" }); info.badge = "+50%"; }
       } else if (def.id === "fablab") {
-        const hasCalc = nbs.some((ni) => bay[ni] && !bay[ni].damaged && !calcOverheated[ni] && bay[ni].id === "calculateur");
-        const mult = (hasCalc ? 1.5 : 1.0) * coreMult;
+        const adjC = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && !calcOverheated[ni] && bay[ni].id === "calculateur");
+        const mult = (adjC.length > 0 ? 1.5 : 1.0) * coreMult;
         agg.siRate += def.siRate * mult;
         agg.energyUse += def.energyUse;
         agg.heatNet += def.heat;
-        if (hasCalc) {
-          info.synergies.push({ cls: "syn-pos", text: "+50% rendement (guidage Calculateur)" });
-          info.badge = "+50%";
-        }
-        if (zone === "core") info.synergies.push({ cls: "syn-pos", text: "+15% rendement (NOYAU)" });
+        adjC.forEach((ni) => links.push({ a: i, b: ni, color: "#6fcf7f" }));
+        if (adjC.length > 0) { info.synergies.push({ cls: "green", text: "+50% Si (Calculateur voisin)" }); info.badge = "+50%"; }
       } else if (def.id === "reacteur") {
         const hasFuel = state.res.cells > 0.05;
         const prod = (hasFuel ? def.energyConst : def.energyIdle) * coreMult;
@@ -314,34 +251,21 @@ R09.Engine = (function () {
         agg.energyNight += prod;
         if (hasFuel) agg.cellUse += def.cellUse;
         agg.heatNet += def.heat;
-        if (zone === "core") {
-          info.synergies.push({ cls: "syn-pos", text: "+15% puissance (NOYAU blindé)" });
-          info.badge = "+15%";
-        }
-        if (!hasFuel) {
-          info.synergies.push({ cls: "syn-neu", text: "Mode veille isotopique (+2.2 Wh/s, sans cellule)." });
-        }
+        if (zone === "core") { info.synergies.push({ cls: "green", text: "+15% énergie (NOYAU)" }); info.badge = "+15%"; }
+        if (!hasFuel) info.synergies.push({ cls: "amber", text: "Veille (+2.2 Wh/s sans isotope)" });
       } else if (def.id === "radiateur") {
-        const hotCount = nbs.filter((ni) =>
-          bay[ni] && !bay[ni].damaged && (bay[ni].id === "reacteur" || bay[ni].id === "fonderie" || bay[ni].id === "fablab")
-        ).length;
-        const cool = def.coolBase + hotCount * def.coolPerHot;
+        const hot = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && (bay[ni].id === "reacteur" || bay[ni].id === "fonderie" || bay[ni].id === "fablab"));
+        const cool = def.coolBase + hot.length * def.coolPerHot;
         agg.heatNet -= cool;
-        if (hotCount > 0) {
-          info.synergies.push({ cls: "syn-pos", text: `-${(hotCount * def.coolPerHot).toFixed(1)}°C/s (échange direct ×${hotCount})` });
-          info.badge = `-${cool.toFixed(1)}°`;
-        } else {
-          info.badge = `-${cool.toFixed(1)}°`;
-        }
+        hot.forEach((ni) => links.push({ a: i, b: ni, color: "#79bfd9" }));
+        info.badge = `-${cool.toFixed(1)}°`;
+        if (hot.length > 0) info.synergies.push({ cls: "cold", text: `Refroidit ${hot.length} module(s) chaud(s)` });
       } else if (def.id === "calculateur") {
         agg.dataRate += def.dataRate * coreMult;
         agg.energyUse += def.energyUse;
         agg.heatNet += def.heat;
         agg.droneSpeedMult += def.droneSpeedBonus;
-        if (zone === "core") {
-          info.synergies.push({ cls: "syn-pos", text: "+15% calcul (NOYAU blindé)" });
-          info.badge = "+15%";
-        }
+        if (zone === "core") { info.synergies.push({ cls: "green", text: "+15% calcul (NOYAU)" }); info.badge = "+15%"; }
       } else if (def.id === "bouclier") {
         agg.deflectorCount += 1;
         if (state.breakers.deflector) {
@@ -349,25 +273,19 @@ R09.Engine = (function () {
           agg.heatNet += def.heat;
           info.badge = "ON";
         } else {
-          info.synergies.push({ cls: "syn-neu", text: "En veille — activez le disjoncteur DÉFLECTEUR EM." });
-          info.badge = "VEIL";
+          info.synergies.push({ cls: "amber", text: "En veille — activez BOUCL. en bas" });
+          info.badge = "OFF";
         }
       }
     }
 
-    return { cellsInfo, agg };
+    return { cellsInfo, agg, links };
   }
 
-  // ========================================================================
-  // STATION RATES & CAPACITIES
-  // ========================================================================
   function getEnergyCap() {
     let cap = 40;
-    D.COMPARTMENTS.forEach((c) => {
-      if (state.compartments[c.id]) cap += c.capBonus;
-    });
-    const bayStats = computeBayStats();
-    cap += bayStats.agg.capBonus;
+    D.COMPARTMENTS.forEach((c) => { if (state.compartments[c.id]) cap += c.capBonus; });
+    cap += computeBayStats().agg.capBonus;
     return cap;
   }
 
@@ -384,37 +302,19 @@ R09.Engine = (function () {
     const bayStats = computeBayStats();
     const eff = getThermalEfficiency();
 
-    let energyIn = 0;
-    let energyOut = 0;
-    let tempDelta = 0;
-    let tiRate = 0;
-    let siRate = 0;
-    let cellsRate = 0;
-    let dataRate = 0;
+    let energyIn = 0, energyOut = 0, tempDelta = 0;
+    let tiRate = 0, siRate = 0, cellsRate = 0, dataRate = 0;
 
-    // 1. Primary Solar Wing + Bay Solar
     const shuttersOpen = state.breakers.solarShutters;
     const flareActive = state.crisis && state.crisis.id === "solar_flare" && state.crisis.phase === "active";
 
     if (orbit.isDay && shuttersOpen) {
-      if (state.compartments.solar) {
-        energyIn += 3.2 + (state.upgrades.solar_coat ? 2.0 : 0);
-      }
-      energyIn += bayStats.agg.energyDay;
+      if (state.compartments.solar) energyIn += 3.2 + (state.upgrades.solar_coat ? 2.0 : 0);
+      energyIn += (bayStats.agg.energyDay - bayStats.agg.energyNight);
     }
-    // Night-only / constant bay energy (reactors)
     energyIn += bayStats.agg.energyNight;
-    // Note: reactors were added to both energyDay & energyNight in bayStats; avoid double count on day
-    if (orbit.isDay && shuttersOpen) {
-      energyIn -= bayStats.agg.energyNight;
-    }
+    if (state.compartments.core) energyIn += 1.6;
 
-    // 2. Auxiliary Core constant output
-    if (state.compartments.core) {
-      energyIn += 1.6;
-    }
-
-    // 3. Breakers draw & effects
     if (state.breakers.heater) {
       energyOut += 1.7;
       tempDelta += state.compartments.thermal ? 3.6 : 2.25;
@@ -427,33 +327,21 @@ R09.Engine = (function () {
       energyOut += 0.9;
       dataRate += 0.06 * eff;
     }
-    if (state.breakers.deflector && state.compartments.bay) {
-      energyOut += 1.5;
-    }
-    if (state.breakers.stabilizer && state.act >= 4) {
-      energyOut += 2.2;
-    }
+    if (state.breakers.deflector && state.compartments.bay) energyOut += 1.5;
+    if (state.breakers.stabilizer && state.act >= 4) energyOut += 2.2;
 
-    // 4. Ambient deep-space thermal loss
     let spaceChill = state.compartments.thermal ? -0.45 : -0.88;
-    if (!orbit.isDay) spaceChill *= 1.2; // slightly colder in eclipse
+    if (!orbit.isDay) spaceChill *= 1.2;
     if (state.crisis && state.crisis.id === "valve_freeze" && state.crisis.phase === "active") {
-      const shieldMult = state.upgrades.thermal_shield ? 0.65 : 1.0;
-      spaceChill *= (1 + 1.1 * shieldMult);
+      spaceChill *= (1 + 1.1 * (state.upgrades.thermal_shield ? 0.65 : 1.0));
     }
-    // Equilibrium pull toward -70C so it doesn't cool forever past -70
-    if (state.temp > -68) {
-      tempDelta += spaceChill;
-    }
+    if (state.temp > -68) tempDelta += spaceChill;
 
-    // 5. Solar flare heat if shutters open
     if (flareActive && shuttersOpen) {
-      const shieldMult = state.upgrades.thermal_shield ? 0.65 : 1.0;
-      tempDelta += 3.1 * shieldMult;
-      energyIn += 1.5; // overload surge
+      tempDelta += 3.1 * (state.upgrades.thermal_shield ? 0.65 : 1.0);
+      energyIn += 1.5;
     }
 
-    // 6. Bay industrial production & heat (only if bay restored and not thermally tripped)
     if (state.compartments.bay) {
       const hasPower = state.res.energy > 0.5 || (energyIn >= energyOut + bayStats.agg.energyUse);
       if (hasPower && state.overheatCooldown <= 0) {
@@ -463,13 +351,11 @@ R09.Engine = (function () {
         dataRate += bayStats.agg.dataRate * eff;
         cellsRate -= bayStats.agg.cellUse;
         tempDelta += bayStats.agg.heatNet;
-      } else {
-        // Radiators still cool passively!
-        if (bayStats.agg.heatNet < 0) tempDelta += bayStats.agg.heatNet;
+      } else if (bayStats.agg.heatNet < 0) {
+        tempDelta += bayStats.agg.heatNet;
       }
     }
 
-    // 7. Autonomous Beacons passive harvest
     D.TARGETS.forEach((t) => {
       if (state.targetsState[t.id] && state.targetsState[t.id].beacon) {
         tiRate += (t.beaconRate.ti || 0);
@@ -479,36 +365,18 @@ R09.Engine = (function () {
       }
     });
 
-    // 8. Act IV orbital altitude drift
     let altRate = 0;
     if (state.act >= 4 && !state.flags.endingReached) {
-      altRate = -0.055; // Gentle ~3.3 km/min base decay
-      if (state.breakers.stabilizer && state.res.energy > 1) {
-        altRate += 0.065; // Stabilizer gently climbs back up!
-      }
+      altRate = -0.055;
+      if (state.breakers.stabilizer && state.res.energy > 1) altRate += 0.065;
       if (state.breakers.deflector && bayStats.agg.deflectorCount > 0 && state.res.energy > 1) {
         altRate += 0.025 * Math.min(2, bayStats.agg.deflectorCount);
       }
     }
 
-    return {
-      energyIn,
-      energyOut,
-      energyNet: energyIn - energyOut,
-      tempDelta,
-      tiRate,
-      siRate,
-      cellsRate,
-      dataRate,
-      altRate,
-      bayStats,
-      eff
-    };
+    return { energyIn, energyOut, energyNet: energyIn - energyOut, tempDelta, tiRate, siRate, cellsRate, dataRate, altRate, bayStats, eff };
   }
 
-  // ========================================================================
-  // COST CHECKS & SPENDING
-  // ========================================================================
   function canAfford(cost) {
     if (!cost) return true;
     for (const [k, v] of Object.entries(cost)) {
@@ -544,13 +412,14 @@ R09.Engine = (function () {
     state.res.energy = Math.min(cap, state.res.energy + gain);
     state.temp = Math.min(90, state.temp + 0.55);
     state.stats.dynamoClicks++;
-    dynamoCooldown = 0.28;
+    dynamoCooldown = 0.25;
+    flywheelVel = Math.min(18, flywheelVel + 9);
     R09.Audio.dynamo();
+    fx("crank", { amount: gain });
 
-    // Unlock breakers at 10 Wh
     if (!state.flags.breakersUnlocked && state.res.energy >= 10) {
       state.flags.breakersUnlocked = true;
-      addConsole("BUS AUXILIAIRE ALIMENTÉ — Tableau de disjoncteurs et schéma structurel en ligne.", "green");
+      toast("Bus auxiliaire activé ! Disjoncteur CHAUFF. en bas.", "green");
       R09.Audio.chime();
     }
     emit("stateChanged");
@@ -561,22 +430,20 @@ R09.Engine = (function () {
     if (!(id in state.breakers)) return;
     state.breakers[id] = !state.breakers[id];
     R09.Audio.breaker(state.breakers[id]);
+    if (id === "solarShutters") fx("shutters", { open: state.breakers[id] });
     emit("stateChanged");
   }
 
   function restoreCompartment(id, skipScope = false) {
     const comp = D.COMPARTMENTS.find((c) => c.id === id);
     if (!comp || state.compartments[id]) return false;
-    if (state.temp < comp.minTemp) return false;
-    if (!canAfford(comp.cost)) return false;
+    if (state.temp < comp.minTemp || !canAfford(comp.cost)) return false;
 
     if (comp.requiresScope && !skipScope) {
       emit("openOscilloscope", {
         title: "CALIBRAGE — CŒUR AUXILIAIRE",
-        subtitle: "Alignez l'onde verte sur la porteuse ambre pour verrouiller le générateur interne.",
-        onSuccess: () => {
-          restoreCompartment(id, true);
-        }
+        subtitle: "Superposez l'onde verte sur la porteuse ambre.",
+        onSuccess: () => restoreCompartment(id, true)
       });
       return true;
     }
@@ -584,31 +451,30 @@ R09.Engine = (function () {
     spend(comp.cost);
     state.compartments[id] = true;
     R09.Audio.chime();
-    addConsole(`COMPARTIMENT RESTAURÉ : ${comp.name} (+${comp.capBonus} Wh cap.).`, "green");
+    fx("restore", { roomId: id });
+    toast(`${comp.name} en ligne (+${comp.capBonus} Wh cap.)`, "green");
 
     if (id === "solar") {
       state.breakers.solarShutters = true;
-      addConsole("Aile photovoltaïque déployée. Surveillez les phases d'éclipse sur la bande orbitale.", "amber");
     } else if (id === "core") {
       state.flags.coreCalibrated = true;
       unlockLog("log_02");
       state.badges.logs = true;
-      addConsole("Cœur auxiliaire synchronisé (+1.6 Wh/s). Archive #02 détectée.", "green");
     } else if (id === "radar") {
       state.act = Math.max(state.act, 2);
-      state.badges.radar = true;
-      addConsole("ACTE II — Coupole Radar en ligne. Drone autonome DRN-01 prêt dans le hangar.", "amber");
+      state.badges.orbit = true;
+      toast("ACTE II — Vue ORBITE & Drone DRN-01 débloqués !", "amber");
     } else if (id === "bay") {
       state.act = Math.max(state.act, 3);
       state.badges.bay = true;
       unlockLog("log_07");
       state.badges.logs = true;
-      state.nextCrisisAt = state.simTime + 130; // Gentle 2-min grace before first crisis
-      addConsole("ACTE III — Baie Modulaire 4×4 pressurisée. Optimisez vos synergies thermiques.", "amber");
+      state.nextCrisisAt = state.simTime + 130;
+      toast("ACTE III — Baie Modulaire 4×4 ouverte !", "amber");
     } else if (id === "archive") {
       unlockLog("log_08");
       state.badges.logs = true;
-      addConsole("Banques Mémoire restaurées. Le Décodeur de Trames est opérationnel dans ARCHIVES.", "green");
+      toast("Décodeur de bandes magnétiques actif !", "green");
       checkAct4Trigger();
     }
 
@@ -619,35 +485,31 @@ R09.Engine = (function () {
 
   function buyUpgrade(id) {
     const up = D.UPGRADES.find((u) => u.id === id);
-    if (!up || state.upgrades[id]) return false;
-    if (!canAfford(up.cost)) return false;
-
+    if (!up || state.upgrades[id] || !canAfford(up.cost)) return false;
     spend(up.cost);
     state.upgrades[id] = true;
     R09.Audio.chime();
+    fx("restore", { roomId: up.room || "core" });
 
     if (up.effect === "addDrone") {
       state.drones.count += 1;
-      addConsole(`Hangar : Drone DRN-0${state.drones.count} assemblé et opérationnel.`, "green");
+      toast(`Drone DRN-0${state.drones.count} assemblé dans le hangar !`, "green");
     } else if (up.effect === "unlockRing2") {
-      addConsole("Radar étendu à l'Anneau Moyen : 3 nouveaux échos détectés !", "amber");
-      state.badges.radar = true;
+      state.badges.orbit = true;
+      toast("Anneau Moyen révélé sur la vue ORBITE !", "amber");
     } else if (up.effect === "unlockRing3") {
-      addConsole("Télémétrie profonde active : Anneau Haut accessible sur le Radar !", "amber");
-      state.badges.radar = true;
+      state.badges.orbit = true;
+      toast("Anneau Haut révélé sur la vue ORBITE !", "amber");
     } else {
-      addConsole(`Amélioration installée : ${up.name}.`, "green");
+      toast(`${up.name} installé !`, "green");
     }
     save();
     emit("stateChanged");
     return true;
   }
 
-  // ========================================================================
-  // DRONES & RADAR ACTIONS
-  // ========================================================================
-  function setPayload(payloadId) {
-    state.drones.selectedPayload = payloadId;
+  function setPayload(pid) {
+    state.drones.selectedPayload = pid;
     R09.Audio.click(1.1);
     emit("stateChanged");
   }
@@ -658,9 +520,7 @@ R09.Engine = (function () {
 
   function launchDrone(targetId) {
     const target = D.TARGETS.find((t) => t.id === targetId);
-    if (!target) return false;
-    if (getFreeDrones() <= 0) return false;
-
+    if (!target || getFreeDrones() <= 0) return false;
     const inWindow = isTargetInWindow(targetId);
     const eCost = Math.round(target.energyCost * (inWindow ? 0.75 : 1.0));
     if (state.res.energy < eCost) return false;
@@ -679,21 +539,13 @@ R09.Engine = (function () {
 
     state.drones.missions.push({
       id: "m_" + Date.now() + "_" + Math.floor(Math.random() * 999),
-      droneNum,
-      targetId,
-      payloadId: state.drones.selectedPayload,
-      totalTime,
-      elapsed: 0,
-      inWindow,
-      encounterTriggered: false,
-      encounterPending: false
+      droneNum, targetId, payloadId: state.drones.selectedPayload,
+      totalTime, elapsed: 0, inWindow, encounterTriggered: false, encounterPending: false
     });
     state.stats.droneFlights++;
     R09.Audio.ping();
-    addConsole(
-      `DRN-0${droneNum} lancé vers ${target.name} (${totalTime}s${inWindow ? ", fenêtre optimale !" : ""}).`,
-      inWindow ? "green" : ""
-    );
+    fx("droneLaunch", { droneNum });
+    toast(`DRN-0${droneNum} → ${target.name} (${totalTime}s)`, inWindow ? "green" : "");
     emit("stateChanged");
     return true;
   }
@@ -703,22 +555,16 @@ R09.Engine = (function () {
     if (!m) return;
     const target = D.TARGETS.find((t) => t.id === m.targetId);
     const choice = target.encounter.choices[choiceIdx] || target.encounter.choices[0];
-
     m.encounterPending = false;
     if (choice.extraDelay) m.totalTime += choice.extraDelay;
     state.targetsState[target.id].explored = true;
 
     grantReward(choice.reward);
-    if (choice.log) {
-      unlockLog(choice.log);
-      state.badges.logs = true;
-    }
-    if (choice.flag) {
-      state.flags[choice.flag] = true;
-    }
+    if (choice.log) { unlockLog(choice.log); state.badges.logs = true; }
+    if (choice.flag) state.flags[choice.flag] = true;
 
     R09.Audio.chime();
-    addConsole(`${target.name} — ${choice.result}`, "green");
+    toast(`${target.short} : ${choice.result}`, "green");
     checkAct4Trigger();
     save();
     emit("stateChanged");
@@ -728,33 +574,24 @@ R09.Engine = (function () {
     if (!state.upgrades.beacons_tech) return false;
     const target = D.TARGETS.find((t) => t.id === targetId);
     const ts = state.targetsState[targetId];
-    if (!target || !ts || !ts.explored || ts.beacon) return false;
-    if (!canAfford(target.beaconCost)) return false;
-
+    if (!target || !ts || !ts.explored || ts.beacon || !canAfford(target.beaconCost)) return false;
     spend(target.beaconCost);
     ts.beacon = true;
     R09.Audio.chime();
-    addConsole(`Balise autonome ancrée sur ${target.name} — flux de récolte continu activé.`, "green");
+    toast(`Balise ancrée sur ${target.name} !`, "green");
     save();
     emit("stateChanged");
     return true;
   }
 
-  // ========================================================================
-  // 4x4 MODULAR BAY ACTIONS
-  // ========================================================================
   function placeBayModule(cellIdx, modId) {
-    if (cellIdx < 0 || cellIdx >= 16) return false;
-    if (state.bay[cellIdx]) return false;
+    if (cellIdx < 0 || cellIdx >= 16 || state.bay[cellIdx]) return false;
     const def = getModuleDef(modId);
-    if (!def) return false;
-    if (def.hullOnly && cellZone(cellIdx) !== "hull") return false;
-    if (!canAfford(def.cost)) return false;
-
+    if (!def || (def.hullOnly && cellZone(cellIdx) !== "hull") || !canAfford(def.cost)) return false;
     spend(def.cost);
     state.bay[cellIdx] = { id: modId, damaged: false };
     R09.Audio.click(0.85);
-    addConsole(`Baie [${cellIdx + 1}] : ${def.name} installé.`, "green");
+    fx("bayBuild", { cellIdx });
     save();
     emit("stateChanged");
     return true;
@@ -765,12 +602,8 @@ R09.Engine = (function () {
     const src = state.bay[fromIdx];
     const dst = state.bay[toIdx];
     if (!src) return false;
-    const srcDef = getModuleDef(src.id);
-    if (srcDef.hullOnly && cellZone(toIdx) !== "hull") return false;
-    if (dst) {
-      const dstDef = getModuleDef(dst.id);
-      if (dstDef.hullOnly && cellZone(fromIdx) !== "hull") return false;
-    }
+    if (getModuleDef(src.id).hullOnly && cellZone(toIdx) !== "hull") return false;
+    if (dst && getModuleDef(dst.id).hullOnly && cellZone(fromIdx) !== "hull") return false;
     state.bay[toIdx] = src;
     state.bay[fromIdx] = dst || null;
     R09.Audio.click(1.05);
@@ -784,56 +617,46 @@ R09.Engine = (function () {
     const def = getModuleDef(slot.id);
     if (def && def.cost) {
       const refund = {};
-      for (const [k, v] of Object.entries(def.cost)) {
-        refund[k] = Math.floor(v * 0.8);
-      }
+      for (const [k, v] of Object.entries(def.cost)) refund[k] = Math.floor(v * 0.8);
       grantReward(refund);
     }
     state.bay[cellIdx] = null;
     R09.Audio.click(0.7);
-    addConsole(`Baie [${cellIdx + 1}] : ${def ? def.name : "Module"} démantelé (80% récupéré).`, "");
     emit("stateChanged");
     return true;
   }
 
   function repairBayModule(cellIdx) {
     const slot = state.bay[cellIdx];
-    if (!slot || !slot.damaged) return false;
-    const cost = { ti: 8, si: 5 };
-    if (!canAfford(cost)) return false;
-    spend(cost);
+    if (!slot || !slot.damaged || !canAfford({ ti: 8, si: 5 })) return false;
+    spend({ ti: 8, si: 5 });
     slot.damaged = false;
     R09.Audio.chime();
-    addConsole(`Baie [${cellIdx + 1}] : module réparé et remis sous tension.`, "green");
+    fx("bayBuild", { cellIdx });
+    toast("Module réparé !", "green");
     emit("stateChanged");
     return true;
   }
 
-  // ========================================================================
-  // LOGS & ARCHIVES
-  // ========================================================================
   function unlockLog(logId) {
     const def = D.LOGS.find((l) => l.id === logId);
-    if (!def || !state.logs[logId]) return;
-    if (!state.logs[logId].discovered) {
-      state.logs[logId].discovered = true;
-      if (!def.encrypted) {
-        state.logs[logId].decrypted = true;
-        state.stats.logsDecrypted++;
-      }
-      addConsole(`Archive #${def.num} (${def.title}) ajoutée aux Banques Mémoire.`, "amber");
+    if (!def || !state.logs[logId] || state.logs[logId].discovered) return;
+    state.logs[logId].discovered = true;
+    if (!def.encrypted) {
+      state.logs[logId].decrypted = true;
+      state.stats.logsDecrypted++;
     }
+    toast(`Bande #${def.num} récupérée (« ${def.title} »)`, "amber");
   }
 
   function completeLogDecryption(logId) {
     const def = D.LOGS.find((l) => l.id === logId);
     if (!def || !state.logs[logId] || state.logs[logId].decrypted) return false;
     if (def.dataCost && !spend({ data: def.dataCost })) return false;
-
     state.logs[logId].decrypted = true;
     state.stats.logsDecrypted++;
     R09.Audio.chime();
-    addConsole(`Archive #${def.num} décryptée : « ${def.title} ».`, "green");
+    toast(`Bande #${def.num} décryptée !`, "green");
     checkAct4Trigger();
     save();
     emit("stateChanged");
@@ -850,83 +673,63 @@ R09.Engine = (function () {
       state.act = 4;
       unlockLog("log_11");
       state.badges.logs = true;
-      state.badges.radar = true;
+      state.badges.orbit = true;
       R09.Audio.alertBeep();
-      addConsole("ACTE IV — Dérive orbitale détectée ! Les 3 Protocoles Finaux sont déverrouillés dans STATION.", "red");
-      addConsole("Nouvelle signature anormale détectée sur l'Anneau Haut du Radar (« ÉCHO-0 »).", "amber");
+      toast("ACTE IV — Dérive orbitale ! Touchez le Cœur pour les Protocoles Finaux.", "red");
       save();
     }
   }
 
-  // ========================================================================
-  // CRISES RESOLUTION ACTIONS
-  // ========================================================================
-  function fireMeteorLaser() {
+  function fireMeteorLaser(targetX, targetY) {
     if (!state.crisis || state.crisis.id !== "micrometeors" || state.crisis.phase !== "active") return false;
-    if (state.crisis.meteorsLeft <= 0) return false;
-    if (state.res.energy < 14) return false;
+    if (state.crisis.meteorsLeft <= 0 || state.res.energy < 14) return false;
     state.res.energy -= 14;
     state.crisis.meteorsLeft -= 1;
-    R09.Audio.ping();
-    addConsole(`Laser de pointage : trajectoire déviée (${state.crisis.meteorsLeft} restante(s)).`, "green");
+    R09.Audio.laser();
+    fx("laser", { x: targetX, y: targetY });
     if (state.crisis.meteorsLeft <= 0) {
-      state.crisis.resolved = true;
       state.stats.crisesHandled++;
-      addConsole("Essaim de micrométéorites entièrement neutralisé.", "green");
       state.crisis = null;
       state.nextCrisisAt = state.simTime + 250 + Math.random() * 90;
+      toast("Essaim neutralisé au laser !", "green");
     }
     emit("stateChanged");
     return true;
   }
 
   function clearMagStorm() {
-    if (!state.crisis || state.crisis.id !== "mag_storm") return false;
-    if (state.res.data < 12) return false;
+    if (!state.crisis || state.crisis.id !== "mag_storm" || state.res.data < 12) return false;
     state.res.data -= 12;
     state.stats.crisesHandled++;
     R09.Audio.chime();
-    addConsole("Filtre de phase appliqué : interférence magnétique dissipée.", "green");
     state.crisis = null;
     state.nextCrisisAt = state.simTime + 250 + Math.random() * 90;
+    toast("Orage magnétique filtré !", "green");
     emit("stateChanged");
     return true;
   }
 
-  // ========================================================================
-  // ACT IV: FINAL PROTOCOLS
-  // ========================================================================
   function advanceProtocol(protoId, completedInteractive = false) {
     const proto = D.PROTOCOLS.find((p) => p.id === protoId);
-    if (!proto) return false;
-    if (proto.requiresFlag && !state.flags[proto.requiresFlag]) return false;
-
-    const stageIdx = state.protocols[protoId] || 0;
-    const stage = proto.stages[stageIdx];
-    if (!stage) return false;
-    if (!canAfford(stage.cost)) return false;
+    if (!proto || (proto.requiresFlag && !state.flags[proto.requiresFlag])) return false;
+    const step = state.protocols[protoId] || 0;
+    const stage = proto.stages[step];
+    if (!stage || !canAfford(stage.cost)) return false;
 
     if (stage.interactive && !completedInteractive) {
-      // Save snapshot right before the finale so player can replay other endings!
-      try {
-        localStorage.setItem(PRE_END_KEY, JSON.stringify(state));
-      } catch (e) {}
-
+      try { localStorage.setItem(PRE_END_KEY, JSON.stringify(state)); } catch (e) {}
       if (proto.finaleType === "scope") {
         emit("openOscilloscope", {
-          title: "TRANSMISSION FINALE — PROTOCOLE BALISE",
-          subtitle: "Verrouillez l'antenne hyper-gain sur la porteuse terrestre 121.5 MHz.",
+          title: "ÉMISSION FINALE — BALISE",
+          subtitle: "Verrouillez l'antenne sur la porteuse 121.5 MHz.",
           hard: true,
           onSuccess: () => advanceProtocol(protoId, true)
         });
       } else if (proto.finaleType === "burn") {
-        emit("openBurnFinale", {
-          protoId,
-          onSuccess: () => advanceProtocol(protoId, true)
-        });
+        emit("openBurnFinale", { protoId, onSuccess: () => advanceProtocol(protoId, true) });
       } else if (proto.finaleType === "harmony") {
         emit("openFramePuzzle", {
-          title: "SYNCHRONISATION FINALE — PROTOCOLE ÉCHO",
+          title: "SYNCHRONISATION FINALE — ÉCHO",
           puzzle: { tracks: 4, targets: [4, 4, 4, 4], starts: [1, 7, 2, 6], coupling: true },
           onSuccess: () => advanceProtocol(protoId, true)
         });
@@ -935,9 +738,10 @@ R09.Engine = (function () {
     }
 
     spend(stage.cost);
-    state.protocols[protoId] = stageIdx + 1;
+    state.protocols[protoId] = step + 1;
     R09.Audio.chime();
-    addConsole(`${proto.name} — ${stage.name} complété.`, "green");
+    fx("restore", { roomId: "core" });
+    toast(`${proto.name} · ${stage.name} achevé !`, "green");
 
     if (state.protocols[protoId] >= proto.stages.length) {
       state.flags.endingReached = protoId;
@@ -954,42 +758,29 @@ R09.Engine = (function () {
   function restorePreEnding() {
     try {
       const raw = localStorage.getItem(PRE_END_KEY);
-      if (raw) {
-        state = JSON.parse(raw);
-        paused = false;
-        save();
-        emit("stateChanged");
-        return true;
-      }
+      if (raw) { state = JSON.parse(raw); paused = false; save(); emit("stateChanged"); return true; }
     } catch (e) {}
     return false;
   }
 
-  // ========================================================================
-  // MAIN SIMULATION LOOP TICK
-  // ========================================================================
   function tick(rawDt) {
     if (!state) return;
     if (dynamoCooldown > 0) dynamoCooldown = Math.max(0, dynamoCooldown - rawDt);
+    flywheelVel = Math.max(0, flywheelVel - rawDt * 8.5);
     if (paused) return;
 
     const dt = Math.min(rawDt, 0.5) * speed;
     state.simTime += dt;
 
-    // 1. Orbital progression
     const prevAngle = state.orbitAngle;
     state.orbitAngle += (Math.PI * 2 / D.ORBIT_PERIOD) * dt;
-    if (Math.floor(state.orbitAngle / (Math.PI * 2)) > Math.floor(prevAngle / (Math.PI * 2))) {
-      state.orbits += 1;
-    }
+    if (Math.floor(state.orbitAngle / (Math.PI * 2)) > Math.floor(prevAngle / (Math.PI * 2))) state.orbits += 1;
 
-    // 2. Orbital target rotation
     D.TARGETS.forEach((t) => {
       const ts = state.targetsState[t.id];
       if (ts) ts.angle = (ts.angle + t.speed * dt + Math.PI * 20) % (Math.PI * 2);
     });
 
-    // 3. Resources & temperature
     const rates = computeRates();
     const cap = getEnergyCap();
 
@@ -999,22 +790,17 @@ R09.Engine = (function () {
     state.res.cells = Math.max(0, state.res.cells + rates.cellsRate * dt);
     state.res.data = Math.max(0, state.res.data + rates.dataRate * dt);
 
-    // If battery hits 0, auto-trip draining breakers safely so player isn't stuck
     if (state.res.energy <= 0.05 && rates.energyNet < -0.1) {
       let tripped = false;
       ["heater", "cooler", "sensors", "deflector", "stabilizer"].forEach((bk) => {
-        if (state.breakers[bk]) {
-          state.breakers[bk] = false;
-          tripped = true;
-        }
+        if (state.breakers[bk]) { state.breakers[bk] = false; tripped = true; }
       });
       if (tripped) {
         R09.Audio.alertBeep();
-        addConsole("DÉLESTAGE AUTOMATIQUE — Batterie vide, disjoncteurs ouverts par sécurité.", "red");
+        toast("Batterie vide : disjoncteurs coupés par sécurité.", "red");
       }
     }
 
-    // Temperature
     state.temp = Math.max(-70, Math.min(95, state.temp + rates.tempDelta * dt));
     if (state.overheatCooldown > 0) {
       state.overheatCooldown = Math.max(0, state.overheatCooldown - dt);
@@ -1022,32 +808,27 @@ R09.Engine = (function () {
       state.overheatCooldown = 12;
       state.breakers.heater = false;
       R09.Audio.alertBeep();
-      addConsole("MISE EN SÉCURITÉ THERMIQUE (>85°C) — Modules industriels en pause 12s.", "red");
+      toast("Surchauffe (>85°C) ! Pause thermique 12s.", "red");
     }
 
-    // 4. Act IV orbital altitude
     if (state.act >= 4 && !state.flags.endingReached) {
       state.altitude = Math.min(425.0, state.altitude + rates.altRate * dt);
       if (state.altitude < 290.0) {
-        // Emergency reserve thrusters — non-punitive safeguard
         state.altitude = 318.0;
         state.res.energy = Math.max(0, state.res.energy - 20);
         R09.Audio.alertBeep();
-        addConsole("PROPULSEURS DE SECOURS — Orbite remontée à 318 km (-20 Wh). Activez le Stabilisateur !", "red");
+        toast("Propulseurs de secours : altitude remontée à 318 km.", "red");
       }
     }
 
-    // 5. Drone Missions
     const magSlow = (state.crisis && state.crisis.id === "mag_storm" && state.crisis.phase === "active") ? 0.6 : 1.0;
     for (let i = state.drones.missions.length - 1; i >= 0; i--) {
       const m = state.drones.missions[i];
       if (m.encounterPending) continue;
-
       m.elapsed += dt * magSlow;
       const target = D.TARGETS.find((t) => t.id === m.targetId);
       const ts = state.targetsState[m.targetId];
 
-      // Halfway mark = arrival at target! Trigger first-contact encounter if unexplored
       if (!m.encounterTriggered && m.elapsed >= m.totalTime * 0.5) {
         m.encounterTriggered = true;
         if (target && target.encounter && !ts.explored) {
@@ -1058,39 +839,31 @@ R09.Engine = (function () {
         }
       }
 
-      // Mission complete = drone returned to Relais 09
       if (m.elapsed >= m.totalTime) {
         const pl = D.PAYLOADS.find((p) => p.id === m.payloadId) || D.PAYLOADS[0];
         const cargoMult = state.upgrades.drone_ion ? 1.25 : 1.0;
         const gains = {};
-        const summaryParts = [];
+        const parts = [];
         for (const [k, baseVal] of Object.entries(target.yields)) {
           if (!baseVal) continue;
           const val = Math.max(1, Math.round(baseVal * (pl.mult[k] || 1) * cargoMult));
           gains[k] = val;
-          const lbl = k === "ti" ? "Ti" : k === "si" ? "Si" : k === "cells" ? "Iso" : "Ko";
-          summaryParts.push(`+${val} ${lbl}`);
+          parts.push(`+${val} ${k === "ti" ? "Ti" : k === "si" ? "Si" : k === "cells" ? "Iso" : "Ko"}`);
         }
         grantReward(gains);
         R09.Audio.ping();
-        addConsole(`DRN-0${m.droneNum} revenu de ${target.name} : ${summaryParts.join(", ")}.`, "green");
+        fx("droneDock", { droneNum: m.droneNum, label: parts.join(" ") });
+        toast(`DRN-0${m.droneNum} rentré : ${parts.join(", ")}`, "green");
         state.drones.missions.splice(i, 1);
       }
     }
 
-    // 6. Slow Tactical Crises (Act III & IV)
     if (state.act >= 3 && !state.flags.endingReached) {
       if (!state.crisis && state.simTime >= state.nextCrisisAt) {
-        const pool = D.CRISES;
-        const pick = pool[Math.floor(Math.random() * pool.length)];
-        state.crisis = {
-          id: pick.id,
-          phase: "warning",
-          timer: pick.warnSec,
-          meteorsLeft: pick.id === "micrometeors" ? 3 : 0
-        };
+        const pick = D.CRISES[Math.floor(Math.random() * D.CRISES.length)];
+        state.crisis = { id: pick.id, phase: "warning", timer: pick.warnSec, meteorsLeft: pick.id === "micrometeors" ? 3 : 0 };
         R09.Audio.alertBeep();
-        addConsole(`PRÉ-ALERTE : ${pick.name} dans ${pick.warnSec}s.`, "amber");
+        toast(`Pré-alerte : ${pick.name} (${pick.warnSec}s)`, "amber");
       } else if (state.crisis) {
         state.crisis.timer -= dt;
         const cDef = D.CRISES.find((c) => c.id === state.crisis.id);
@@ -1098,27 +871,20 @@ R09.Engine = (function () {
           state.crisis.phase = "active";
           state.crisis.timer = cDef.durSec;
           R09.Audio.alertBeep();
-          addConsole(`ALERTE ACTIVE : ${cDef.name} !`, "red");
         } else if (state.crisis.phase === "active" && state.crisis.timer <= 0) {
-          // End of crisis
           if (state.crisis.id === "micrometeors" && state.crisis.meteorsLeft > 0) {
             const deflectorUp = state.breakers.deflector && rates.bayStats.deflectorCount > 0;
             if (!deflectorUp) {
-              // Gently damage 1 random undamaged bay module if any
-              const candidates = [];
-              state.bay.forEach((slot, idx) => {
-                if (slot && !slot.damaged) candidates.push(idx);
-              });
-              if (candidates.length > 0) {
-                const hit = candidates[Math.floor(Math.random() * candidates.length)];
+              const cand = [];
+              state.bay.forEach((slot, idx) => { if (slot && !slot.damaged) cand.push(idx); });
+              if (cand.length > 0) {
+                const hit = cand[Math.floor(Math.random() * cand.length)];
                 state.bay[hit].damaged = true;
-                addConsole(`Impact micrométéorite : alvéole [${hit + 1}] endommagée (réparable dans BAIE 4×4).`, "red");
+                toast(`Impact météorite : alvéole #${hit + 1} endommagée.`, "red");
               }
             } else {
-              addConsole("Déflecteur EM : essaim de micrométéorites dévié sans dommage !", "green");
+              toast("Déflecteur EM : essaim repoussé sans dégât !", "green");
             }
-          } else {
-            addConsole(`Fin d'alerte : ${cDef.name} dissipée.`, "green");
           }
           state.stats.crisesHandled++;
           state.crisis = null;
@@ -1127,57 +893,26 @@ R09.Engine = (function () {
       }
     }
 
-    // 7. Auto-save every 5 seconds
     saveTimer += rawDt;
-    if (saveTimer >= 5) {
-      saveTimer = 0;
-      save();
-    }
+    if (saveTimer >= 5) { saveTimer = 0; save(); }
   }
 
-  // ========================================================================
-  // CURRENT DIRECTIVE GENERATOR (Always clear next step, zero spoilers)
-  // ========================================================================
   function getCurrentDirective() {
-    if (state.flags.endingReached) {
-      return "Mission accomplie. Vous pouvez consulter le bilan ou recharger avant le protocole final.";
-    }
-    if (!state.flags.breakersUnlocked) {
-      return `Actionnez la dynamo auxiliaire jusqu'à 10 Wh (${state.res.energy.toFixed(1)}/10 Wh) pour réveiller le tableau de disjoncteurs.`;
-    }
-    if (!state.compartments.solar) {
-      return "Allumez le CHAUFFAGE pour atteindre -40°C et restaurez l'Aile Photovoltaïque (22 Wh).";
-    }
-    if (!state.compartments.thermal) {
-      return "Profitez des phases ensoleillées pour monter à -15°C et restaurer la Boucle Thermique (36 Wh).";
-    }
-    if (!state.compartments.core) {
-      return "Atteignez 0°C et lancez le calibrage oscilloscope du Cœur Auxiliaire (48 Wh).";
-    }
-    if (!state.compartments.radar) {
-      return "Stabilisez la température à +10°C et restaurez la Coupole Radar & Hangar (70 Wh) pour lancer l'Acte II.";
-    }
-    if (!state.compartments.bay) {
-      return "Explorez le champ de débris via l'onglet RADAR, débloquez l'Anneau Moyen et restaurez la Baie Modulaire 4×4.";
-    }
-    if (!state.compartments.archive) {
-      return "Bâtissez vos modules dans la BAIE 4×4 (gérez chaleur & synergies) et restaurez les Banques Mémoire.";
-    }
-    if (state.act < 4) {
-      const dec = getDecryptedCount();
-      return `Décodez les archives corrompues dans l'onglet ARCHIVES (${dec}/5 requis pour déverrouiller la suite).`;
-    }
-    return "Orbite décroissante active : maintenez l'altitude et achevez l'un des Protocoles Finaux dans STATION.";
+    if (state.flags.endingReached) return "Mission achevée — rechargez avant le final pour explorer une autre fin.";
+    if (!state.flags.breakersUnlocked) return `Tournez la manivelle ou touchez le Cœur (${state.res.energy.toFixed(0)}/10 Wh)`;
+    if (!state.compartments.solar) return "Activez CHAUFF. en bas (-40°C) puis touchez la salle SOLAIRE (22 Wh)";
+    if (!state.compartments.thermal) return "Montez à -15°C puis touchez la salle THERMIQUE (36 Wh)";
+    if (!state.compartments.core) return "Atteignez 0°C puis touchez le CŒUR pour le calibrage (48 Wh)";
+    if (!state.compartments.radar) return "Montez à +10°C puis touchez le HANGAR RADAR (70 Wh)";
+    if (!state.compartments.bay) return "Explorez l'ORBITE, débloquez l'Anneau Moyen et restaurez la BAIE 4×4";
+    if (!state.compartments.archive) return "Aménagez la BAIE 4×4 et restaurez les BANQUES MÉMOIRE (bas-gauche)";
+    if (state.act < 4) return `Décodez les bandes magnétiques dans BANDES (${getDecryptedCount()}/5 requis)`;
+    return "Orbite décroissante : touchez le CŒUR (ou le chantier externe) pour votre Protocole Final";
   }
 
-  // ========================================================================
-  // SAVE / LOAD / EXPORT / IMPORT
-  // ========================================================================
   function save() {
     if (!state) return;
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(state));
-    } catch (e) {}
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {}
   }
 
   function load() {
@@ -1187,6 +922,8 @@ R09.Engine = (function () {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.version === 1 && parsed.res && parsed.compartments) {
           state = parsed;
+          if (!state.badges) state.badges = { orbit: false, bay: false, logs: false };
+          if ("radar" in state.badges) { state.badges.orbit = state.badges.radar; delete state.badges.radar; }
           return true;
         }
       }
@@ -1197,80 +934,38 @@ R09.Engine = (function () {
 
   function resetCampaign() {
     state = createFreshState();
-    paused = false;
-    speed = 1;
-    save();
-    emit("stateChanged");
+    paused = false; speed = 1;
+    save(); emit("stateChanged");
   }
 
   function exportSaveString() {
-    try {
-      return btoa(unescape(encodeURIComponent(JSON.stringify(state))));
-    } catch (e) {
-      return "";
-    }
+    try { return btoa(unescape(encodeURIComponent(JSON.stringify(state)))); } catch (e) { return ""; }
   }
 
   function importSaveString(str) {
     try {
-      const json = decodeURIComponent(escape(atob(str.trim())));
-      const parsed = JSON.parse(json);
+      const parsed = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
       if (!parsed || parsed.version !== 1 || !parsed.res) return false;
-      state = parsed;
-      paused = false;
-      save();
-      emit("stateChanged");
-      return true;
-    } catch (e) {
-      return false;
-    }
+      state = parsed; paused = false; save(); emit("stateChanged"); return true;
+    } catch (e) { return false; }
   }
 
   return {
     init() { load(); },
-    getState() { return state; },
-    isPaused() { return paused; },
+    getState: () => state,
+    isPaused: () => paused,
     setPaused(v) { paused = !!v; emit("stateChanged"); },
     togglePause() { paused = !paused; R09.Audio.click(); emit("stateChanged"); return paused; },
-    getSpeed() { return speed; },
+    getSpeed: () => speed,
     toggleSpeed() { speed = speed === 1 ? 2 : 1; R09.Audio.click(speed === 2 ? 1.2 : 0.9); emit("stateChanged"); return speed; },
-    getDynamoCooldown() { return dynamoCooldown; },
-    formatSimTime,
-    getOrbitInfo,
-    isTargetInWindow,
-    getUnlockedRing,
-    getVisibleTargets,
-    cellZone,
-    getModuleDef,
-    computeBayStats,
-    getEnergyCap,
-    computeRates,
-    canAfford,
-    crankDynamo,
-    toggleBreaker,
-    restoreCompartment,
-    buyUpgrade,
-    setPayload,
-    getFreeDrones,
-    launchDrone,
-    resolveEncounter,
-    deployBeacon,
-    placeBayModule,
-    moveBayModule,
-    dismantleBayModule,
-    repairBayModule,
-    completeLogDecryption,
-    getDecryptedCount,
-    fireMeteorLaser,
-    clearMagStorm,
-    advanceProtocol,
-    restorePreEnding,
-    getCurrentDirective,
-    tick,
-    save,
-    resetCampaign,
-    exportSaveString,
-    importSaveString,
-    onEvent
+    getFlywheelVel: () => flywheelVel,
+    getOrbitInfo, isTargetInWindow, getUnlockedRing, getVisibleTargets,
+    cellZone, getModuleDef, computeBayStats, getEnergyCap, computeRates, canAfford,
+    crankDynamo, toggleBreaker, restoreCompartment, buyUpgrade,
+    setPayload, getFreeDrones, launchDrone, resolveEncounter, deployBeacon,
+    placeBayModule, moveBayModule, dismantleBayModule, repairBayModule,
+    completeLogDecryption, getDecryptedCount, fireMeteorLaser, clearMagStorm,
+    advanceProtocol, restorePreEnding, getCurrentDirective,
+    tick, save, resetCampaign, exportSaveString, importSaveString, onEvent
   };
 })();

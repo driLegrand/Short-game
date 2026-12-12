@@ -3,302 +3,155 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#121311" />
+  <meta name="theme-color" content="#090b0d" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>RELAIS 09 // Télémétrie Orbitale</title>
+  <title>RELAIS 09</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="chassis" class="chassis">
-    <!-- Top Hardware Bezel Header -->
-    <header class="top-bezel">
-      <div class="bezel-row">
-        <div class="brand-plate">
-          <span class="led led-amber" id="sys-led"></span>
-          <span class="brand-title">RELAIS-09</span>
-          <span class="act-badge" id="act-badge">ACTE I</span>
-        </div>
-        <div class="hw-controls">
-          <button class="hw-btn" id="btn-speed" title="Vitesse de simulation" aria-label="Vitesse">1X</button>
-          <button class="hw-btn" id="btn-pause" title="Pause" aria-label="Pause">II</button>
-          <button class="hw-btn" id="btn-sound" title="Audio" aria-label="Audio">SON</button>
-          <button class="hw-btn" id="btn-menu" title="Système & Sauvegarde" aria-label="Menu">SYS</button>
-        </div>
-      </div>
+  <div id="game-shell" class="game-shell">
+    <!-- 100% FULLSCREEN INTERACTIVE 2D WORLD CANVAS (Station Cutaway / Orbital Space / 4x4 Bay) -->
+    <canvas id="game-canvas" class="game-canvas"></canvas>
 
-      <!-- Permanent Orbital Horizon CRT Strip -->
-      <div class="orbital-strip crt-well">
-        <canvas id="canvas-orbit" width="440" height="72"></canvas>
-        <div class="orbit-overlay-left">
-          <span class="mono-micro" id="orbit-phase-label">ENSOL.</span>
-          <span class="mono-val" id="orbit-timer">--s</span>
+    <!-- SLIM FLOATING TOP HUD -->
+    <header class="hud-top">
+      <div class="hud-row-1">
+        <div class="hud-brand">
+          <span class="status-dot" id="sys-dot"></span>
+          <span class="hud-title">RELAIS 09</span>
+          <span class="hud-act" id="hud-act">I</span>
+          <span class="hud-orbit-pill" id="hud-orbit">☀ 60s</span>
+          <span class="hud-alt hidden" id="hud-alt">420 km</span>
         </div>
-        <div class="orbit-overlay-right">
-          <span class="mono-micro" id="orbit-alt-label">ALT 420.0 km</span>
-          <span class="mono-micro dim" id="orbit-num-label">ORB #001</span>
+        <div class="hud-sys-btns">
+          <button class="pill-btn" id="btn-speed" aria-label="Vitesse">1×</button>
+          <button class="pill-btn" id="btn-pause" aria-label="Pause">II</button>
+          <button class="pill-btn" id="btn-sound" aria-label="Son">♪</button>
+          <button class="pill-btn" id="btn-menu" aria-label="Menu">⚙</button>
         </div>
       </div>
 
       <!-- Compact Resource Strip -->
-      <div class="telemetry-bar" id="telemetry-bar">
-        <div class="tele-cell" id="tele-energy">
-          <span class="tele-lbl">ÉNERGIE</span>
-          <span class="tele-val amber" id="val-energy">4.0<small>/40</small></span>
-          <span class="tele-rate" id="rate-energy">+0.0/s</span>
+      <div class="hud-res-row" id="hud-res-row">
+        <div class="res-chip" id="chip-energy">
+          <i class="ico ico-e"></i>
+          <span class="res-num amber" id="val-energy">4/40</span>
+          <span class="res-delta" id="rate-energy">+0.0</span>
         </div>
-        <div class="tele-cell" id="tele-temp">
-          <span class="tele-lbl">THERMIQUE</span>
-          <span class="tele-val cold" id="val-temp">-62°C</span>
-          <span class="tele-rate" id="rate-temp">GEL</span>
+        <div class="res-chip" id="chip-temp">
+          <i class="ico ico-t"></i>
+          <span class="res-num cold" id="val-temp">-62°</span>
+          <span class="res-delta" id="rate-temp">GEL</span>
         </div>
-        <div class="tele-cell hidden" id="tele-ti">
-          <span class="tele-lbl">TITANE</span>
-          <span class="tele-val" id="val-ti">0</span>
-          <span class="tele-rate" id="rate-ti">+0.0/s</span>
+        <div class="res-chip hidden" id="chip-ti">
+          <span class="res-tag">Ti</span>
+          <span class="res-num" id="val-ti">0</span>
         </div>
-        <div class="tele-cell hidden" id="tele-si">
-          <span class="tele-lbl">SILICIUM</span>
-          <span class="tele-val" id="val-si">0</span>
-          <span class="tele-rate" id="rate-si">+0.0/s</span>
+        <div class="res-chip hidden" id="chip-si">
+          <span class="res-tag">Si</span>
+          <span class="res-num" id="val-si">0</span>
         </div>
-        <div class="tele-cell hidden" id="tele-cells">
-          <span class="tele-lbl">ISOTOPE</span>
-          <span class="tele-val green" id="val-cells">0</span>
-          <span class="tele-rate" id="rate-cells">+0.0/m</span>
+        <div class="res-chip hidden" id="chip-cells">
+          <span class="res-tag green">Iso</span>
+          <span class="res-num green" id="val-cells">0</span>
         </div>
-        <div class="tele-cell hidden" id="tele-data">
-          <span class="tele-lbl">DONNÉES</span>
-          <span class="tele-val amber" id="val-data">0</span>
-          <span class="tele-rate" id="rate-data">Ko</span>
+        <div class="res-chip hidden" id="chip-data">
+          <span class="res-tag amber">Ko</span>
+          <span class="res-num amber" id="val-data">0</span>
         </div>
       </div>
 
-      <!-- Crisis Banner (visible only when warning or active crisis) -->
-      <div class="crisis-banner hidden" id="crisis-banner">
-        <div class="crisis-head">
-          <span class="led led-red blink"></span>
+      <!-- Single-line compact objective strip -->
+      <div class="objective-bar" id="objective-bar">
+        <span class="obj-arrow">▸</span>
+        <span class="obj-text" id="objective-text">Initialisation…</span>
+      </div>
+
+      <!-- Floating Crisis Strip (only during Act III/IV alerts) -->
+      <div class="crisis-pill hidden" id="crisis-pill">
+        <div class="crisis-pill-row">
+          <span class="status-dot red blink"></span>
           <strong id="crisis-title">ALERTE</strong>
-          <span class="mono-val" id="crisis-timer">00s</span>
+          <span class="crisis-cd" id="crisis-timer">00s</span>
         </div>
-        <p class="crisis-desc" id="crisis-desc"></p>
-        <div class="crisis-actions" id="crisis-actions"></div>
+        <div class="crisis-pill-sub" id="crisis-desc"></div>
+        <div class="crisis-pill-btns" id="crisis-actions"></div>
       </div>
     </header>
 
-    <!-- Main Scrollable Viewport -->
-    <main class="viewport" id="viewport">
+    <!-- FLOATING TOAST FEEDBACK (Bottom-left above dock, auto-fades) -->
+    <div class="toast-stack" id="toast-stack"></div>
 
-      <!-- TAB 1: STATION (Réacteur, Disjoncteurs, Schéma, Compartiments, Protocole Final) -->
-      <section class="tab-panel active" id="panel-station">
-        <!-- Mission Objective Strip -->
-        <div class="directive-card" id="directive-card">
-          <div class="directive-kicker">DIRECTIVE PRIORITAIRE</div>
-          <div class="directive-text" id="directive-text">Initialisation du bus de secours…</div>
+    <!-- PHYSICAL HAND-CRANK BUTTON (Floating over canvas bottom-right when relevant) -->
+    <button class="crank-fab" id="btn-crank-fab" aria-label="Manivelle Dynamo">
+      <svg viewBox="0 0 56 56" class="crank-svg" id="crank-svg">
+        <circle cx="28" cy="28" r="24" fill="rgba(18,21,23,0.9)" stroke="#e8a33d" stroke-width="2.5"/>
+        <circle cx="28" cy="28" r="15" fill="none" stroke="#8c6020" stroke-width="1.5" stroke-dasharray="5 3"/>
+        <g id="crank-arm">
+          <line x1="28" y1="28" x2="28" y2="10" stroke="#e8a33d" stroke-width="3.5" stroke-linecap="round"/>
+          <circle cx="28" cy="10" r="4.5" fill="#f3c677" stroke="#2c1d08" stroke-width="1.5"/>
+          <circle cx="28" cy="28" r="5" fill="#e8a33d"/>
+        </g>
+      </svg>
+      <span class="crank-lbl" id="crank-lbl">+4 Wh</span>
+    </button>
+
+    <!-- CONTEXTUAL POP-UP DRAWER (Appears only when tapping a room, bay cell or orbital target) -->
+    <div class="context-sheet hidden" id="context-sheet">
+      <div class="sheet-head">
+        <div class="sheet-title-wrap">
+          <span class="status-dot" id="sheet-dot"></span>
+          <span class="sheet-title" id="sheet-title">MODULE</span>
+          <span class="sheet-badge" id="sheet-badge"></span>
         </div>
+        <button class="sheet-close" id="sheet-close" aria-label="Fermer">✕</button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
 
-        <!-- Analog Gauges + Manual Dynamo -->
-        <div class="panel-box">
-          <div class="panel-title-row">
-            <span class="panel-title">INSTRUMENTATION PRIMAIRE</span>
-            <span class="panel-tag" id="station-status-tag">VEILLE FROIDE</span>
-          </div>
-          <div class="gauges-row">
-            <div class="gauge-wrap">
-              <svg id="svg-gauge-energy" viewBox="0 0 140 92" class="analog-gauge"></svg>
-              <div class="gauge-caption">CHARGE ACCU (Wh)</div>
-            </div>
-            <div class="gauge-wrap">
-              <svg id="svg-gauge-temp" viewBox="0 0 140 92" class="analog-gauge"></svg>
-              <div class="gauge-caption">CŒUR INTERNE (°C)</div>
-            </div>
-          </div>
+    <!-- FIXED BOTTOM GAME DOCK (Switches + Camera Views, zero scroll) -->
+    <footer class="hud-bottom">
+      <!-- Live Physical Rocker Switches (appear as compartments unlock) -->
+      <div class="switch-strip hidden" id="switch-strip"></div>
 
-          <div class="dynamo-area" id="dynamo-area">
-            <button class="tactile-primary-btn" id="btn-dynamo">
-              <span class="btn-cap-top">MANIVELLE DYNAMO AUXILIAIRE</span>
-              <span class="btn-cap-sub" id="dynamo-sub">+4.0 Wh // +0.5°C</span>
-            </button>
-            <div class="dynamo-meter"><div class="dynamo-fill" id="dynamo-cd-bar"></div></div>
-          </div>
-        </div>
-
-        <!-- Circuit Breakers Panel (Unlocked at 10 Wh) -->
-        <div class="panel-box hidden" id="box-breakers">
-          <div class="panel-title-row">
-            <span class="panel-title">TABLEAU DE DISJONCTEURS</span>
-            <span class="panel-tag" id="breaker-load-tag">0.0 Wh/s</span>
-          </div>
-          <div class="breakers-grid" id="breakers-grid"></div>
-        </div>
-
-        <!-- Interactive SVG Station Schematic & Compartments -->
-        <div class="panel-box hidden" id="box-schematic">
-          <div class="panel-title-row">
-            <span class="panel-title">SCHÉMA STRUCTUREL — RELAIS 09</span>
-            <span class="panel-tag" id="comp-progress-tag">0/6 ACTIFS</span>
-          </div>
-          <div class="crt-well schematic-well">
-            <svg id="svg-station" viewBox="0 0 380 175" class="station-svg"></svg>
-          </div>
-          <div class="compartments-list" id="compartments-list"></div>
-        </div>
-
-        <!-- Upgrades Panel (Unlocked after Core Calibration) -->
-        <div class="panel-box hidden" id="box-upgrades">
-          <div class="panel-title-row">
-            <span class="panel-title">INGÉNIERIE & CALIBRATIONS</span>
-            <span class="panel-tag">SYSTÈMES</span>
-          </div>
-          <div class="upgrades-list" id="upgrades-list"></div>
-        </div>
-
-        <!-- Act IV: Final Protocol Panel -->
-        <div class="panel-box hidden" id="box-protocol">
-          <div class="panel-title-row">
-            <span class="panel-title">PROTOCOLES D'EXTRACTION FINAUX</span>
-            <span class="panel-tag alert-tag">ACTE IV</span>
-          </div>
-          <p class="panel-intro">L'orbite décroît lentement. Maintenez la station stable et complétez l'un des trois protocoles d'ingénierie pour conclure la mission.</p>
-          <div class="protocol-list" id="protocol-list"></div>
-        </div>
-
-        <!-- Live Teletype Ticker -->
-        <div class="panel-box console-box">
-          <div class="panel-title-row">
-            <span class="panel-title">JOURNAL TÉLÉMÉTRIQUE</span>
-            <span class="panel-tag">FLUX DIRECT</span>
-          </div>
-          <div class="console-feed" id="console-feed"></div>
-        </div>
-      </section>
-
-      <!-- TAB 2: RADAR & DRONES (Act II) -->
-      <section class="tab-panel" id="panel-radar">
-        <div class="panel-box">
-          <div class="panel-title-row">
-            <span class="panel-title">RADAR ORBITAL — SECTEUR 09</span>
-            <span class="panel-tag" id="radar-window-tag">FENÊTRE: --</span>
-          </div>
-          <div class="crt-well radar-well">
-            <canvas id="canvas-radar" width="360" height="360"></canvas>
-            <div class="radar-legend">
-              <span><i class="dot-amber"></i>Épave</span>
-              <span><i class="dot-cream"></i>Minerai</span>
-              <span><i class="dot-green"></i>Balise</span>
-              <span><i class="dot-red"></i>Anomalie</span>
-            </div>
-          </div>
-          <div class="radar-hint">Touchez un écho orbital sur le radar ou sélectionnez-le ci-dessous. Lancer dans le secteur vert réduit temps et énergie.</div>
-        </div>
-
-        <!-- Selected Target Inspector -->
-        <div class="panel-box" id="box-radar-target">
-          <div class="panel-title-row">
-            <span class="panel-title" id="target-name">AUCUNE CIBLE SÉLECTIONNÉE</span>
-            <span class="panel-tag" id="target-ring">--</span>
-          </div>
-          <div id="target-details" class="target-details">
-            <p class="dim-text">Sélectionnez un objet orbital sur l'écran radar ou dans la liste de suivi.</p>
-          </div>
-        </div>
-
-        <!-- Drone Hangar & Active Missions -->
-        <div class="panel-box">
-          <div class="panel-title-row">
-            <span class="panel-title">HANGAR DRONES & BALISES</span>
-            <span class="panel-tag" id="drone-count-tag">1/1 LIBRE</span>
-          </div>
-          <div id="drone-missions-list" class="drone-list"></div>
-          <div id="radar-targets-quick" class="quick-targets"></div>
-        </div>
-      </section>
-
-      <!-- TAB 3: BAIE MODULAIRE 4x4 (Act III) -->
-      <section class="tab-panel" id="panel-bay">
-        <div class="panel-box">
-          <div class="panel-title-row">
-            <span class="panel-title">BAIE MODULAIRE 4×4</span>
-            <span class="panel-tag" id="bay-summary-tag">0/16 OCCUPÉS</span>
-          </div>
-          <div class="bay-metrics-strip" id="bay-metrics-strip"></div>
-          <div class="bay-toolbar">
-            <button class="mini-hw-btn active" id="bay-mode-build">CONSTRUIRE / INSPECTER</button>
-            <button class="mini-hw-btn" id="bay-mode-move">DÉPLACER (GRATUIT)</button>
-          </div>
-          <div class="bay-grid-wrap">
-            <div class="bay-grid" id="bay-grid"></div>
-          </div>
-          <div class="bay-legend">
-            <span>Bords = <strong>COQUE EXT.</strong> (Solaires, Radiateurs)</span>
-            <span>Centre 2×2 = <strong>NOYAU</strong> (+15% bonus)</span>
-          </div>
-        </div>
-
-        <!-- Selected Cell Inspector / Build Palette -->
-        <div class="panel-box" id="box-bay-inspector">
-          <div class="panel-title-row">
-            <span class="panel-title" id="bay-cell-title">SÉLECTIONNEZ UNE ALVÉOLE</span>
-            <span class="panel-tag" id="bay-cell-zone">--</span>
-          </div>
-          <div id="bay-cell-content">
-            <p class="dim-text">Touchez une case de la grille 4×4 pour installer un module ou analyser ses synergies d'adjacence.</p>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 4: ARCHIVES & DÉCODEUR (Act III) -->
-      <section class="tab-panel" id="panel-logs">
-        <div class="panel-box">
-          <div class="panel-title-row">
-            <span class="panel-title">BANQUES MÉMOIRE — RELAIS 09</span>
-            <span class="panel-tag" id="logs-count-tag">0/12 DÉCRYPTÉS</span>
-          </div>
-          <p class="panel-intro" id="logs-intro">Les fragments récupérés apparaissent ici. Les entrées corrompues nécessitent une reconstruction de trame.</p>
-          <div class="logs-list" id="logs-list"></div>
-        </div>
-      </section>
-
-    </main>
-
-    <!-- Bottom Physical Navigation Bar -->
-    <nav class="bottom-nav" id="bottom-nav">
-      <button class="nav-btn active" data-tab="station" id="nav-station">
-        <span class="nav-led"></span>
-        <svg viewBox="0 0 24 24" class="nav-icon"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="7" y1="9" x2="17" y2="9" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="15" r="2" fill="currentColor"/><line x1="13" y1="15" x2="17" y2="15" stroke="currentColor" stroke-width="1.8"/></svg>
-        <span>STATION</span>
-      </button>
-      <button class="nav-btn locked" data-tab="radar" id="nav-radar">
-        <span class="nav-led"></span>
-        <svg viewBox="0 0 24 24" class="nav-icon"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.65"/><line x1="12" y1="12" x2="18.5" y2="6.5" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>
-        <span>RADAR</span>
-      </button>
-      <button class="nav-btn locked" data-tab="bay" id="nav-bay">
-        <span class="nav-led"></span>
-        <svg viewBox="0 0 24 24" class="nav-icon"><rect x="3" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="14" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        <span>BAIE 4×4</span>
-      </button>
-      <button class="nav-btn locked" data-tab="logs" id="nav-logs">
-        <span class="nav-led"></span>
-        <svg viewBox="0 0 24 24" class="nav-icon"><path d="M5 4h14v16H5z" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="8" y1="9" x2="16" y2="9" stroke="currentColor" stroke-width="1.6"/><line x1="8" y1="13" x2="16" y2="13" stroke="currentColor" stroke-width="1.6"/><line x1="8" y1="17" x2="12" y2="17" stroke="currentColor" stroke-width="1.6"/></svg>
-        <span>ARCHIVES</span>
-      </button>
-    </nav>
+      <!-- Camera / View Selector -->
+      <nav class="cam-bar">
+        <button class="cam-btn active" data-view="station" id="cam-station">
+          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="9" y1="7" x2="9" y2="17" stroke="currentColor" stroke-width="1.4"/><line x1="15" y1="7" x2="15" y2="17" stroke="currentColor" stroke-width="1.4"/><line x1="12" y1="3" x2="12" y2="7" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span>STATION</span>
+        </button>
+        <button class="cam-btn locked" data-view="orbit" id="cam-orbit">
+          <span class="cam-badge hidden" id="badge-orbit"></span>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="18.5" cy="7" r="2" fill="currentColor"/></svg>
+          <span>ORBITE</span>
+        </button>
+        <button class="cam-btn locked" data-view="bay" id="cam-bay">
+          <span class="cam-badge hidden" id="badge-bay"></span>
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+          <span>BAIE 4×4</span>
+        </button>
+        <button class="cam-btn locked" data-view="logs" id="cam-logs">
+          <span class="cam-badge hidden" id="badge-logs"></span>
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.5" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="15.5" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><line x1="8.5" y1="15.5" x2="15.5" y2="15.5" stroke="currentColor" stroke-width="1.5"/></svg>
+          <span>BANDES</span>
+        </button>
+      </nav>
+    </footer>
   </div>
 
-  <!-- MODAL OVERLAY (Oscilloscope, Frame Decoder, Field Encounter, Log Reader, System Menu, Ending) -->
+  <!-- INTERACTIVE INSTRUMENT MODALS (Oscilloscope, Tape Bank, Signal Aligner, Field Choice, Finale, System) -->
   <div class="modal-backdrop hidden" id="modal-backdrop">
-    <div class="modal-card" id="modal-card">
-      <div class="modal-header">
-        <span class="modal-title" id="modal-title">INTERFACE</span>
-        <button class="hw-btn" id="modal-close" aria-label="Fermer">✕</button>
+    <div class="modal-box" id="modal-box">
+      <div class="modal-head">
+        <span class="modal-title" id="modal-title">APPAREIL</span>
+        <button class="sheet-close" id="modal-close" aria-label="Fermer">✕</button>
       </div>
       <div class="modal-body" id="modal-body"></div>
     </div>
   </div>
 
-  <!-- Scripts loaded in strict dependency order (no ES module CORS issues) -->
   <script src="audio.js"></script>
   <script src="data.js"></script>
   <script src="engine.js"></script>
