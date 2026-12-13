@@ -3,152 +3,183 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#090b0d" />
+  <meta name="theme-color" content="#090c0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>RELAIS 09</title>
+  <title>STRATE ZÉRO</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="game-shell" class="game-shell">
-    <!-- 100% FULLSCREEN INTERACTIVE 2D WORLD CANVAS (Station Cutaway / Orbital Space / 4x4 Bay) -->
-    <canvas id="game-canvas" class="game-canvas"></canvas>
+  <div id="app" class="app-shell">
+    <!-- 100% FULLSCREEN INTERACTIVE 2D WORLD CANVAS -->
+    <canvas id="world-canvas" class="world-canvas"></canvas>
 
-    <!-- SLIM FLOATING TOP HUD -->
-    <header class="hud-top">
-      <div class="hud-row-1">
-        <div class="hud-brand">
-          <span class="status-dot" id="sys-dot"></span>
-          <span class="hud-title">RELAIS 09</span>
-          <span class="hud-act" id="hud-act">I</span>
-          <span class="hud-orbit-pill" id="hud-orbit">☀ 60s</span>
-          <span class="hud-alt hidden" id="hud-alt">420 km</span>
-        </div>
-        <div class="hud-sys-btns">
-          <button class="pill-btn" id="btn-speed" aria-label="Vitesse">1×</button>
-          <button class="pill-btn" id="btn-pause" aria-label="Pause">II</button>
-          <button class="pill-btn" id="btn-sound" aria-label="Son">♪</button>
-          <button class="pill-btn" id="btn-menu" aria-label="Menu">⚙</button>
+    <!-- ================================================================
+         SCREEN 1: BASE DE SURFACE (Meta-Progression, Chassis, Ascension)
+         ================================================================ -->
+    <section id="screen-base" class="overlay-screen">
+      <div class="base-header">
+        <div class="base-kicker">EXPÉDITION POLAIRE · ROGUELITE TACTIQUE</div>
+        <h1 class="base-title">STRATE ZÉRO</h1>
+        <div class="base-meta-row">
+          <span class="meta-pill amber" id="base-cores">◆ 0 CAROTTES</span>
+          <span class="meta-pill" id="base-record">RECORD : 0 m</span>
+          <span class="meta-pill green" id="base-wins">0 VICTOIRE</span>
+          <button class="icon-btn" id="btn-base-sys" title="Système">⚙</button>
         </div>
       </div>
 
-      <!-- Compact Resource Strip -->
-      <div class="hud-res-row" id="hud-res-row">
-        <div class="res-chip" id="chip-energy">
-          <i class="ico ico-e"></i>
-          <span class="res-num amber" id="val-energy">4/40</span>
-          <span class="res-delta" id="rate-energy">+0.0</span>
+      <div class="base-scroll">
+        <!-- Resume Active Run Banner -->
+        <div id="base-resume-box" class="resume-banner hidden">
+          <div>
+            <strong id="resume-title">DESCENTE EN COURS</strong>
+            <div class="sub-txt" id="resume-sub">Strate I · 120 m</div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="sz-btn green" id="btn-resume-run">REPRENDRE</button>
+            <button class="sz-btn red sm" id="btn-abandon-run">✕</button>
+          </div>
         </div>
-        <div class="res-chip" id="chip-temp">
-          <i class="ico ico-t"></i>
-          <span class="res-num cold" id="val-temp">-62°</span>
-          <span class="res-delta" id="rate-temp">GEL</span>
+
+        <!-- Chassis Selector -->
+        <div class="section-lbl">CHÂSSIS DE FOREUSE</div>
+        <div class="chassis-list" id="base-chassis-list"></div>
+
+        <!-- Ascension / Pressure Tier -->
+        <div class="section-lbl">PRESSION GÉOLOGIQUE (DIFFICULTÉ)</div>
+        <div class="ascension-bar" id="base-ascension-bar"></div>
+
+        <!-- Permanent Surface Base Upgrades -->
+        <div class="section-lbl">BASE DE SURFACE (AMÉLIORATIONS PERMANENTES)</div>
+        <div class="meta-grid" id="base-upgrades-grid"></div>
+      </div>
+
+      <div class="base-footer">
+        <button class="sz-btn primary-launch" id="btn-start-run">LANCER LA DESCENTE</button>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         SCREEN 2: DRILLING HUD OVERLAY (100% Portrait, Zero Scroll)
+         ================================================================ -->
+    <header id="hud-top" class="hud-top hidden">
+      <div class="hud-r1">
+        <div class="hud-left-meta">
+          <span class="stratum-tag" id="hud-stratum">STRATE I</span>
+          <span class="depth-tag" id="hud-depth">0 / 120 m</span>
+          <span class="turn-tag" id="hud-turn">T1</span>
         </div>
-        <div class="res-chip hidden" id="chip-ti">
-          <span class="res-tag">Ti</span>
-          <span class="res-num" id="val-ti">0</span>
-        </div>
-        <div class="res-chip hidden" id="chip-si">
-          <span class="res-tag">Si</span>
-          <span class="res-num" id="val-si">0</span>
-        </div>
-        <div class="res-chip hidden" id="chip-cells">
-          <span class="res-tag green">Iso</span>
-          <span class="res-num green" id="val-cells">0</span>
-        </div>
-        <div class="res-chip hidden" id="chip-data">
-          <span class="res-tag amber">Ko</span>
-          <span class="res-num amber" id="val-data">0</span>
+        <div class="hud-right-btns">
+          <button class="icon-btn" id="btn-relics" title="Reliques">◈<span id="hud-relic-count">0</span></button>
+          <button class="icon-btn" id="btn-crew-info" title="Équipage">♦<span id="hud-crew-count">4</span></button>
+          <button class="icon-btn" id="btn-sound" title="Audio">♪</button>
+          <button class="icon-btn" id="btn-sys" title="Système">⚙</button>
         </div>
       </div>
 
-      <!-- Single-line compact objective strip -->
-      <div class="objective-bar" id="objective-bar">
-        <span class="obj-arrow">▸</span>
-        <span class="obj-text" id="objective-text">Initialisation…</span>
+      <!-- Resource & Rig Status Chips -->
+      <div class="hud-r2">
+        <div class="stat-pill" id="pill-hull">
+          <span class="st-lbl">COQUE</span>
+          <strong class="st-val green" id="val-hull">110/110</strong>
+          <span class="st-arm hidden" id="val-armor">+0</span>
+        </div>
+        <div class="stat-pill" id="pill-steam">
+          <span class="st-lbl">VAPEUR</span>
+          <strong class="st-val amber" id="val-steam">4/4</strong>
+        </div>
+        <div class="stat-pill">
+          <span class="st-lbl">MORAL</span>
+          <strong class="st-val" id="val-morale">75%</strong>
+        </div>
+        <div class="stat-pill">
+          <span class="st-lbl">FERRAILLE</span>
+          <strong class="st-val" id="val-scrap">20</strong>
+        </div>
+        <div class="stat-pill">
+          <span class="st-lbl">◆</span>
+          <strong class="st-val amber" id="val-cores">0</strong>
+        </div>
       </div>
 
-      <!-- Floating Crisis Strip (only during Act III/IV alerts) -->
-      <div class="crisis-pill hidden" id="crisis-pill">
-        <div class="crisis-pill-row">
-          <span class="status-dot red blink"></span>
-          <strong id="crisis-title">ALERTE</strong>
-          <span class="crisis-cd" id="crisis-timer">00s</span>
+      <!-- Telegraphed Sonar Threat Strip (Into the Breach Clarity) -->
+      <div class="threat-strip" id="threat-strip">
+        <div class="threat-head">
+          <span class="dot red"></span>
+          <span class="threat-sector" id="threat-sector">SECTEUR</span>
+          <span class="threat-preview" id="threat-preview">FORAGE +0 m</span>
         </div>
-        <div class="crisis-pill-sub" id="crisis-desc"></div>
-        <div class="crisis-pill-btns" id="crisis-actions"></div>
+        <div class="threat-chips" id="threat-chips"></div>
       </div>
     </header>
 
-    <!-- FLOATING TOAST FEEDBACK (Bottom-left above dock, auto-fades) -->
-    <div class="toast-stack" id="toast-stack"></div>
+    <!-- Floating Toast Notifications -->
+    <div id="toast-box" class="toast-box"></div>
 
-    <!-- PHYSICAL HAND-CRANK BUTTON (Floating over canvas bottom-right when relevant) -->
-    <button class="crank-fab" id="btn-crank-fab" aria-label="Manivelle Dynamo">
-      <svg viewBox="0 0 56 56" class="crank-svg" id="crank-svg">
-        <circle cx="28" cy="28" r="24" fill="rgba(18,21,23,0.9)" stroke="#e8a33d" stroke-width="2.5"/>
-        <circle cx="28" cy="28" r="15" fill="none" stroke="#8c6020" stroke-width="1.5" stroke-dasharray="5 3"/>
-        <g id="crank-arm">
-          <line x1="28" y1="28" x2="28" y2="10" stroke="#e8a33d" stroke-width="3.5" stroke-linecap="round"/>
-          <circle cx="28" cy="10" r="4.5" fill="#f3c677" stroke="#2c1d08" stroke-width="1.5"/>
-          <circle cx="28" cy="28" r="5" fill="#e8a33d"/>
-        </g>
-      </svg>
-      <span class="crank-lbl" id="crank-lbl">+4 Wh</span>
-    </button>
-
-    <!-- CONTEXTUAL POP-UP DRAWER (Appears only when tapping a room, bay cell or orbital target) -->
-    <div class="context-sheet hidden" id="context-sheet">
-      <div class="sheet-head">
-        <div class="sheet-title-wrap">
-          <span class="status-dot" id="sheet-dot"></span>
-          <span class="sheet-title" id="sheet-title">MODULE</span>
-          <span class="sheet-badge" id="sheet-badge"></span>
+    <!-- Contextual Selected Deck / Steam / Crew Sheet (Slim, over canvas) -->
+    <div id="deck-sheet" class="deck-sheet hidden">
+      <div class="deck-sheet-head">
+        <div class="deck-sheet-title-row">
+          <span class="dot amber" id="ds-dot"></span>
+          <strong id="ds-name">PONT</strong>
+          <span class="mini-badge" id="ds-lv">NIV 1</span>
         </div>
-        <button class="sheet-close" id="sheet-close" aria-label="Fermer">✕</button>
+        <button class="icon-btn sm" id="ds-close">✕</button>
       </div>
-      <div class="sheet-body" id="sheet-body"></div>
+      <div class="deck-sheet-body" id="ds-body"></div>
     </div>
 
-    <!-- FIXED BOTTOM GAME DOCK (Switches + Camera Views, zero scroll) -->
-    <footer class="hud-bottom">
-      <!-- Live Physical Rocker Switches (appear as compartments unlock) -->
-      <div class="switch-strip hidden" id="switch-strip"></div>
-
-      <!-- Camera / View Selector -->
-      <nav class="cam-bar">
-        <button class="cam-btn active" data-view="station" id="cam-station">
-          <svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><line x1="9" y1="7" x2="9" y2="17" stroke="currentColor" stroke-width="1.4"/><line x1="15" y1="7" x2="15" y2="17" stroke="currentColor" stroke-width="1.4"/><line x1="12" y1="3" x2="12" y2="7" stroke="currentColor" stroke-width="1.6"/></svg>
-          <span>STATION</span>
+    <!-- Fixed Bottom Tactical Dock (Crew Selector + FORER Lever) -->
+    <footer id="hud-bottom" class="hud-bottom hidden">
+      <div class="crew-dock" id="crew-dock"></div>
+      <div class="action-dock">
+        <button class="sz-btn steel dock-aux" id="btn-vent-all" title="Purger la surchauffe d'un pont">PURGE</button>
+        <button class="sz-btn primary-drill" id="btn-drill">
+          <span class="drill-main">FORER · FIN DU TOUR</span>
+          <span class="drill-sub" id="drill-btn-sub">+30 m · COQUE OK</span>
         </button>
-        <button class="cam-btn locked" data-view="orbit" id="cam-orbit">
-          <span class="cam-badge hidden" id="badge-orbit"></span>
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="18.5" cy="7" r="2" fill="currentColor"/></svg>
-          <span>ORBITE</span>
-        </button>
-        <button class="cam-btn locked" data-view="bay" id="cam-bay">
-          <span class="cam-badge hidden" id="badge-bay"></span>
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-          <span>BAIE 4×4</span>
-        </button>
-        <button class="cam-btn locked" data-view="logs" id="cam-logs">
-          <span class="cam-badge hidden" id="badge-logs"></span>
-          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="8.5" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="15.5" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><line x1="8.5" y1="15.5" x2="15.5" y2="15.5" stroke="currentColor" stroke-width="1.5"/></svg>
-          <span>BANDES</span>
-        </button>
-      </nav>
-    </footer>
-  </div>
-
-  <!-- INTERACTIVE INSTRUMENT MODALS (Oscilloscope, Tape Bank, Signal Aligner, Field Choice, Finale, System) -->
-  <div class="modal-backdrop hidden" id="modal-backdrop">
-    <div class="modal-box" id="modal-box">
-      <div class="modal-head">
-        <span class="modal-title" id="modal-title">APPAREIL</span>
-        <button class="sheet-close" id="modal-close" aria-label="Fermer">✕</button>
+        <button class="sz-btn steel dock-aux" id="btn-view-map" title="Voir la carte">CARTE</button>
       </div>
-      <div class="modal-body" id="modal-body"></div>
+    </footer>
+
+    <!-- ================================================================
+         SCREEN 3: VERTICAL BRANCHING GEOLOGICAL MAP
+         ================================================================ -->
+    <section id="screen-map" class="overlay-screen hidden">
+      <div class="map-top">
+        <div>
+          <div class="base-kicker" id="map-kicker">STRATE I · BANQUISE BASSE</div>
+          <h2 class="map-title" id="map-title">CARTE DE DESCENTE</h2>
+        </div>
+        <div style="display:flex;gap:5px;align-items:center;">
+          <button class="icon-btn" id="btn-map-rig" title="Inspecter & Réorganiser la foreuse">RIG</button>
+          <button class="icon-btn" id="btn-map-relics" title="Reliques">◈<span id="map-relic-count">0</span></button>
+          <button class="icon-btn" id="btn-map-sys" title="Système">⚙</button>
+        </div>
+      </div>
+      <div class="map-stats-bar" id="map-stats-bar"></div>
+      <div class="map-scroll" id="map-scroll">
+        <svg id="map-svg" class="map-svg"></svg>
+        <div id="map-nodes-layer" class="map-nodes-layer"></div>
+      </div>
+      <div class="map-footer" id="map-footer">
+        Sélectionnez un palier accessible ci-dessous pour descendre.
+      </div>
+    </section>
+
+    <!-- ================================================================
+         MODALS (Draft Rewards, Workshop/Reorder, Camp Event, Relics, Rig Inspector, Run Summary)
+         ================================================================ -->
+    <div id="modal-backdrop" class="modal-backdrop hidden">
+      <div class="modal-card" id="modal-card">
+        <div class="modal-head">
+          <strong class="modal-title" id="modal-title">INTERFACE</strong>
+          <button class="icon-btn sm" id="modal-close">✕</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
     </div>
   </div>
 

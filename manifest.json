@@ -1,15 +1,15 @@
 {
-  "name": "RELAIS 09 — Station Orbitale",
-  "short_name": "RELAIS 09",
-  "description": "Jeu de survie, gestion et mystère en coupe 2D orbitale.",
+  "name": "STRATE ZÉRO — Foreuse Abyssale",
+  "short_name": "STRATE ZÉRO",
+  "description": "Roguelite tactique tour par tour en coupe 2D verticale sous la banquise.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#090b0d",
-  "theme_color": "#090b0d",
+  "background_color": "#090c0f",
+  "theme_color": "#090c0f",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='28' fill='%230b0e12'/%3E%3Crect x='34' y='64' width='124' height='64' rx='10' fill='%2323292e' stroke='%23e8a33d' stroke-width='5'/%3E%3Ccircle cx='96' cy='96' r='16' fill='%23e8a33d'/%3E%3Cline x1='96' y1='26' x2='96' y2='64' stroke='%2375b4cf' stroke-width='6'/%3E%3Crect x='46' y='24' width='100' height='16' rx='3' fill='%232b4657' stroke='%23e8a33d' stroke-width='3'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='28' fill='%230b1015'/%3E%3Crect x='54' y='24' width='84' height='92' rx='8' fill='%23232c33' stroke='%23d9933b' stroke-width='5'/%3E%3Cpolygon points='54,116 138,116 96,174' fill='%235a6870' stroke='%23d9933b' stroke-width='4'/%3E%3Cline x1='54' y1='56' x2='138' y2='56' stroke='%23d9933b' stroke-width='3'/%3E%3Cline x1='54' y1='86' x2='138' y2='86' stroke='%23d9933b' stroke-width='3'/%3E%3C/svg%3E",
       "sizes": "192x192",
       "type": "image/svg+xml"
     }

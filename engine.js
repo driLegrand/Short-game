@@ -1,971 +1,1419 @@
 /* ==========================================================================
-   RELAIS 09 v2 — Core Simulation Engine + Visual FX Emitter
+   STRATE ZÉRO — Turn-Based Tactical Engine, Exact Live Preview Solver,
+   Vertical Physics (Heat/Water/Adjacency), Branching Map & Meta-Progression
    ========================================================================== */
-window.R09 = window.R09 || {};
+window.SZ = window.SZ || {};
 
-R09.Engine = (function () {
-  const SAVE_KEY = "relais09_save_v1";
-  const PRE_END_KEY = "relais09_pre_end_v1";
-  const D = R09.Data;
+SZ.Engine = (function () {
+  const D = SZ.Data;
+  const META_KEY = "strate_zero_meta_v1";
+  const RUN_KEY  = "strate_zero_run_v1";
 
-  let state = null;
-  let paused = false;
-  let speed = 1;
-  let dynamoCooldown = 0;
-  let flywheelVel = 0; // Visual spin speed of the core hand-crank flywheel
-  let saveTimer = 0;
+  let meta = null;
+  let run = null;
   let listeners = [];
 
-  function createFreshState() {
-    const targetsState = {};
-    D.TARGETS.forEach((t) => {
-      targetsState[t.id] = { angle: t.angle0, explored: false, beacon: false };
-    });
+  function onEvent(fn) { listeners.push(fn); }
+  function emit(ev, data) {
+    listeners.forEach((fn) => { try { fn(ev, data); } catch (e) { console.error(e); } });
+  }
+  function toast(text, cls = "") { emit("toast", { text, cls }); }
 
-    const logs = {};
-    D.LOGS.forEach((l) => {
-      logs[l.id] = {
-        discovered: l.autoUnlock === "start",
-        decrypted: l.autoUnlock === "start" && !l.encrypted
-      };
-    });
+  function pickRand(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
 
+  // ========================================================================
+  // META-PROGRESSION (BASE DE SURFACE)
+  // ========================================================================
+  function freshMeta() {
     return {
       version: 1,
-      simTime: 0,
-      orbitAngle: 0.32,
-      orbits: 1,
-      altitude: 420.0,
-      act: 1,
-      temp: -62.0,
-      overheatCooldown: 0,
-      res: { energy: 4.0, ti: 0, si: 0, cells: 0, data: 0 },
-      flags: {
-        breakersUnlocked: false,
-        coreCalibrated: false,
-        scannedAnomaly: false,
-        endingReached: null
-      },
-      breakers: {
-        heater: false,
-        solarShutters: true,
-        cooler: false,
-        sensors: false,
-        deflector: false,
-        stabilizer: false
-      },
-      compartments: {
-        solar: false,
-        thermal: false,
-        core: false,
-        radar: false,
-        bay: false,
-        archive: false
-      },
-      upgrades: {},
-      drones: {
-        count: 1,
-        selectedPayload: "cutter",
-        missions: []
-      },
-      targetsState,
-      bay: new Array(16).fill(null),
-      logs,
-      protocols: { balise: 0, retour: 0, echo: 0 },
-      crisis: null,
-      nextCrisisAt: 999999,
-      badges: { orbit: false, bay: false, logs: false },
-      stats: { dynamoClicks: 0, droneFlights: 0, crisesHandled: 0, logsDecrypted: 1 }
+      cores: 0,
+      bestDepth: 0,
+      wins: 0,
+      runsPlayed: 0,
+      maxAscension: 1,
+      selectedChassis: "anvil",
+      selectedAscension: 1,
+      unlockedChassis: { anvil: true },
+      upgrades: {}
     };
   }
 
-  function emit(ev, payload) {
-    listeners.forEach((fn) => {
-      try { fn(ev, payload); } catch (e) { console.error(e); }
-    });
-  }
-
-  function onEvent(fn) { listeners.push(fn); }
-  function toast(text, cls = "") { emit("toast", { text, cls }); }
-  function fx(type, data) { emit("fx", { type, ...data }); }
-
-  function getOrbitInfo() {
-    const frac = (((state.orbitAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2);
-    const isDay = frac < D.SUNLIT_RATIO;
-    const remFrac = isDay ? (D.SUNLIT_RATIO - frac) : (1 - frac);
-    const remSec = Math.ceil(remFrac * D.ORBIT_PERIOD);
-    // Smooth sunlight factor 0..1 for atmospheric lighting transitions
-    let sunFactor = 0;
-    if (frac < 0.04) sunFactor = frac / 0.04;
-    else if (frac < D.SUNLIT_RATIO - 0.04) sunFactor = 1;
-    else if (frac < D.SUNLIT_RATIO + 0.04) sunFactor = 1 - (frac - (D.SUNLIT_RATIO - 0.04)) / 0.08;
-    else if (frac > 0.96) sunFactor = (frac - 0.96) / 0.04;
-    return { frac, isDay, remSec, sunFactor: Math.max(0, Math.min(1, sunFactor)) };
-  }
-
-  function isTargetInWindow(targetId) {
-    const ts = state.targetsState[targetId];
-    if (!ts) return false;
-    let a = ts.angle % (Math.PI * 2);
-    if (a < 0) a += Math.PI * 2;
-    const center = Math.PI * 1.5;
-    let diff = Math.abs(a - center);
-    if (diff > Math.PI) diff = Math.PI * 2 - diff;
-    return diff <= 0.78;
-  }
-
-  function getUnlockedRing() {
-    if (state.upgrades.ring_3) return 3;
-    if (state.upgrades.ring_2) return 2;
-    return 1;
-  }
-
-  function getVisibleTargets() {
-    const maxRing = getUnlockedRing();
-    return D.TARGETS.filter((t) => {
-      if (t.ring > maxRing) return false;
-      if (t.hiddenUntilAct4 && state.act < 4) return false;
-      return true;
-    });
-  }
-
-  // ========================================================================
-  // 4x4 MODULAR BAY SOLVER (Also exports visual pipe connections!)
-  // ========================================================================
-  function cellZone(idx) {
-    const r = Math.floor(idx / 4);
-    const c = idx % 4;
-    return (r === 0 || r === 3 || c === 0 || c === 3) ? "hull" : "core";
-  }
-
-  function getNeighbors(idx) {
-    const r = Math.floor(idx / 4);
-    const c = idx % 4;
-    const out = [];
-    if (r > 0) out.push((r - 1) * 4 + c);
-    if (r < 3) out.push((r + 1) * 4 + c);
-    if (c > 0) out.push(r * 4 + (c - 1));
-    if (c < 3) out.push(r * 4 + (c + 1));
-    return out;
-  }
-
-  function getModuleDef(id) {
-    return D.BAY_MODULES.find((m) => m.id === id) || null;
-  }
-
-  function computeBayStats(bayArray) {
-    const bay = bayArray || state.bay;
-    const cellsInfo = new Array(16);
-    const links = []; // Visual glowing conduits between synergistic adjacent cells!
-    const agg = {
-      energyDay: 0, energyNight: 0, energyUse: 0, capBonus: 0,
-      tiRate: 0, siRate: 0, dataRate: 0, cellUse: 0,
-      heatNet: 0, droneSpeedMult: 1, deflectorCount: 0, occupiedCount: 0
-    };
-
-    const calcOverheated = new Array(16).fill(false);
-    for (let i = 0; i < 16; i++) {
-      const slot = bay[i];
-      if (!slot || slot.damaged) continue;
-      if (slot.id === "calculateur") {
-        const nbs = getNeighbors(i);
-        const adjReactors = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "reacteur");
-        if (adjReactors.length > 0) {
-          const hasRadSelf = nbs.some((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "radiateur");
-          const hasRadReactor = adjReactors.every((ri) =>
-            getNeighbors(ri).some((rni) => bay[rni] && !bay[rni].damaged && bay[rni].id === "radiateur")
-          );
-          if (!hasRadSelf && !hasRadReactor) {
-            calcOverheated[i] = true;
-            adjReactors.forEach((ri) => links.push({ a: i, b: ri, color: "#e05240" }));
-          }
-        }
-      }
-    }
-
-    for (let i = 0; i < 16; i++) {
-      const zone = cellZone(i);
-      const slot = bay[i];
-      const info = {
-        zone, active: false, overheated: calcOverheated[i],
-        damaged: !!(slot && slot.damaged), synergies: [], badge: ""
-      };
-      cellsInfo[i] = info;
-      if (!slot) continue;
-      agg.occupiedCount++;
-      const def = getModuleDef(slot.id);
-      if (!def) continue;
-
-      if (slot.damaged) {
-        info.synergies.push({ cls: "hot", text: "Endommagé — Réparation requise" });
-        info.badge = "HS";
-        continue;
-      }
-      if (calcOverheated[i]) {
-        info.synergies.push({ cls: "hot", text: "Surchauffe ! Éloignez du Réacteur ou ajoutez un Radiateur" });
-        info.badge = "HOT";
-        continue;
-      }
-
-      info.active = true;
-      const nbs = getNeighbors(i);
-      const coreMult = zone === "core" ? 1.15 : 1.0;
-
-      if (def.id === "panneau") {
-        const adj = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "panneau");
-        agg.energyDay += def.energyDay + adj.length * 0.45;
-        agg.heatNet += def.heat;
-        adj.forEach((ni) => { if (ni > i) links.push({ a: i, b: ni, color: "#e8a33d" }); });
-        if (adj.length > 0) {
-          info.synergies.push({ cls: "green", text: `+${(adj.length * 0.45).toFixed(2)} Wh/s (réseau solaire)` });
-          info.badge = `+${adj.length}`;
-        }
-      } else if (def.id === "batterie") {
-        const adj = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "batterie");
-        const cap = Math.round((def.capBonus + adj.length * 18) * coreMult);
-        agg.capBonus += cap;
-        adj.forEach((ni) => { if (ni > i) links.push({ a: i, b: ni, color: "#6fcf7f" }); });
-        if (zone === "core") info.synergies.push({ cls: "green", text: "+15% capacité (NOYAU)" });
-        if (adj.length > 0) info.synergies.push({ cls: "green", text: `+${adj.length * 18} Wh (accu voisin)` });
-        if (adj.length > 0 || zone === "core") info.badge = `+${cap}`;
-      } else if (def.id === "fonderie") {
-        const adjR = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && bay[ni].id === "reacteur");
-        const mult = (adjR.length > 0 ? 1.5 : 1.0) * coreMult;
-        agg.tiRate += def.tiRate * mult;
-        agg.energyUse += def.energyUse;
-        agg.heatNet += def.heat;
-        adjR.forEach((ni) => links.push({ a: i, b: ni, color: "#e8a33d" }));
-        if (adjR.length > 0) { info.synergies.push({ cls: "green", text: "+50% Ti (Réacteur voisin)" }); info.badge = "+50%"; }
-      } else if (def.id === "fablab") {
-        const adjC = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && !calcOverheated[ni] && bay[ni].id === "calculateur");
-        const mult = (adjC.length > 0 ? 1.5 : 1.0) * coreMult;
-        agg.siRate += def.siRate * mult;
-        agg.energyUse += def.energyUse;
-        agg.heatNet += def.heat;
-        adjC.forEach((ni) => links.push({ a: i, b: ni, color: "#6fcf7f" }));
-        if (adjC.length > 0) { info.synergies.push({ cls: "green", text: "+50% Si (Calculateur voisin)" }); info.badge = "+50%"; }
-      } else if (def.id === "reacteur") {
-        const hasFuel = state.res.cells > 0.05;
-        const prod = (hasFuel ? def.energyConst : def.energyIdle) * coreMult;
-        agg.energyDay += prod;
-        agg.energyNight += prod;
-        if (hasFuel) agg.cellUse += def.cellUse;
-        agg.heatNet += def.heat;
-        if (zone === "core") { info.synergies.push({ cls: "green", text: "+15% énergie (NOYAU)" }); info.badge = "+15%"; }
-        if (!hasFuel) info.synergies.push({ cls: "amber", text: "Veille (+2.2 Wh/s sans isotope)" });
-      } else if (def.id === "radiateur") {
-        const hot = nbs.filter((ni) => bay[ni] && !bay[ni].damaged && (bay[ni].id === "reacteur" || bay[ni].id === "fonderie" || bay[ni].id === "fablab"));
-        const cool = def.coolBase + hot.length * def.coolPerHot;
-        agg.heatNet -= cool;
-        hot.forEach((ni) => links.push({ a: i, b: ni, color: "#79bfd9" }));
-        info.badge = `-${cool.toFixed(1)}°`;
-        if (hot.length > 0) info.synergies.push({ cls: "cold", text: `Refroidit ${hot.length} module(s) chaud(s)` });
-      } else if (def.id === "calculateur") {
-        agg.dataRate += def.dataRate * coreMult;
-        agg.energyUse += def.energyUse;
-        agg.heatNet += def.heat;
-        agg.droneSpeedMult += def.droneSpeedBonus;
-        if (zone === "core") { info.synergies.push({ cls: "green", text: "+15% calcul (NOYAU)" }); info.badge = "+15%"; }
-      } else if (def.id === "bouclier") {
-        agg.deflectorCount += 1;
-        if (state.breakers.deflector) {
-          agg.energyUse += def.energyUse;
-          agg.heatNet += def.heat;
-          info.badge = "ON";
-        } else {
-          info.synergies.push({ cls: "amber", text: "En veille — activez BOUCL. en bas" });
-          info.badge = "OFF";
-        }
-      }
-    }
-
-    return { cellsInfo, agg, links };
-  }
-
-  function getEnergyCap() {
-    let cap = 40;
-    D.COMPARTMENTS.forEach((c) => { if (state.compartments[c.id]) cap += c.capBonus; });
-    cap += computeBayStats().agg.capBonus;
-    return cap;
-  }
-
-  function getThermalEfficiency() {
-    if (state.overheatCooldown > 0) return 0.15;
-    if (state.temp < -20) return 0.55;
-    if (state.temp < 10) return 0.85;
-    if (state.temp > 75) return 0.65;
-    return 1.0;
-  }
-
-  function computeRates() {
-    const orbit = getOrbitInfo();
-    const bayStats = computeBayStats();
-    const eff = getThermalEfficiency();
-
-    let energyIn = 0, energyOut = 0, tempDelta = 0;
-    let tiRate = 0, siRate = 0, cellsRate = 0, dataRate = 0;
-
-    const shuttersOpen = state.breakers.solarShutters;
-    const flareActive = state.crisis && state.crisis.id === "solar_flare" && state.crisis.phase === "active";
-
-    if (orbit.isDay && shuttersOpen) {
-      if (state.compartments.solar) energyIn += 3.2 + (state.upgrades.solar_coat ? 2.0 : 0);
-      energyIn += (bayStats.agg.energyDay - bayStats.agg.energyNight);
-    }
-    energyIn += bayStats.agg.energyNight;
-    if (state.compartments.core) energyIn += 1.6;
-
-    if (state.breakers.heater) {
-      energyOut += 1.7;
-      tempDelta += state.compartments.thermal ? 3.6 : 2.25;
-    }
-    if (state.breakers.cooler && state.compartments.thermal) {
-      energyOut += 1.1;
-      tempDelta -= 3.2;
-    }
-    if (state.breakers.sensors && state.compartments.radar) {
-      energyOut += 0.9;
-      dataRate += 0.06 * eff;
-    }
-    if (state.breakers.deflector && state.compartments.bay) energyOut += 1.5;
-    if (state.breakers.stabilizer && state.act >= 4) energyOut += 2.2;
-
-    let spaceChill = state.compartments.thermal ? -0.45 : -0.88;
-    if (!orbit.isDay) spaceChill *= 1.2;
-    if (state.crisis && state.crisis.id === "valve_freeze" && state.crisis.phase === "active") {
-      spaceChill *= (1 + 1.1 * (state.upgrades.thermal_shield ? 0.65 : 1.0));
-    }
-    if (state.temp > -68) tempDelta += spaceChill;
-
-    if (flareActive && shuttersOpen) {
-      tempDelta += 3.1 * (state.upgrades.thermal_shield ? 0.65 : 1.0);
-      energyIn += 1.5;
-    }
-
-    if (state.compartments.bay) {
-      const hasPower = state.res.energy > 0.5 || (energyIn >= energyOut + bayStats.agg.energyUse);
-      if (hasPower && state.overheatCooldown <= 0) {
-        energyOut += bayStats.agg.energyUse;
-        tiRate += bayStats.agg.tiRate * eff;
-        siRate += bayStats.agg.siRate * eff;
-        dataRate += bayStats.agg.dataRate * eff;
-        cellsRate -= bayStats.agg.cellUse;
-        tempDelta += bayStats.agg.heatNet;
-      } else if (bayStats.agg.heatNet < 0) {
-        tempDelta += bayStats.agg.heatNet;
-      }
-    }
-
-    D.TARGETS.forEach((t) => {
-      if (state.targetsState[t.id] && state.targetsState[t.id].beacon) {
-        tiRate += (t.beaconRate.ti || 0);
-        siRate += (t.beaconRate.si || 0);
-        cellsRate += (t.beaconRate.cells || 0);
-        dataRate += (t.beaconRate.data || 0);
-      }
-    });
-
-    let altRate = 0;
-    if (state.act >= 4 && !state.flags.endingReached) {
-      altRate = -0.055;
-      if (state.breakers.stabilizer && state.res.energy > 1) altRate += 0.065;
-      if (state.breakers.deflector && bayStats.agg.deflectorCount > 0 && state.res.energy > 1) {
-        altRate += 0.025 * Math.min(2, bayStats.agg.deflectorCount);
-      }
-    }
-
-    return { energyIn, energyOut, energyNet: energyIn - energyOut, tempDelta, tiRate, siRate, cellsRate, dataRate, altRate, bayStats, eff };
-  }
-
-  function canAfford(cost) {
-    if (!cost) return true;
-    for (const [k, v] of Object.entries(cost)) {
-      if ((state.res[k] || 0) < v) return false;
-    }
-    return true;
-  }
-
-  function spend(cost) {
-    if (!canAfford(cost)) return false;
-    for (const [k, v] of Object.entries(cost)) {
-      state.res[k] = Math.max(0, (state.res[k] || 0) - v);
-    }
-    return true;
-  }
-
-  function grantReward(reward) {
-    if (!reward) return;
-    const cap = getEnergyCap();
-    for (const [k, v] of Object.entries(reward)) {
-      if (k === "energy") state.res.energy = Math.min(cap, state.res.energy + v);
-      else state.res[k] = (state.res[k] || 0) + v;
-    }
-  }
-
-  // ========================================================================
-  // PLAYER ACTIONS
-  // ========================================================================
-  function crankDynamo() {
-    if (dynamoCooldown > 0) return false;
-    const cap = getEnergyCap();
-    const gain = state.upgrades.dynamo_gear ? 8.0 : 4.0;
-    state.res.energy = Math.min(cap, state.res.energy + gain);
-    state.temp = Math.min(90, state.temp + 0.55);
-    state.stats.dynamoClicks++;
-    dynamoCooldown = 0.25;
-    flywheelVel = Math.min(18, flywheelVel + 9);
-    R09.Audio.dynamo();
-    fx("crank", { amount: gain });
-
-    if (!state.flags.breakersUnlocked && state.res.energy >= 10) {
-      state.flags.breakersUnlocked = true;
-      toast("Bus auxiliaire activé ! Disjoncteur CHAUFF. en bas.", "green");
-      R09.Audio.chime();
-    }
-    emit("stateChanged");
-    return true;
-  }
-
-  function toggleBreaker(id) {
-    if (!(id in state.breakers)) return;
-    state.breakers[id] = !state.breakers[id];
-    R09.Audio.breaker(state.breakers[id]);
-    if (id === "solarShutters") fx("shutters", { open: state.breakers[id] });
-    emit("stateChanged");
-  }
-
-  function restoreCompartment(id, skipScope = false) {
-    const comp = D.COMPARTMENTS.find((c) => c.id === id);
-    if (!comp || state.compartments[id]) return false;
-    if (state.temp < comp.minTemp || !canAfford(comp.cost)) return false;
-
-    if (comp.requiresScope && !skipScope) {
-      emit("openOscilloscope", {
-        title: "CALIBRAGE — CŒUR AUXILIAIRE",
-        subtitle: "Superposez l'onde verte sur la porteuse ambre.",
-        onSuccess: () => restoreCompartment(id, true)
-      });
-      return true;
-    }
-
-    spend(comp.cost);
-    state.compartments[id] = true;
-    R09.Audio.chime();
-    fx("restore", { roomId: id });
-    toast(`${comp.name} en ligne (+${comp.capBonus} Wh cap.)`, "green");
-
-    if (id === "solar") {
-      state.breakers.solarShutters = true;
-    } else if (id === "core") {
-      state.flags.coreCalibrated = true;
-      unlockLog("log_02");
-      state.badges.logs = true;
-    } else if (id === "radar") {
-      state.act = Math.max(state.act, 2);
-      state.badges.orbit = true;
-      toast("ACTE II — Vue ORBITE & Drone DRN-01 débloqués !", "amber");
-    } else if (id === "bay") {
-      state.act = Math.max(state.act, 3);
-      state.badges.bay = true;
-      unlockLog("log_07");
-      state.badges.logs = true;
-      state.nextCrisisAt = state.simTime + 130;
-      toast("ACTE III — Baie Modulaire 4×4 ouverte !", "amber");
-    } else if (id === "archive") {
-      unlockLog("log_08");
-      state.badges.logs = true;
-      toast("Décodeur de bandes magnétiques actif !", "green");
-      checkAct4Trigger();
-    }
-
-    save();
-    emit("stateChanged");
-    return true;
-  }
-
-  function buyUpgrade(id) {
-    const up = D.UPGRADES.find((u) => u.id === id);
-    if (!up || state.upgrades[id] || !canAfford(up.cost)) return false;
-    spend(up.cost);
-    state.upgrades[id] = true;
-    R09.Audio.chime();
-    fx("restore", { roomId: up.room || "core" });
-
-    if (up.effect === "addDrone") {
-      state.drones.count += 1;
-      toast(`Drone DRN-0${state.drones.count} assemblé dans le hangar !`, "green");
-    } else if (up.effect === "unlockRing2") {
-      state.badges.orbit = true;
-      toast("Anneau Moyen révélé sur la vue ORBITE !", "amber");
-    } else if (up.effect === "unlockRing3") {
-      state.badges.orbit = true;
-      toast("Anneau Haut révélé sur la vue ORBITE !", "amber");
-    } else {
-      toast(`${up.name} installé !`, "green");
-    }
-    save();
-    emit("stateChanged");
-    return true;
-  }
-
-  function setPayload(pid) {
-    state.drones.selectedPayload = pid;
-    R09.Audio.click(1.1);
-    emit("stateChanged");
-  }
-
-  function getFreeDrones() {
-    return Math.max(0, state.drones.count - state.drones.missions.length);
-  }
-
-  function launchDrone(targetId) {
-    const target = D.TARGETS.find((t) => t.id === targetId);
-    if (!target || getFreeDrones() <= 0) return false;
-    const inWindow = isTargetInWindow(targetId);
-    const eCost = Math.round(target.energyCost * (inWindow ? 0.75 : 1.0));
-    if (state.res.energy < eCost) return false;
-
-    state.res.energy -= eCost;
-    const bayStats = computeBayStats();
-    let speedMult = bayStats.agg.droneSpeedMult;
-    if (state.breakers.sensors) speedMult += 0.2;
-    if (state.upgrades.drone_ion) speedMult += 0.25;
-    if (inWindow) speedMult += 0.35;
-
-    const totalTime = Math.max(12, Math.round(target.flightTime / speedMult));
-    const usedNums = state.drones.missions.map((m) => m.droneNum);
-    let droneNum = 1;
-    while (usedNums.includes(droneNum)) droneNum++;
-
-    state.drones.missions.push({
-      id: "m_" + Date.now() + "_" + Math.floor(Math.random() * 999),
-      droneNum, targetId, payloadId: state.drones.selectedPayload,
-      totalTime, elapsed: 0, inWindow, encounterTriggered: false, encounterPending: false
-    });
-    state.stats.droneFlights++;
-    R09.Audio.ping();
-    fx("droneLaunch", { droneNum });
-    toast(`DRN-0${droneNum} → ${target.name} (${totalTime}s)`, inWindow ? "green" : "");
-    emit("stateChanged");
-    return true;
-  }
-
-  function resolveEncounter(missionId, choiceIdx) {
-    const m = state.drones.missions.find((x) => x.id === missionId);
-    if (!m) return;
-    const target = D.TARGETS.find((t) => t.id === m.targetId);
-    const choice = target.encounter.choices[choiceIdx] || target.encounter.choices[0];
-    m.encounterPending = false;
-    if (choice.extraDelay) m.totalTime += choice.extraDelay;
-    state.targetsState[target.id].explored = true;
-
-    grantReward(choice.reward);
-    if (choice.log) { unlockLog(choice.log); state.badges.logs = true; }
-    if (choice.flag) state.flags[choice.flag] = true;
-
-    R09.Audio.chime();
-    toast(`${target.short} : ${choice.result}`, "green");
-    checkAct4Trigger();
-    save();
-    emit("stateChanged");
-  }
-
-  function deployBeacon(targetId) {
-    if (!state.upgrades.beacons_tech) return false;
-    const target = D.TARGETS.find((t) => t.id === targetId);
-    const ts = state.targetsState[targetId];
-    if (!target || !ts || !ts.explored || ts.beacon || !canAfford(target.beaconCost)) return false;
-    spend(target.beaconCost);
-    ts.beacon = true;
-    R09.Audio.chime();
-    toast(`Balise ancrée sur ${target.name} !`, "green");
-    save();
-    emit("stateChanged");
-    return true;
-  }
-
-  function placeBayModule(cellIdx, modId) {
-    if (cellIdx < 0 || cellIdx >= 16 || state.bay[cellIdx]) return false;
-    const def = getModuleDef(modId);
-    if (!def || (def.hullOnly && cellZone(cellIdx) !== "hull") || !canAfford(def.cost)) return false;
-    spend(def.cost);
-    state.bay[cellIdx] = { id: modId, damaged: false };
-    R09.Audio.click(0.85);
-    fx("bayBuild", { cellIdx });
-    save();
-    emit("stateChanged");
-    return true;
-  }
-
-  function moveBayModule(fromIdx, toIdx) {
-    if (fromIdx === toIdx) return false;
-    const src = state.bay[fromIdx];
-    const dst = state.bay[toIdx];
-    if (!src) return false;
-    if (getModuleDef(src.id).hullOnly && cellZone(toIdx) !== "hull") return false;
-    if (dst && getModuleDef(dst.id).hullOnly && cellZone(fromIdx) !== "hull") return false;
-    state.bay[toIdx] = src;
-    state.bay[fromIdx] = dst || null;
-    R09.Audio.click(1.05);
-    emit("stateChanged");
-    return true;
-  }
-
-  function dismantleBayModule(cellIdx) {
-    const slot = state.bay[cellIdx];
-    if (!slot) return false;
-    const def = getModuleDef(slot.id);
-    if (def && def.cost) {
-      const refund = {};
-      for (const [k, v] of Object.entries(def.cost)) refund[k] = Math.floor(v * 0.8);
-      grantReward(refund);
-    }
-    state.bay[cellIdx] = null;
-    R09.Audio.click(0.7);
-    emit("stateChanged");
-    return true;
-  }
-
-  function repairBayModule(cellIdx) {
-    const slot = state.bay[cellIdx];
-    if (!slot || !slot.damaged || !canAfford({ ti: 8, si: 5 })) return false;
-    spend({ ti: 8, si: 5 });
-    slot.damaged = false;
-    R09.Audio.chime();
-    fx("bayBuild", { cellIdx });
-    toast("Module réparé !", "green");
-    emit("stateChanged");
-    return true;
-  }
-
-  function unlockLog(logId) {
-    const def = D.LOGS.find((l) => l.id === logId);
-    if (!def || !state.logs[logId] || state.logs[logId].discovered) return;
-    state.logs[logId].discovered = true;
-    if (!def.encrypted) {
-      state.logs[logId].decrypted = true;
-      state.stats.logsDecrypted++;
-    }
-    toast(`Bande #${def.num} récupérée (« ${def.title} »)`, "amber");
-  }
-
-  function completeLogDecryption(logId) {
-    const def = D.LOGS.find((l) => l.id === logId);
-    if (!def || !state.logs[logId] || state.logs[logId].decrypted) return false;
-    if (def.dataCost && !spend({ data: def.dataCost })) return false;
-    state.logs[logId].decrypted = true;
-    state.stats.logsDecrypted++;
-    R09.Audio.chime();
-    toast(`Bande #${def.num} décryptée !`, "green");
-    checkAct4Trigger();
-    save();
-    emit("stateChanged");
-    return true;
-  }
-
-  function getDecryptedCount() {
-    return Object.values(state.logs).filter((l) => l.decrypted).length;
-  }
-
-  function checkAct4Trigger() {
-    if (state.act >= 4) return;
-    if (state.compartments.archive && getDecryptedCount() >= 5) {
-      state.act = 4;
-      unlockLog("log_11");
-      state.badges.logs = true;
-      state.badges.orbit = true;
-      R09.Audio.alertBeep();
-      toast("ACTE IV — Dérive orbitale ! Touchez le Cœur pour les Protocoles Finaux.", "red");
-      save();
-    }
-  }
-
-  function fireMeteorLaser(targetX, targetY) {
-    if (!state.crisis || state.crisis.id !== "micrometeors" || state.crisis.phase !== "active") return false;
-    if (state.crisis.meteorsLeft <= 0 || state.res.energy < 14) return false;
-    state.res.energy -= 14;
-    state.crisis.meteorsLeft -= 1;
-    R09.Audio.laser();
-    fx("laser", { x: targetX, y: targetY });
-    if (state.crisis.meteorsLeft <= 0) {
-      state.stats.crisesHandled++;
-      state.crisis = null;
-      state.nextCrisisAt = state.simTime + 250 + Math.random() * 90;
-      toast("Essaim neutralisé au laser !", "green");
-    }
-    emit("stateChanged");
-    return true;
-  }
-
-  function clearMagStorm() {
-    if (!state.crisis || state.crisis.id !== "mag_storm" || state.res.data < 12) return false;
-    state.res.data -= 12;
-    state.stats.crisesHandled++;
-    R09.Audio.chime();
-    state.crisis = null;
-    state.nextCrisisAt = state.simTime + 250 + Math.random() * 90;
-    toast("Orage magnétique filtré !", "green");
-    emit("stateChanged");
-    return true;
-  }
-
-  function advanceProtocol(protoId, completedInteractive = false) {
-    const proto = D.PROTOCOLS.find((p) => p.id === protoId);
-    if (!proto || (proto.requiresFlag && !state.flags[proto.requiresFlag])) return false;
-    const step = state.protocols[protoId] || 0;
-    const stage = proto.stages[step];
-    if (!stage || !canAfford(stage.cost)) return false;
-
-    if (stage.interactive && !completedInteractive) {
-      try { localStorage.setItem(PRE_END_KEY, JSON.stringify(state)); } catch (e) {}
-      if (proto.finaleType === "scope") {
-        emit("openOscilloscope", {
-          title: "ÉMISSION FINALE — BALISE",
-          subtitle: "Verrouillez l'antenne sur la porteuse 121.5 MHz.",
-          hard: true,
-          onSuccess: () => advanceProtocol(protoId, true)
-        });
-      } else if (proto.finaleType === "burn") {
-        emit("openBurnFinale", { protoId, onSuccess: () => advanceProtocol(protoId, true) });
-      } else if (proto.finaleType === "harmony") {
-        emit("openFramePuzzle", {
-          title: "SYNCHRONISATION FINALE — ÉCHO",
-          puzzle: { tracks: 4, targets: [4, 4, 4, 4], starts: [1, 7, 2, 6], coupling: true },
-          onSuccess: () => advanceProtocol(protoId, true)
-        });
-      }
-      return true;
-    }
-
-    spend(stage.cost);
-    state.protocols[protoId] = step + 1;
-    R09.Audio.chime();
-    fx("restore", { roomId: "core" });
-    toast(`${proto.name} · ${stage.name} achevé !`, "green");
-
-    if (state.protocols[protoId] >= proto.stages.length) {
-      state.flags.endingReached = protoId;
-      paused = true;
-      save();
-      emit("openEnding", proto);
-    } else {
-      save();
-    }
-    emit("stateChanged");
-    return true;
-  }
-
-  function restorePreEnding() {
+  function loadMeta() {
     try {
-      const raw = localStorage.getItem(PRE_END_KEY);
-      if (raw) { state = JSON.parse(raw); paused = false; save(); emit("stateChanged"); return true; }
-    } catch (e) {}
-    return false;
-  }
-
-  function tick(rawDt) {
-    if (!state) return;
-    if (dynamoCooldown > 0) dynamoCooldown = Math.max(0, dynamoCooldown - rawDt);
-    flywheelVel = Math.max(0, flywheelVel - rawDt * 8.5);
-    if (paused) return;
-
-    const dt = Math.min(rawDt, 0.5) * speed;
-    state.simTime += dt;
-
-    const prevAngle = state.orbitAngle;
-    state.orbitAngle += (Math.PI * 2 / D.ORBIT_PERIOD) * dt;
-    if (Math.floor(state.orbitAngle / (Math.PI * 2)) > Math.floor(prevAngle / (Math.PI * 2))) state.orbits += 1;
-
-    D.TARGETS.forEach((t) => {
-      const ts = state.targetsState[t.id];
-      if (ts) ts.angle = (ts.angle + t.speed * dt + Math.PI * 20) % (Math.PI * 2);
-    });
-
-    const rates = computeRates();
-    const cap = getEnergyCap();
-
-    state.res.energy = Math.max(0, Math.min(cap, state.res.energy + rates.energyNet * dt));
-    state.res.ti = Math.max(0, state.res.ti + rates.tiRate * dt);
-    state.res.si = Math.max(0, state.res.si + rates.siRate * dt);
-    state.res.cells = Math.max(0, state.res.cells + rates.cellsRate * dt);
-    state.res.data = Math.max(0, state.res.data + rates.dataRate * dt);
-
-    if (state.res.energy <= 0.05 && rates.energyNet < -0.1) {
-      let tripped = false;
-      ["heater", "cooler", "sensors", "deflector", "stabilizer"].forEach((bk) => {
-        if (state.breakers[bk]) { state.breakers[bk] = false; tripped = true; }
-      });
-      if (tripped) {
-        R09.Audio.alertBeep();
-        toast("Batterie vide : disjoncteurs coupés par sécurité.", "red");
-      }
-    }
-
-    state.temp = Math.max(-70, Math.min(95, state.temp + rates.tempDelta * dt));
-    if (state.overheatCooldown > 0) {
-      state.overheatCooldown = Math.max(0, state.overheatCooldown - dt);
-    } else if (state.temp >= 85) {
-      state.overheatCooldown = 12;
-      state.breakers.heater = false;
-      R09.Audio.alertBeep();
-      toast("Surchauffe (>85°C) ! Pause thermique 12s.", "red");
-    }
-
-    if (state.act >= 4 && !state.flags.endingReached) {
-      state.altitude = Math.min(425.0, state.altitude + rates.altRate * dt);
-      if (state.altitude < 290.0) {
-        state.altitude = 318.0;
-        state.res.energy = Math.max(0, state.res.energy - 20);
-        R09.Audio.alertBeep();
-        toast("Propulseurs de secours : altitude remontée à 318 km.", "red");
-      }
-    }
-
-    const magSlow = (state.crisis && state.crisis.id === "mag_storm" && state.crisis.phase === "active") ? 0.6 : 1.0;
-    for (let i = state.drones.missions.length - 1; i >= 0; i--) {
-      const m = state.drones.missions[i];
-      if (m.encounterPending) continue;
-      m.elapsed += dt * magSlow;
-      const target = D.TARGETS.find((t) => t.id === m.targetId);
-      const ts = state.targetsState[m.targetId];
-
-      if (!m.encounterTriggered && m.elapsed >= m.totalTime * 0.5) {
-        m.encounterTriggered = true;
-        if (target && target.encounter && !ts.explored) {
-          m.encounterPending = true;
-          R09.Audio.ping();
-          emit("openEncounter", { mission: m, target });
-          continue;
-        }
-      }
-
-      if (m.elapsed >= m.totalTime) {
-        const pl = D.PAYLOADS.find((p) => p.id === m.payloadId) || D.PAYLOADS[0];
-        const cargoMult = state.upgrades.drone_ion ? 1.25 : 1.0;
-        const gains = {};
-        const parts = [];
-        for (const [k, baseVal] of Object.entries(target.yields)) {
-          if (!baseVal) continue;
-          const val = Math.max(1, Math.round(baseVal * (pl.mult[k] || 1) * cargoMult));
-          gains[k] = val;
-          parts.push(`+${val} ${k === "ti" ? "Ti" : k === "si" ? "Si" : k === "cells" ? "Iso" : "Ko"}`);
-        }
-        grantReward(gains);
-        R09.Audio.ping();
-        fx("droneDock", { droneNum: m.droneNum, label: parts.join(" ") });
-        toast(`DRN-0${m.droneNum} rentré : ${parts.join(", ")}`, "green");
-        state.drones.missions.splice(i, 1);
-      }
-    }
-
-    if (state.act >= 3 && !state.flags.endingReached) {
-      if (!state.crisis && state.simTime >= state.nextCrisisAt) {
-        const pick = D.CRISES[Math.floor(Math.random() * D.CRISES.length)];
-        state.crisis = { id: pick.id, phase: "warning", timer: pick.warnSec, meteorsLeft: pick.id === "micrometeors" ? 3 : 0 };
-        R09.Audio.alertBeep();
-        toast(`Pré-alerte : ${pick.name} (${pick.warnSec}s)`, "amber");
-      } else if (state.crisis) {
-        state.crisis.timer -= dt;
-        const cDef = D.CRISES.find((c) => c.id === state.crisis.id);
-        if (state.crisis.phase === "warning" && state.crisis.timer <= 0) {
-          state.crisis.phase = "active";
-          state.crisis.timer = cDef.durSec;
-          R09.Audio.alertBeep();
-        } else if (state.crisis.phase === "active" && state.crisis.timer <= 0) {
-          if (state.crisis.id === "micrometeors" && state.crisis.meteorsLeft > 0) {
-            const deflectorUp = state.breakers.deflector && rates.bayStats.deflectorCount > 0;
-            if (!deflectorUp) {
-              const cand = [];
-              state.bay.forEach((slot, idx) => { if (slot && !slot.damaged) cand.push(idx); });
-              if (cand.length > 0) {
-                const hit = cand[Math.floor(Math.random() * cand.length)];
-                state.bay[hit].damaged = true;
-                toast(`Impact météorite : alvéole #${hit + 1} endommagée.`, "red");
-              }
-            } else {
-              toast("Déflecteur EM : essaim repoussé sans dégât !", "green");
-            }
-          }
-          state.stats.crisesHandled++;
-          state.crisis = null;
-          state.nextCrisisAt = state.simTime + 240 + Math.random() * 100;
-        }
-      }
-    }
-
-    saveTimer += rawDt;
-    if (saveTimer >= 5) { saveTimer = 0; save(); }
-  }
-
-  function getCurrentDirective() {
-    if (state.flags.endingReached) return "Mission achevée — rechargez avant le final pour explorer une autre fin.";
-    if (!state.flags.breakersUnlocked) return `Tournez la manivelle ou touchez le Cœur (${state.res.energy.toFixed(0)}/10 Wh)`;
-    if (!state.compartments.solar) return "Activez CHAUFF. en bas (-40°C) puis touchez la salle SOLAIRE (22 Wh)";
-    if (!state.compartments.thermal) return "Montez à -15°C puis touchez la salle THERMIQUE (36 Wh)";
-    if (!state.compartments.core) return "Atteignez 0°C puis touchez le CŒUR pour le calibrage (48 Wh)";
-    if (!state.compartments.radar) return "Montez à +10°C puis touchez le HANGAR RADAR (70 Wh)";
-    if (!state.compartments.bay) return "Explorez l'ORBITE, débloquez l'Anneau Moyen et restaurez la BAIE 4×4";
-    if (!state.compartments.archive) return "Aménagez la BAIE 4×4 et restaurez les BANQUES MÉMOIRE (bas-gauche)";
-    if (state.act < 4) return `Décodez les bandes magnétiques dans BANDES (${getDecryptedCount()}/5 requis)`;
-    return "Orbite décroissante : touchez le CŒUR (ou le chantier externe) pour votre Protocole Final";
-  }
-
-  function save() {
-    if (!state) return;
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {}
-  }
-
-  function load() {
-    try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const raw = localStorage.getItem(META_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.version === 1 && parsed.res && parsed.compartments) {
-          state = parsed;
-          if (!state.badges) state.badges = { orbit: false, bay: false, logs: false };
-          if ("radar" in state.badges) { state.badges.orbit = state.badges.radar; delete state.badges.radar; }
+        const p = JSON.parse(raw);
+        if (p && p.version === 1) { meta = p; return; }
+      }
+    } catch (e) {}
+    meta = freshMeta();
+  }
+
+  function saveMeta() {
+    try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {}
+  }
+
+  function getMetaLv(id) { return (meta && meta.upgrades && meta.upgrades[id]) || 0; }
+
+  function buyMetaUpgrade(id) {
+    const def = D.META_UPGRADES.find((u) => u.id === id);
+    if (!def) return false;
+    const lv = getMetaLv(id);
+    if (lv >= def.maxLv) return false;
+    const cost = def.baseCost + lv * def.stepCost;
+    if (meta.cores < cost) return false;
+    meta.cores -= cost;
+    meta.upgrades[id] = lv + 1;
+    SZ.Audio.chime();
+    saveMeta();
+    emit("metaChanged");
+    return true;
+  }
+
+  function unlockChassis(id) {
+    const ch = D.CHASSIS.find((c) => c.id === id);
+    if (!ch || meta.unlockedChassis[id] || meta.cores < ch.unlockCost) return false;
+    meta.cores -= ch.unlockCost;
+    meta.unlockedChassis[id] = true;
+    meta.selectedChassis = id;
+    SZ.Audio.chime();
+    saveMeta();
+    emit("metaChanged");
+    return true;
+  }
+
+  function selectChassis(id) {
+    if (!meta.unlockedChassis[id]) return false;
+    meta.selectedChassis = id;
+    SZ.Audio.click(1.05);
+    saveMeta();
+    emit("metaChanged");
+    return true;
+  }
+
+  function selectAscension(lv) {
+    if (lv < 1 || lv > meta.maxAscension) return false;
+    meta.selectedAscension = lv;
+    SZ.Audio.click(1.1);
+    saveMeta();
+    emit("metaChanged");
+    return true;
+  }
+
+  // ========================================================================
+  // RUN HELPERS
+  // ========================================================================
+  function hasRelic(id) { return !!(run && run.relics.includes(id)); }
+  function getChassis() { return D.CHASSIS.find((c) => c.id === run.chassisId) || D.CHASSIS[0]; }
+  function getAscension() { return D.ASCENSIONS[(run.ascension || 1) - 1] || D.ASCENSIONS[0]; }
+  function getStratum() { return D.STRATA[(run.stratum || 1) - 1] || D.STRATA[0]; }
+
+  function getOverheatLimit() {
+    return getChassis().overheatLimit + (hasRelic("thermal_guard") ? 15 : 0);
+  }
+
+  function makeCrewMember(roleId, deckIdx, existingNames) {
+    const pool = D.CREW_NAMES.filter((n) => !existingNames.includes(n));
+    const name = pool.length ? pickRand(pool) : "Spéc. #" + (existingNames.length + 1);
+    const trait = pickRand(D.TRAITS).id;
+    return {
+      uid: "c_" + Date.now() + "_" + Math.floor(Math.random() * 9999),
+      name,
+      role: roleId,
+      trait,
+      deckIdx,
+      fatigue: 0, // 0..100
+      rank: 1,    // 1 or 2 (promoted +25%)
+      movedThisTurn: false,
+      restedBoost: false
+    };
+  }
+
+  function makeDeck(deckId) {
+    return {
+      id: deckId,
+      lv: 1,
+      branch: null, // "A" or "B" when lv === 2
+      temp: 22,
+      water: 0,     // 0..3
+      steam: 0
+    };
+  }
+
+  // ========================================================================
+  // START / SAVE / LOAD RUN
+  // ========================================================================
+  function startNewRun() {
+    const ch = D.CHASSIS.find((c) => c.id === meta.selectedChassis) || D.CHASSIS[0];
+    const asc = meta.selectedAscension || 1;
+    const maxHull = ch.maxHull + getMetaLv("meta_hull") * 10;
+    const startScrap = 20 + getMetaLv("meta_scrap") * 15;
+    const startMorale = Math.min(100, 72 + getMetaLv("meta_morale") * 8);
+
+    const decks = ch.startDecks.map((id) => makeDeck(id));
+    const names = [];
+    const crew = ch.startCrew.map((roleId, i) => {
+      const targetIdx = i === 0 ? 4 : i === 1 ? 2 : i === 2 ? 1 : 0;
+      const m = makeCrewMember(roleId, Math.min(4, targetIdx), names);
+      names.push(m.name);
+      return m;
+    });
+
+    const relics = [ch.startRelic];
+    if (getMetaLv("meta_relic") > 0) {
+      const pool = D.RELICS.filter((r) => !relics.includes(r.id));
+      if (pool.length) relics.push(pickRand(pool).id);
+    }
+
+    run = {
+      version: 1,
+      chassisId: ch.id,
+      ascension: asc,
+      stratum: 1,
+      totalDepth: 0,
+      hull: maxHull,
+      maxHull,
+      scrap: startScrap,
+      coresEarned: 0,
+      morale: startMorale,
+      rerolls: 1 + getMetaLv("meta_reroll"),
+      relics,
+      decks,
+      crew,
+      bonusSteamNextTurn: 0,
+      steamMax: ch.baseSteam + getMetaLv("meta_steam"),
+      steamLeft: ch.baseSteam + getMetaLv("meta_steam"),
+      ventedThisTurn: false,
+      map: generateStratumMap(1),
+      sector: null,
+      pendingDraft: null,
+      pendingEvent: null,
+      pendingShop: null,
+      status: "map", // "map" | "drill" | "victory" | "defeat"
+      stats: { turns: 0, sectors: 0, bosses: 0, threatsBlocked: 0 }
+    };
+
+    meta.runsPlayed += 1;
+    saveMeta();
+    saveRun();
+    SZ.Audio.chime();
+    emit("runStarted");
+    return run;
+  }
+
+  function saveRun() {
+    try {
+      if (run) localStorage.setItem(RUN_KEY, JSON.stringify(run));
+      else localStorage.removeItem(RUN_KEY);
+    } catch (e) {}
+  }
+
+  function loadRun() {
+    try {
+      const raw = localStorage.getItem(RUN_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && p.version === 1 && p.decks && p.decks.length === 5) {
+          run = p;
           return true;
         }
       }
     } catch (e) {}
-    state = createFreshState();
+    run = null;
     return false;
   }
 
-  function resetCampaign() {
-    state = createFreshState();
-    paused = false; speed = 1;
-    save(); emit("stateChanged");
+  function abandonRun() {
+    if (run && run.coresEarned > 0 && run.status !== "victory" && run.status !== "defeat") {
+      bankRunCores(false);
+    }
+    run = null;
+    saveRun();
+    emit("metaChanged");
   }
 
-  function exportSaveString() {
-    try { return btoa(unescape(encodeURIComponent(JSON.stringify(state)))); } catch (e) { return ""; }
+  function bankRunCores(isVictory) {
+    if (!run || run._banked) return;
+    run._banked = true;
+    const ascMult = getAscension().coreBonus;
+    const metaMult = 1 + getMetaLv("meta_cores") * 0.2;
+    const victoryBonus = isVictory ? 25 : 0;
+    const total = Math.max(4, Math.round((run.coresEarned + Math.floor(run.totalDepth / 65) + victoryBonus) * ascMult * metaMult));
+    run.finalCoresBanked = total;
+    meta.cores += total;
+    if (run.totalDepth > meta.bestDepth) meta.bestDepth = Math.round(run.totalDepth);
+    if (isVictory) {
+      meta.wins += 1;
+      if (run.ascension >= meta.maxAscension && meta.maxAscension < 5) {
+        meta.maxAscension += 1;
+      }
+    }
+    saveMeta();
   }
 
-  function importSaveString(str) {
+  // ========================================================================
+  // BRANCHING VERTICAL GEOLOGICAL MAP GENERATOR (6 Rows + Boss Row)
+  // ========================================================================
+  function generateStratumMap(stratumNum) {
+    // 6 rows of 2-3 nodes + 1 boss node at row 6 (total 7 steps per stratum -> 28 nodes per full run!)
+    const rowSizes = [2, 3, 2, 3, 2, 2, 1];
+    const rows = [];
+
+    for (let r = 0; r < rowSizes.length; r++) {
+      const cnt = rowSizes[r];
+      const rowNodes = [];
+      for (let c = 0; c < cnt; c++) {
+        let type = "drill";
+        if (r === 6) {
+          type = "boss";
+        } else if (r === 0) {
+          type = c === 0 ? "drill" : "rich";
+        } else if (r === 2) {
+          type = c === 0 ? "workshop" : "camp";
+        } else if (r === 4) {
+          type = c === 0 ? "hazard" : "workshop";
+        } else if (r === 5) {
+          type = c === 0 ? "camp" : "rich";
+        } else {
+          const pool = ["drill", "rich", "hazard", "camp"];
+          type = pool[(r + c + stratumNum + Math.floor(Math.random() * 2)) % pool.length];
+        }
+        rowNodes.push({
+          id: `s${stratumNum}_r${r}_c${c}`,
+          row: r, col: c, colsInRow: cnt,
+          type,
+          next: [],
+          visited: false
+        });
+      }
+      rows.push(rowNodes);
+    }
+
+    // Connect each row cleanly to next row so every node has >=1 outgoing and >=1 incoming link
+    for (let r = 0; r < rows.length - 1; r++) {
+      const cur = rows[r];
+      const nxt = rows[r + 1];
+      cur.forEach((node, idx) => {
+        if (nxt.length === 1) {
+          node.next.push(nxt[0].id);
+        } else {
+          // Proportional index mapping + 1 neighbor branch
+          const mapped = Math.min(nxt.length - 1, Math.round((idx / Math.max(1, cur.length - 1)) * (nxt.length - 1)));
+          node.next.push(nxt[mapped].id);
+          const alt = mapped + 1 < nxt.length ? mapped + 1 : mapped - 1;
+          if (alt >= 0 && alt !== mapped && (cur.length <= nxt.length || Math.random() < 0.6)) {
+            node.next.push(nxt[alt].id);
+          }
+        }
+      });
+      // Ensure every node in nxt has at least one parent
+      nxt.forEach((tn, tidx) => {
+        const hasParent = cur.some((cn) => cn.next.includes(tn.id));
+        if (!hasParent) {
+          const parentIdx = Math.min(cur.length - 1, tidx);
+          cur[parentIdx].next.push(tn.id);
+        }
+      });
+    }
+
+    return {
+      stratum: stratumNum,
+      rows,
+      currentNodeId: null,
+      availableIds: rows[0].map((n) => n.id)
+    };
+  }
+
+  function findMapNode(id) {
+    if (!run || !run.map) return null;
+    for (const row of run.map.rows) {
+      for (const n of row) if (n.id === id) return n;
+    }
+    return null;
+  }
+
+  function enterMapNode(nodeId) {
+    if (!run || run.status !== "map") return false;
+    if (!run.map.availableIds.includes(nodeId)) return false;
+    const node = findMapNode(nodeId);
+    if (!node) return false;
+
+    node.visited = true;
+    run.map.currentNodeId = nodeId;
+    run.map.availableIds = node.next.slice();
+    SZ.Audio.click(1.1);
+
+    if (node.type === "workshop") {
+      openWorkshopNode();
+      saveRun();
+      return true;
+    }
+    if (node.type === "camp") {
+      openCampEventNode();
+      saveRun();
+      return true;
+    }
+
+    // Drilling encounter: drill, rich, hazard, or boss
+    startSectorCombat(node);
+    saveRun();
+    return true;
+  }
+
+  // ========================================================================
+  // SECTOR DRILLING COMBAT SETUP
+  // ========================================================================
+  function startSectorCombat(node) {
+    const st = getStratum();
+    const asc = getAscension();
+    const isBoss = node.type === "boss";
+
+    let targetDepth = Math.round((isBoss ? st.boss.depth : st.sectorDepth) * asc.depthMult);
+    if (node.type === "rich") targetDepth = Math.round(targetDepth * 1.15);
+    if (node.type === "hazard") targetDepth = Math.round(targetDepth * 1.2);
+
+    run.status = "drill";
+    run.sector = {
+      nodeId: node.id,
+      nodeType: node.type,
+      isBoss,
+      name: isBoss ? st.boss.name
+        : node.type === "rich" ? "VEINE RICHE"
+        : node.type === "hazard" ? "FAILLE INSTABLE"
+        : "FORAGE STANDARD",
+      targetDepth,
+      drilled: 0,
+      turn: 1,
+      threats: []
+    };
+
+    // Start-of-sector relics
+    if (hasRelic("polar_serum")) {
+      run.crew.forEach((c) => { c.fatigue = Math.max(0, c.fatigue - 25); });
+    }
+    if (hasRelic("bronze_flywheel")) {
+      run.bonusSteamNextTurn += 2;
+    }
+
+    // Stabilize extreme temperatures slightly between sectors
+    run.decks.forEach((dk) => {
+      dk.steam = 0;
+      dk.temp = Math.round(dk.temp * 0.6 + 22 * 0.4);
+      dk.water = Math.max(0, dk.water - 1);
+    });
+
+    beginTurn();
+    emit("enterDrill");
+  }
+
+  function generateTurnThreats() {
+    const st = getStratum();
+    const asc = getAscension();
+    const sec = run.sector;
+    const out = [];
+
+    if (sec.isBoss) {
+      const pat = st.boss.pattern[(sec.turn - 1) % st.boss.pattern.length];
+      out.push(scaleThreat(pat, asc.threatMult));
+      // On Boss turns >= 3 or Ascension >= 3, add a secondary stratum hazard!
+      if (sec.turn >= 3 || run.ascension >= 3) {
+        const extra = pickRand(st.threats);
+        out.push(scaleThreat(extra, asc.threatMult * 0.75));
+      }
+    } else {
+      const count = (sec.nodeType === "hazard" || (run.stratum >= 3 && sec.turn % 2 === 0)) ? 2 : 1;
+      const pool = shuffle(st.threats);
+      for (let i = 0; i < count; i++) {
+        out.push(scaleThreat(pool[i % pool.length], asc.threatMult * (sec.nodeType === "hazard" ? 1.15 : 1.0)));
+      }
+    }
+    return out;
+  }
+
+  function scaleThreat(t, mult) {
+    return {
+      ...t,
+      val: Math.round((t.val || 0) * mult),
+      targets: t.targets ? t.targets.slice() : [4]
+    };
+  }
+
+  function computeTurnSteamMax() {
+    const ch = getChassis();
+    let s = ch.baseSteam + getMetaLv("meta_steam");
+    // Passive boiler steam
+    run.decks.forEach((dk, idx) => {
+      const flooded = dk.water >= 2 && !hasRelic("diving_bell");
+      if (dk.id === "boiler" && !flooded) {
+        s += (dk.lv === 2 && dk.branch === "A") ? 2 : 1;
+        if (hasRelic("twin_nozzle") && getEffectiveCrewOnDeck(idx).some((c) => c.role === "stoker")) {
+          s += 1;
+        }
+      }
+    });
+    if (hasRelic("miner_lantern") && run.morale >= 75) s += 1;
+    if (hasRelic("aux_generator") && run.hull < run.maxHull * 0.5) s += 2;
+    s += (run.bonusSteamNextTurn || 0);
+    return Math.min(12, Math.max(2, s));
+  }
+
+  function beginTurn() {
+    run.decks.forEach((dk) => { dk.steam = 0; });
+    run.crew.forEach((c) => { c.movedThisTurn = false; });
+    run.ventedThisTurn = false;
+
+    const maxS = computeTurnSteamMax();
+    run.bonusSteamNextTurn = 0;
+    run.steamMax = maxS;
+    run.steamLeft = maxS;
+    run.sector.threats = generateTurnThreats();
+    emit("stateChanged");
+  }
+
+  // ========================================================================
+  // PLAYER TACTICAL ACTIONS DURING A TURN
+  // ========================================================================
+  function setDeckSteam(deckIdx, delta) {
+    if (!run || run.status !== "drill") return false;
+    const dk = run.decks[deckIdx];
+    if (!dk) return false;
+    const def = D.DECKS[dk.id];
+    const next = dk.steam + delta;
+    if (next < 0 || next > def.maxSteam) return false;
+    if (delta > 0 && run.steamLeft < delta) return false;
+
+    dk.steam = next;
+    run.steamLeft -= delta;
+    SZ.Audio.valve(delta > 0);
+    emit("stateChanged");
+    return true;
+  }
+
+  function moveCrew(crewUid, targetDeckIdx) {
+    if (!run || targetDeckIdx < 0 || targetDeckIdx > 4) return false;
+    const member = run.crew.find((c) => c.uid === crewUid);
+    if (!member || member.deckIdx === targetDeckIdx) return false;
+    // Limit 2 crew per deck for readability
+    const inTarget = run.crew.filter((c) => c.deckIdx === targetDeckIdx);
+    if (inTarget.length >= 2) {
+      // Swap with the first crew member there!
+      inTarget[0].deckIdx = member.deckIdx;
+    }
+    member.deckIdx = targetDeckIdx;
+    member.movedThisTurn = true;
+    SZ.Audio.click(1.15);
+    emit("stateChanged");
+    return true;
+  }
+
+  function ventDeck(deckIdx) {
+    if (!run || run.status !== "drill") return false;
+    if (run.ventedThisTurn) {
+      toast("Purge déjà utilisée ce tour.", "red");
+      return false;
+    }
+    const dk = run.decks[deckIdx];
+    if (!dk || dk.temp < 45) {
+      toast("Ce pont n'a pas besoin de purge (< 45°C).", "");
+      return false;
+    }
+    dk.temp = Math.max(20, dk.temp - 35);
+    run.ventedThisTurn = true;
+    SZ.Audio.hiss();
+    emit("fx", { type: "vent", deckIdx });
+
+    if (hasRelic("live_steam")) {
+      run.sector.drilled += 42;
+      toast("Vapeur Vive : purge redirigée (+42 m de forage !)", "green");
+      emit("fx", { type: "drillBurst", amount: 42 });
+      checkSectorComplete();
+    } else {
+      toast(`Purge thermique sur ${D.DECKS[dk.id].short} (-35°C).`, "green");
+    }
+    emit("stateChanged");
+    return true;
+  }
+
+  // ========================================================================
+  // EXACT TURN SOLVER (Shared by LIVE PREVIEW and COMMIT!)
+  // ========================================================================
+  function getEffectiveCrewOnDeck(deckIdx, crewList, decksList) {
+    const crew = crewList || run.crew;
+    const decks = decksList || run.decks;
+    const direct = crew.filter((c) => c.deckIdx === deckIdx);
+    // Relay deck projects its specialist(s) to adjacent decks (idx-1, idx+1)!
+    const projected = [];
+    [deckIdx - 1, deckIdx + 1].forEach((adj) => {
+      if (adj >= 0 && adj <= 4 && decks[adj].id === "relay") {
+        const relayFlooded = decks[adj].water >= 2 && !hasRelic("diving_bell");
+        if (!relayFlooded) {
+          crew.filter((c) => c.deckIdx === adj).forEach((c) => projected.push({ ...c, _projected: true }));
+        }
+      }
+    });
+    return direct.concat(projected);
+  }
+
+  function simulateTurn(commit = false) {
+    if (!run || !run.sector) return null;
+    const st = getStratum();
+    const limit = getOverheatLimit();
+
+    // Clone deck thermal/water snapshot for clean prediction
+    const temps = run.decks.map((d) => d.temp);
+    const waters = run.decks.map((d) => d.water);
+    const virtualSteam = run.decks.map((d) => d.steam);
+
+    // Relay Branch B: Séquenceur Vapeur (+1 free steam to adjacent decks per steam in Relay)
+    run.decks.forEach((dk, i) => {
+      if (dk.id === "relay" && dk.lv === 2 && dk.branch === "B" && dk.steam > 0) {
+        const flooded = waters[i] >= 2 && !hasRelic("diving_bell");
+        if (!flooded) {
+          if (i > 0) virtualSteam[i - 1] += dk.steam;
+          if (i < 4) virtualSteam[i + 1] += dk.steam;
+        }
+      }
+    });
+
+    // Determine if Infirmary Branch A global crew stim is active
+    const stimActive = run.decks.some((dk, i) =>
+      dk.id === "infirmary" && dk.lv === 2 && dk.branch === "A" && virtualSteam[i] > 0 && !(waters[i] >= 2 && !hasRelic("diving_bell"))
+    );
+
+    // Pre-compute Overcharge multipliers on adjacent decks
+    const deckAmp = [1, 1, 1, 1, 1];
+    run.decks.forEach((dk, i) => {
+      if (dk.id === "overcharge") {
+        const flooded = waters[i] >= 2 && !hasRelic("diving_bell");
+        const thresh = dk.lv === 2 ? 50 : 55;
+        if (!flooded && temps[i] >= thresh) {
+          if (dk.lv === 2 && dk.branch === "A") {
+            if (i < 4) deckAmp[i + 1] *= 2.0;
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            if (i > 0) deckAmp[i - 1] *= 1.75;
+            if (i < 4) deckAmp[i + 1] *= 1.75;
+          } else {
+            if (i < 4) deckAmp[i + 1] *= 1.65;
+          }
+        }
+      }
+    });
+
+    // Accumulators for the turn
+    let drillGain = 0;
+    let armorGain = getChassis().id === "anvil" ? 6 : 0;
+    let hullHeal = 0;
+    let scrapGain = 0;
+    let coreGain = 0;
+    let moraleDelta = 0;
+    let nextTurnSteam = 0;
+    let sonarPower = hasRelic("deep_listen") ? 0.25 : 0; // 0..2.0 (1.0 cancels 1st threat, 2.0 cancels 2nd too!)
+    let cryoHeatResist = 1.0;
+    let drainTotal = 0;
+    let globalFatigueHeal = 0;
+
+    if (hasRelic("riveted_plates")) armorGain += 6;
+    if (hasRelic("babbage_valve") && run.steamLeft > 0) armorGain += run.steamLeft * 10;
+    if (hasRelic("aux_tank") && run.steamLeft > 0) nextTurnSteam += Math.min(2, run.steamLeft);
+    if (hasRelic("obsidian_core")) { drillGain += 20; temps[4] += 8; }
+
+    // Morale global multiplier
+    const moraleMult = run.morale >= 80 ? 1.15 : run.morale <= 25 ? 0.80 : 1.0;
+
+    // 1. EVALUATE EACH OF THE 5 DECKS
+    run.decks.forEach((dk, i) => {
+      const def = D.DECKS[dk.id];
+      const effCrew = getEffectiveCrewOnDeck(i);
+      const hasAmphib = effCrew.some((c) => c.trait === "amphib");
+      const isBallastAirlock = dk.id === "airlock" && dk.lv === 2 && dk.branch === "A";
+      const isFlooded = waters[i] >= 2 && !hasRelic("diving_bell") && !isBallastAirlock && !hasAmphib;
+
+      // Ambient heat & diving bell cooling
+      if (waters[i] > 0 && hasRelic("diving_bell")) temps[i] -= 14;
+      if (hasRelic("bilge_siphon") && i === 4 && waters[i] > 0) waters[i] = Math.max(0, waters[i] - 1);
+
+      // Base steam on this deck (+ thrifty trait)
+      let stPips = virtualSteam[i];
+      if (effCrew.some((c) => c.trait === "thrifty") && stPips > 0) stPips += 0.5;
+
+      // Compute efficiency multiplier (Frozen, Crew fatigue, Traits, Relics, Overcharge)
+      let mult = deckAmp[i] * moraleMult;
+      const isFrozen = temps[i] < 0 && !(waters[i] > 0 && hasRelic("brine_injector")) && !effCrew.some((c) => c.trait === "coolhead");
+      if (isFrozen) mult *= hasRelic("thermal_guard") ? 0.82 : 0.65;
+      if (hasRelic("copper_coils") && temps[i] >= 55) mult *= 1.25;
+      if (hasRelic("parallel_bus") && dk.lv === 2) mult *= 1.15;
+      if (stimActive && effCrew.length > 0) mult *= 1.25;
+
+      // Crew trait & rank bonuses on this deck
+      let crewRoleMatch = false;
+      effCrew.forEach((c) => {
+        const fatiguePen = c.fatigue >= 80 ? 0.65 : 1.0;
+        if (c.role === def.preferredRole) crewRoleMatch = true;
+        if (c.rank >= 2) mult *= 1.25;
+        if (c.restedBoost) mult *= 1.45;
+        if (c.movedThisTurn && hasRelic("shift_coffee")) mult *= 1.35;
+        if (c.trait === "veteran") mult *= 1.25;
+        if (c.trait === "pyro" && temps[i] >= 55) mult *= 1.4;
+        if (c.trait === "cryophile" && temps[i] <= 25) mult *= 1.45;
+        if (fatiguePen < 1) mult *= fatiguePen;
+
+        // Universal passive traits & role effects
+        if (c.trait === "breaker") drillGain += 9;
+        if (c.trait === "shielded") armorGain += 6;
+        if (c.trait === "scrapper" && !c._projected) scrapGain += 5;
+        if (c.trait === "coolhead" && !c._projected) moraleDelta += 4;
+        if (c.trait === "amphib" && waters[i] > 0) { waters[i] = Math.max(0, waters[i] - 1); drainTotal++; }
+        if (c.trait === "catalyst" && stPips >= 2) { temps[i] += 8; drillGain += 8; }
+
+        if (c.role === "driller") drillGain += (dk.id === "drive" || dk.id === "turbine") ? 12 : 6;
+        if (c.role === "stoker") temps[i] += (dk.id === "cryo") ? -10 : 10;
+        if (c.role === "mechanic") { armorGain += 6; if (dk.id === "workshop") hullHeal += 4; }
+        if (c.role === "geologist") { scrapGain += 6; if (dk.id === "sonar") sonarPower += 0.4; }
+        if (c.role === "medic") moraleDelta += 6;
+      });
+
+      if (isFlooded) return; // Flooded machinery offline
+
+      // Deck-specific machine execution
+      if (dk.id === "drive") {
+        if (stPips > 0) {
+          let perPip = dk.lv === 2 ? (dk.branch === "A" ? 18 : 16) : 14;
+          let g = stPips * perPip;
+          if (hasRelic("jackhammer") && dk.steam >= 3) g += 14;
+          if (hasRelic("tungsten_bit")) g += 12;
+          if (dk.lv === 2 && dk.branch === "B" && temps[i] >= 50) g += 14;
+          drillGain += Math.round(g * mult);
+          temps[i] += Math.round(stPips * def.baseHeat);
+        }
+      } else if (dk.id === "boiler") {
+        temps[i] += (dk.lv === 2 && dk.branch === "A") ? 16 : 10;
+        if (dk.lv === 2 && dk.branch === "B") {
+          if (i > 0) temps[i - 1] += 14;
+          if (i > 1) temps[i - 2] += 14;
+        }
+        if (stPips > 0) {
+          temps[i] += Math.round(stPips * 14);
+          nextTurnSteam += Math.floor(stPips);
+        }
+      } else if (dk.id === "pump") {
+        if (stPips > 0) {
+          let cap = Math.round((stPips * 2 + (crewRoleMatch ? 1 : 0)) * mult);
+          const targets = (dk.lv === 2 && dk.branch === "B")
+            ? [0, 1, 2, 3, 4]
+            : [i, i - 1, i + 1].filter((k) => k >= 0 && k <= 4);
+          let drainedHere = 0;
+          targets.forEach((ti) => {
+            while (cap > 0 && waters[ti] > 0) {
+              waters[ti] -= 1; cap -= 1; drainedHere += 1; drainTotal += 1;
+            }
+          });
+          if (dk.lv === 2 && dk.branch === "A") nextTurnSteam += drainedHere;
+          if (dk.lv === 2 && dk.branch === "B") armorGain += drainedHere * 8;
+        }
+      } else if (dk.id === "quarters") {
+        const warmBonus = (dk.lv === 2 && dk.branch === "A" && temps[i] >= 15 && temps[i] <= 65);
+        if (effCrew.length > 0 || stPips > 0) {
+          moraleDelta += Math.round(((warmBonus ? 9 : 5) + stPips * 4) * mult);
+        }
+      } else if (dk.id === "workshop") {
+        if (stPips > 0) {
+          const m = mult * (crewRoleMatch ? 1.4 : 1.0);
+          if (dk.lv === 2 && dk.branch === "A") {
+            armorGain += Math.round(stPips * 15 * m);
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            hullHeal += Math.round(stPips * 9 * m);
+            scrapGain += Math.round(stPips * 8 * m);
+          } else {
+            armorGain += Math.round(stPips * 9 * m);
+            hullHeal += Math.round(stPips * 4 * m);
+          }
+          temps[i] += Math.round(stPips * 4);
+        }
+      } else if (dk.id === "sonar") {
+        if (stPips > 0) {
+          if (dk.lv === 2 && dk.branch === "A") {
+            sonarPower += stPips * 1.0;
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            sonarPower += 0.65 * stPips;
+            scrapGain += Math.round(12 * stPips * mult);
+            coreGain += Math.round(2 * stPips);
+          } else {
+            sonarPower += 0.5 * stPips;
+          }
+          temps[i] += 2;
+        }
+      } else if (dk.id === "cryo") {
+        if (stPips > 0) {
+          if (dk.lv === 2 && dk.branch === "A") {
+            if (i > 0) temps[i - 1] -= 20;
+            if (i < 4) temps[i + 1] -= 20;
+            temps[i] -= 10;
+            armorGain += Math.round(14 * stPips * mult);
+            drillGain += Math.round(8 * stPips * mult);
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            for (let k = 0; k < 5; k++) temps[k] -= 22;
+            cryoHeatResist = 0.4;
+          } else {
+            temps[i] -= Math.round(14 * stPips);
+            if (i > 0) temps[i - 1] -= Math.round(12 * stPips);
+            if (i < 4) temps[i + 1] -= Math.round(12 * stPips);
+            armorGain += Math.round(6 * stPips * mult);
+          }
+        }
+      } else if (dk.id === "greenhouse") {
+        const minT = dk.lv === 2 && dk.branch === "B" ? 30 : 20;
+        const maxT = dk.lv === 2 ? 75 : 70;
+        if (temps[i] >= minT && temps[i] <= maxT) {
+          if (dk.lv === 2 && dk.branch === "A") {
+            moraleDelta += 10 + stPips * 4;
+            globalFatigueHeal += 18;
+            hullHeal += 6;
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            nextTurnSteam += 1;
+            moraleDelta += 8 + stPips * 4;
+          } else {
+            moraleDelta += 6 + stPips * 5;
+            globalFatigueHeal += 10;
+          }
+        }
+      } else if (dk.id === "overcharge") {
+        temps[i] += 10 + Math.round(stPips * 10);
+        if (stPips > 0) drillGain += Math.round(stPips * 10 * mult);
+      } else if (dk.id === "airlock") {
+        if (isBallastAirlock && waters[i] > 0) {
+          armorGain += waters[i] * 12;
+        }
+        if (stPips > 0) {
+          if (dk.lv === 2 && dk.branch === "B") {
+            let ejected = 0;
+            for (let k = 0; k < 5; k++) { ejected += waters[k]; waters[k] = 0; }
+            drillGain += Math.round((22 + ejected * 8) * mult);
+          } else {
+            armorGain += Math.round(stPips * 11 * mult);
+          }
+        }
+      } else if (dk.id === "turbine") {
+        if (stPips > 0) {
+          drillGain += Math.round(stPips * 10 * mult);
+          temps[i] += Math.round(stPips * 6);
+        }
+      } else if (dk.id === "extractor") {
+        if (stPips > 0) {
+          const m = mult * (crewRoleMatch ? 1.45 : 1.0);
+          if (dk.lv === 2 && dk.branch === "A") {
+            scrapGain += Math.round(16 * stPips * m);
+            drillGain += Math.round(12 * stPips * m);
+          } else if (dk.lv === 2 && dk.branch === "B") {
+            coreGain += Math.round(4 * stPips);
+            scrapGain += Math.round(10 * stPips * m);
+          } else {
+            scrapGain += Math.round(10 * stPips * m);
+            drillGain += Math.round(6 * stPips * m);
+          }
+          temps[i] += Math.round(stPips * 5);
+        }
+      } else if (dk.id === "infirmary") {
+        if (stPips > 0) {
+          globalFatigueHeal += Math.round((dk.lv === 2 && dk.branch === "A" ? 35 : 25) * stPips);
+          if (crewRoleMatch) moraleDelta += 8;
+          if (dk.lv === 2 && dk.branch === "B") { hullHeal += 10; moraleDelta += 10; }
+        }
+      } else if (dk.id === "relay") {
+        if (dk.lv === 2 && dk.branch === "A") moraleDelta += 6;
+      }
+    });
+
+    // Relics based on water / turbine speed / heat
+    const totalWater = waters.reduce((a, b) => a + b, 0);
+    if (hasRelic("pressure_cap") && totalWater > 0) drillGain += totalWater * 8;
+
+    // Turbine post-drill check
+    run.decks.forEach((dk, i) => {
+      if (dk.id === "turbine" && !(waters[i] >= 2 && !hasRelic("diving_bell"))) {
+        if (dk.lv === 2 && dk.branch === "B") {
+          const hotCnt = temps.filter((t) => t >= 60).length;
+          nextTurnSteam += Math.min(3, hotCnt);
+        } else if (dk.lv === 2 && dk.branch === "A") {
+          if (drillGain >= 40) nextTurnSteam += 2;
+        } else {
+          if (drillGain >= 35) nextTurnSteam += 1;
+        }
+      }
+    });
+
+    // 2. RESOLVE TELEGRAPHED GEOLOGICAL THREATS (with Sonar Mitigation & Airlock Resistance)
+    const hasAirlock = run.decks.some((d) => d.id === "airlock");
+    const hasDiamondDrill = run.decks.some((d) => d.id === "drive" && d.lv === 2 && d.branch === "A");
+    const hasReactiveWorkshop = run.decks.some((d, idx) => d.id === "workshop" && d.lv === 2 && d.branch === "A" && virtualSteam[idx] > 0);
+
+    let incomingHullDmg = 0;
+    let mitigatedCount = 0;
+    let sonarPool = sonarPower;
+    const threatOutcomes = [];
+
+    run.sector.threats.forEach((th) => {
+      const mit = Math.min(1, sonarPool);
+      sonarPool = Math.max(0, sonarPool - mit);
+      if (mit >= 0.45) mitigatedCount++;
+      const rem = 1 - mit;
+
+      let dmg = 0;
+      if (th.kind === "hull" || th.kind === "water" || (th.kind === "heat" && th.tempDelta)) {
+        dmg = Math.round((th.val || 0) * rem);
+        if (th.kind === "hull" && hasDiamondDrill) dmg = Math.round(dmg * 0.5);
+        if (th.kind === "water" && hasAirlock) dmg = Math.round(dmg * 0.6);
+        if (hasRelic("seismic_dampers") && (run.sector.isBoss || th.id === "quake")) dmg = Math.round(dmg * 0.5);
+      }
+      incomingHullDmg += dmg;
+
+      // Apply thermal & water threat effects
+      if (rem > 0.05) {
+        if (th.kind === "ice") {
+          const cool = Math.round((th.val || 18) * rem * (hasRelic("thermal_guard") ? 0.5 : 1.0));
+          th.targets.forEach((ti) => { temps[ti] -= cool; });
+        } else if (th.kind === "heat") {
+          const heat = Math.round((th.tempDelta || th.val || 22) * rem * cryoHeatResist);
+          th.targets.forEach((ti) => { temps[ti] += heat; });
+        }
+        if (th.tempDelta && th.kind !== "heat") {
+          th.targets.forEach((ti) => { temps[ti] += Math.round(th.tempDelta * rem); });
+        }
+        if (th.water) {
+          const wAdd = Math.max(1, Math.round(th.water * rem * (hasAirlock ? 0.65 : 1.0)));
+          waters[th.targets[0]] = Math.min(3, waters[th.targets[0]] + wAdd);
+        }
+        if (th.morale) moraleDelta += Math.round(th.morale * rem);
+      }
+
+      threatOutcomes.push({ id: th.id, name: th.name, kind: th.kind, mitigatedPct: Math.round(mit * 100), dmg });
+    });
+
+    if (hasRelic("echo_engine") && mitigatedCount > 0) {
+      drillGain += mitigatedCount * 22;
+    }
+
+    // 3. VERTICAL PHYSICS: AMBIENT + HEAT CONVECTION + GRAVITY WATER FLOW
+    const amb = st.ambientTemp;
+    for (let i = 0; i < 5; i++) {
+      // Gentle pull toward stratum ambient temperature
+      temps[i] += Math.round((amb - temps[i]) * 0.14);
+    }
+
+    // Heat rises (i -> i-1), OR descends (i -> i+1) if Rivetage Inversé!
+    const convRatio = hasRelic("golden_blower") ? 0.55 : 0.35;
+    const convDelta = [0, 0, 0, 0, 0];
+    const heatDir = hasRelic("inverted_rivets") ? 1 : -1;
+    for (let i = 0; i < 5; i++) {
+      const target = i + heatDir;
+      if (target >= 0 && target <= 4 && temps[i] > temps[target] + 4) {
+        const transfer = Math.round((temps[i] - temps[target]) * convRatio);
+        convDelta[i] -= Math.round(transfer * 0.45);
+        convDelta[target] += transfer;
+      }
+    }
+    for (let i = 0; i < 5; i++) {
+      temps[i] = Math.max(-45, Math.min(130, temps[i] + convDelta[i]));
+    }
+
+    // Overheat damage check
+    let overheatDmg = 0;
+    for (let i = 0; i < 5; i++) {
+      if (temps[i] >= limit) overheatDmg += 6;
+    }
+
+    // Gravity water drip (bottom-up iteration so water steps 1 deck per turn)
+    if (!hasRelic("watertight")) {
+      for (let i = 3; i >= 0; i--) {
+        if (waters[i] > 0 && waters[i + 1] < 3) {
+          waters[i] -= 1;
+          waters[i + 1] += 1;
+        }
+      }
+    }
+
+    // 4. HULL DAMAGE CALCULATION (Armor absorbs first, Tempered Steel -4)
+    let rawDmg = incomingHullDmg + overheatDmg;
+    if (hasRelic("tempered_steel") && rawDmg > 0) rawDmg = Math.max(0, rawDmg - 4);
+    const blocked = Math.min(armorGain, rawDmg);
+    const netHullDmg = Math.max(0, rawDmg - armorGain);
+    if (hasReactiveWorkshop && blocked > 0) drillGain += 10;
+
+    const netHullChange = Math.min(run.maxHull, run.hull + hullHeal) - netHullDmg - run.hull;
+    const nextHull = Math.max(0, Math.min(run.maxHull, run.hull + hullHeal - netHullDmg));
+
+    // ====================================================================
+    // COMMIT MODE: Apply all calculated changes permanently to run!
+    // ====================================================================
+    if (commit) {
+      run.decks.forEach((dk, i) => {
+        dk.temp = temps[i];
+        dk.water = waters[i];
+      });
+
+      run.hull = nextHull;
+      run.scrap += scrapGain;
+      run.coresEarned += coreGain;
+      run.morale = Math.max(0, Math.min(100, run.morale + moraleDelta));
+      run.bonusSteamNextTurn = nextTurnSteam;
+      run.sector.drilled += drillGain;
+      run.totalDepth += drillGain;
+      run.stats.turns += 1;
+      run.stats.threatsBlocked += mitigatedCount;
+
+      // Update crew fatigue & restedBoost
+      const fatScale = (hasRelic("shift_clock") ? 0.7 : 1.0) * (1 - getMetaLv("meta_morale") * 0.1) * (run.ascension >= 4 ? 1.2 : 1.0);
+      run.crew.forEach((c) => {
+        const dk = run.decks[c.deckIdx];
+        c.restedBoost = false;
+        if (dk.id === "quarters") {
+          const rec = (dk.lv === 2 && dk.branch === "A" && dk.temp >= 15 && dk.temp <= 65) ? 50 : (35 + dk.steam * 15);
+          c.fatigue = Math.max(0, c.fatigue - rec);
+          if (dk.lv === 2 && dk.branch === "B") c.restedBoost = true;
+        } else {
+          let gain = (dk.steam > 0 ? 14 : 6) * fatScale;
+          if (c.trait === "tireless") gain *= 0.55;
+          if (dk.temp < 0 && c.trait !== "coolhead") gain += 6;
+          // Foreman adjacent fatigue reduction
+          const adjForeman = run.crew.some((o) => o.uid !== c.uid && o.trait === "foreman" && Math.abs(o.deckIdx - c.deckIdx) <= 1);
+          if (adjForeman) gain = Math.max(0, gain - 10);
+          c.fatigue = Math.min(100, Math.max(0, Math.round(c.fatigue + gain - globalFatigueHeal)));
+        }
+      });
+
+      // Audio & Visual FX
+      SZ.Audio.drill();
+      if (netHullDmg > 0) setTimeout(() => SZ.Audio.thud(), 260);
+      emit("fx", { type: "turnResolve", drillGain, netHullDmg, blocked, temps, waters });
+
+      // Check defeat / sector victory / next turn
+      if (run.hull <= 0) {
+        run.status = "defeat";
+        bankRunCores(false);
+        saveRun();
+        emit("runEnded", { victory: false });
+      } else if (!checkSectorComplete()) {
+        run.sector.turn += 1;
+        beginTurn();
+        saveRun();
+      }
+    }
+
+    return {
+      drillGain, armorGain, hullHeal, scrapGain, coreGain, moraleDelta,
+      nextTurnSteam, incomingHullDmg, overheatDmg, netHullDmg, blocked,
+      netHullChange, nextHull, temps, waters, threatOutcomes, mitigatedCount
+    };
+  }
+
+  function executeTurn() {
+    if (!run || run.status !== "drill") return null;
+    return simulateTurn(true);
+  }
+
+  function checkSectorComplete() {
+    if (!run || !run.sector) return false;
+    if (run.sector.drilled < run.sector.targetDepth) return false;
+
+    const sec = run.sector;
+    run.stats.sectors += 1;
+    if (sec.isBoss) run.stats.bosses += 1;
+
+    // Base sector loot
+    let scrapR = sec.isBoss ? 50 : sec.nodeType === "rich" ? 42 : sec.nodeType === "hazard" ? 36 : 26;
+    let coreR = sec.isBoss ? 14 : sec.nodeType === "rich" ? 7 : sec.nodeType === "hazard" ? 6 : 4;
+    if (hasRelic("mag_compass")) { scrapR = Math.round(scrapR * 1.25); coreR += 2; }
+    if (hasRelic("motherlode") && (sec.isBoss || sec.nodeType === "rich")) scrapR += 35;
+
+    run.scrap += scrapR;
+    run.coresEarned += coreR;
+    SZ.Audio.chime();
+
+    // Check full run victory after Stratum IV Boss!
+    if (sec.isBoss && run.stratum >= 4) {
+      run.status = "victory";
+      bankRunCores(true);
+      saveRun();
+      emit("runEnded", { victory: true });
+      return true;
+    }
+
+    // Generate Roguelike Draft Rewards!
+    run.pendingDraft = {
+      title: sec.isBoss ? `BOSS VAINCU · STRATE ${run.stratum}` : `SECTEUR PERCÉ (+${scrapR} Fer, +${coreR} ◆)`,
+      isBoss: sec.isBoss,
+      choices: generateDraftChoices(sec.nodeType)
+    };
+    run.status = "map";
+    run.sector = null;
+    saveRun();
+    emit("openDraft", run.pendingDraft);
+    return true;
+  }
+
+  // ========================================================================
+  // ROGUELIKE DRAFT GENERATOR (Relics, New Decks, A/B Upgrades, Promotions)
+  // ========================================================================
+  function generateDraftChoices(nodeType) {
+    const count = getChassis().draftChoices || 3;
+    const choices = [];
+    const usedKeys = new Set();
+
+    // Helper: pick an unowned relic
+    function makeRelicChoice() {
+      const pool = D.RELICS.filter((r) => !run.relics.includes(r.id) && !usedKeys.has("r_" + r.id));
+      if (!pool.length) return null;
+      const r = pickRand(pool);
+      usedKeys.add("r_" + r.id);
+      return { kind: "relic", relicId: r.id, title: r.name, tag: `RELIQUE · ${r.tag}`, desc: r.desc };
+    }
+
+    // Helper: pick an A or B Level-2 upgrade for an installed lv-1 deck
+    function makeUpgradeChoice() {
+      const lv1 = run.decks.map((d, i) => ({ d, i })).filter((x) => x.d.lv === 1 && !usedKeys.has("u_" + x.i));
+      if (!lv1.length) return null;
+      const pick = pickRand(lv1);
+      usedKeys.add("u_" + pick.i);
+      const def = D.DECKS[pick.d.id];
+      const br = Math.random() < 0.5 ? "A" : "B";
+      const bDef = br === "A" ? def.branchA : def.branchB;
+      return {
+        kind: "upgrade", deckIdx: pick.i, branch: br,
+        title: `${def.short} → ${bDef.name}`,
+        tag: `AMÉLIORATION NIV.2 (${br})`,
+        desc: bDef.desc
+      };
+    }
+
+    // Helper: pick a new Deck blueprint to install on any slot
+    function makeNewDeckChoice() {
+      const ownedIds = run.decks.map((d) => d.id);
+      const pool = Object.values(D.DECKS).filter((d) => !ownedIds.includes(d.id) && !usedKeys.has("d_" + d.id));
+      if (!pool.length) return null;
+      const d = pickRand(pool);
+      usedKeys.add("d_" + d.id);
+      return {
+        kind: "deck", deckId: d.id,
+        title: `Nouveau Pont : ${d.name}`,
+        tag: `PONT · ${d.archetype.toUpperCase()}`,
+        desc: d.desc
+      };
+    }
+
+    // Helper: recruit or promote crew
+    function makeCrewChoice() {
+      if (run.crew.length < 6 && Math.random() < 0.65) {
+        const roles = Object.keys(D.ROLES);
+        const roleId = pickRand(roles);
+        const trait = pickRand(D.TRAITS);
+        const rDef = D.ROLES[roleId];
+        return {
+          kind: "recruit", roleId, traitId: trait.id,
+          title: `Recruter : ${rDef.name} (${trait.name})`,
+          tag: "ÉQUIPAGE",
+          desc: `${rDef.bonus}. Trait ${trait.name} : ${trait.desc}`
+        };
+      }
+      const unp = run.crew.filter((c) => c.rank < 2);
+      if (unp.length) {
+        const c = pickRand(unp);
+        return {
+          kind: "promote", crewUid: c.uid,
+          title: `Promouvoir ${c.name}`,
+          tag: "PROMOTION +25%",
+          desc: `${D.ROLES[c.role].name} passe Rang II (+25% efficacité permanente) et récupère toute sa fatigue.`
+        };
+      }
+      return null;
+    }
+
+    // Guarantee variety: hazard & boss always guarantee a Relic!
+    if (nodeType === "boss" || nodeType === "hazard") {
+      const r1 = makeRelicChoice();
+      if (r1) choices.push(r1);
+    }
+
+    const makers = [makeRelicChoice, makeUpgradeChoice, makeNewDeckChoice, makeCrewChoice];
+    let guard = 0;
+    while (choices.length < count && guard < 24) {
+      guard++;
+      const fn = makers[(choices.length + Math.floor(Math.random() * makers.length)) % makers.length];
+      const item = fn();
+      if (item) choices.push(item);
+    }
+    return choices;
+  }
+
+  function rerollDraft() {
+    if (!run || !run.pendingDraft) return false;
+    if (run.rerolls > 0) {
+      run.rerolls -= 1;
+    } else if (run.scrap >= 15) {
+      run.scrap -= 15;
+    } else {
+      return false;
+    }
+    run.pendingDraft.choices = generateDraftChoices(run.pendingDraft.isBoss ? "boss" : "drill");
+    SZ.Audio.click(1.2);
+    saveRun();
+    emit("openDraft", run.pendingDraft);
+    return true;
+  }
+
+  function applyDraftChoice(choiceIdx, replaceSlotIdx = null) {
+    if (!run || !run.pendingDraft) return false;
+    const ch = run.pendingDraft.choices[choiceIdx];
+    if (!ch) return false;
+
+    if (ch.kind === "deck" && replaceSlotIdx === null) {
+      // Ask UI which slot (0..4) to replace!
+      emit("pickDeckSlot", { choiceIdx, deckId: ch.deckId });
+      return true;
+    }
+
+    if (ch.kind === "relic") {
+      run.relics.push(ch.relicId);
+      toast(`Relique acquise : ${ch.title}`, "green");
+    } else if (ch.kind === "upgrade") {
+      const dk = run.decks[ch.deckIdx];
+      dk.lv = 2; dk.branch = ch.branch;
+      toast(`${ch.title} installé !`, "green");
+    } else if (ch.kind === "deck") {
+      const oldTemp = run.decks[replaceSlotIdx].temp;
+      run.decks[replaceSlotIdx] = makeDeck(ch.deckId);
+      run.decks[replaceSlotIdx].temp = oldTemp;
+      toast(`Pont ${replaceSlotIdx + 1} remplacé par ${D.DECKS[ch.deckId].name} !`, "green");
+    } else if (ch.kind === "recruit") {
+      const m = makeCrewMember(ch.roleId, 0, run.crew.map((c) => c.name));
+      m.trait = ch.traitId;
+      run.crew.push(m);
+      toast(`${m.name} rejoint l'équipage !`, "green");
+    } else if (ch.kind === "promote") {
+      const m = run.crew.find((c) => c.uid === ch.crewUid);
+      if (m) { m.rank = 2; m.fatigue = 0; toast(`${m.name} promu Rang II !`, "green"); }
+    }
+
+    const wasBoss = run.pendingDraft.isBoss;
+    run.pendingDraft = null;
+    SZ.Audio.chime();
+
+    if (wasBoss && run.stratum < 4) {
+      advanceToNextStratum();
+    } else {
+      saveRun();
+      emit("showMap");
+    }
+    return true;
+  }
+
+  function skipDraft() {
+    if (!run || !run.pendingDraft) return;
+    const wasBoss = run.pendingDraft.isBoss;
+    run.scrap += 15;
+    run.pendingDraft = null;
+    toast("Draft ignoré (+15 Ferraille).", "");
+    if (wasBoss && run.stratum < 4) advanceToNextStratum();
+    else { saveRun(); emit("showMap"); }
+  }
+
+  function advanceToNextStratum() {
+    run.stratum += 1;
+    const heal = 18 + getMetaLv("meta_heal") * 12;
+    run.hull = Math.min(run.maxHull, run.hull + heal);
+    run.crew.forEach((c) => { c.fatigue = Math.max(0, c.fatigue - 30); });
+    run.map = generateStratumMap(run.stratum);
+    toast(`Entrée en ${getStratum().name} (+${heal} Coque).`, "green");
+    saveRun();
+    emit("showMap");
+  }
+
+  // ========================================================================
+  // WORKSHOP (REORDER DECKS, UPGRADE A/B, BUY RELIC, REPAIR) & CAMP EVENTS
+  // ========================================================================
+  function openWorkshopNode() {
+    const relicPool = D.RELICS.filter((r) => !run.relics.includes(r.id));
+    const shopRelics = shuffle(relicPool).slice(0, 2).map((r) => ({ id: r.id, price: 32, bought: false }));
+    const deckPool = Object.values(D.DECKS).filter((d) => !run.decks.some((x) => x.id === d.id));
+    const shopDeck = deckPool.length ? { id: pickRand(deckPool).id, price: 28, bought: false } : null;
+    run.pendingShop = { relics: shopRelics, deck: shopDeck, repaired: false };
+    emit("openWorkshop", run.pendingShop);
+  }
+
+  function swapDeckOrder(idxA, idxB) {
+    if (!run || idxA < 0 || idxA > 4 || idxB < 0 || idxB > 4 || idxA === idxB) return false;
+    [run.decks[idxA], run.decks[idxB]] = [run.decks[idxB], run.decks[idxA]];
+    // Keep crew members riding in their assigned deck!
+    run.crew.forEach((c) => {
+      if (c.deckIdx === idxA) c.deckIdx = idxB;
+      else if (c.deckIdx === idxB) c.deckIdx = idxA;
+    });
+    SZ.Audio.click(1.05);
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function shopRepairHull() {
+    if (!run || run.scrap < 18 || run.hull >= run.maxHull) return false;
+    run.scrap -= 18;
+    run.hull = Math.min(run.maxHull, run.hull + 30);
+    SZ.Audio.chime();
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function shopUpgradeDeck(deckIdx, branch) {
+    if (!run || run.scrap < 30) return false;
+    const dk = run.decks[deckIdx];
+    if (!dk || dk.lv >= 2) return false;
+    run.scrap -= 30;
+    dk.lv = 2; dk.branch = branch;
+    SZ.Audio.chime();
+    toast(`${D.DECKS[dk.id].short} amélioré (${branch}) !`, "green");
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function shopBuyRelic(idx) {
+    if (!run || !run.pendingShop) return false;
+    const item = run.pendingShop.relics[idx];
+    if (!item || item.bought || run.scrap < item.price) return false;
+    run.scrap -= item.price;
+    item.bought = true;
+    run.relics.push(item.id);
+    SZ.Audio.chime();
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function shopBuyDeck(slotIdx) {
+    if (!run || !run.pendingShop || !run.pendingShop.deck) return false;
+    const item = run.pendingShop.deck;
+    if (item.bought || run.scrap < item.price) return false;
+    run.scrap -= item.price;
+    item.bought = true;
+    run.decks[slotIdx] = makeDeck(item.id);
+    SZ.Audio.chime();
+    toast(`Nouveau pont installé à l'étage ${slotIdx + 1} !`, "green");
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function closeWorkshop() {
+    if (run) run.pendingShop = null;
+    saveRun();
+    emit("showMap");
+  }
+
+  function openCampEventNode() {
+    run.pendingEvent = pickRand(D.EVENTS);
+    emit("openEvent", run.pendingEvent);
+  }
+
+  function resolveCampEvent(choiceIdx) {
+    if (!run || !run.pendingEvent) return false;
+    const ch = run.pendingEvent.choices[choiceIdx];
+    if (!ch) return false;
+    if (ch.costScrap && run.scrap < ch.costScrap) return false;
+    if (ch.costScrap) run.scrap -= ch.costScrap;
+
+    const ef = ch.effect || {};
+    if (ef.maxHull) run.maxHull += ef.maxHull;
+    if (ef.hull) run.hull = Math.max(1, Math.min(run.maxHull, run.hull + ef.hull));
+    if (ef.scrap) run.scrap += ef.scrap;
+    if (ef.cores) run.coresEarned += ef.cores;
+    if (ef.morale) run.morale = Math.max(0, Math.min(100, run.morale + ef.morale));
+    if (ef.bonusSteam) run.bonusSteamNextTurn += ef.bonusSteam;
+    if (ef.fatigue) {
+      run.crew.forEach((c) => { c.fatigue = Math.max(0, Math.min(100, c.fatigue + ef.fatigue)); });
+    }
+    if (ef.relic) {
+      const pool = D.RELICS.filter((r) => !run.relics.includes(r.id));
+      if (pool.length) {
+        const r = pickRand(pool);
+        run.relics.push(r.id);
+        toast(`Relique trouvée : ${r.name} !`, "green");
+      }
+    }
+    if (ef.recruit && run.crew.length < 6) {
+      const m = makeCrewMember(pickRand(Object.keys(D.ROLES)), 0, run.crew.map((c) => c.name));
+      run.crew.push(m);
+      toast(`${m.name} (${D.ROLES[m.role].name}) recruté !`, "green");
+    }
+    if (ef.promote) {
+      const unp = run.crew.filter((c) => c.rank < 2);
+      if (unp.length) {
+        const m = pickRand(unp);
+        m.rank = 2; m.fatigue = 0;
+        toast(`${m.name} promu Rang II !`, "green");
+      }
+    }
+
+    run.pendingEvent = null;
+    SZ.Audio.chime();
+
+    if (ef.relicDraft) {
+      const pool = shuffle(D.RELICS.filter((r) => !run.relics.includes(r.id))).slice(0, 3);
+      run.pendingDraft = {
+        title: "PROTOTYPE EXPÉRIMENTAL",
+        isBoss: false,
+        choices: pool.map((r) => ({ kind: "relic", relicId: r.id, title: r.name, tag: `RELIQUE · ${r.tag}`, desc: r.desc }))
+      };
+      saveRun();
+      emit("openDraft", run.pendingDraft);
+      return true;
+    }
+
+    saveRun();
+    emit("showMap");
+    return true;
+  }
+
+  // Export / Import complete save (meta + run)
+  function exportSave() {
+    try { return btoa(unescape(encodeURIComponent(JSON.stringify({ meta, run })))); } catch (e) { return ""; }
+  }
+  function importSave(str) {
     try {
-      const parsed = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
-      if (!parsed || parsed.version !== 1 || !parsed.res) return false;
-      state = parsed; paused = false; save(); emit("stateChanged"); return true;
+      const obj = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
+      if (!obj || !obj.meta) return false;
+      meta = obj.meta; run = obj.run || null;
+      saveMeta(); saveRun();
+      emit("metaChanged");
+      return true;
     } catch (e) { return false; }
+  }
+  function hardResetAll() {
+    meta = freshMeta(); run = null;
+    saveMeta(); saveRun();
+    emit("metaChanged");
   }
 
   return {
-    init() { load(); },
-    getState: () => state,
-    isPaused: () => paused,
-    setPaused(v) { paused = !!v; emit("stateChanged"); },
-    togglePause() { paused = !paused; R09.Audio.click(); emit("stateChanged"); return paused; },
-    getSpeed: () => speed,
-    toggleSpeed() { speed = speed === 1 ? 2 : 1; R09.Audio.click(speed === 2 ? 1.2 : 0.9); emit("stateChanged"); return speed; },
-    getFlywheelVel: () => flywheelVel,
-    getOrbitInfo, isTargetInWindow, getUnlockedRing, getVisibleTargets,
-    cellZone, getModuleDef, computeBayStats, getEnergyCap, computeRates, canAfford,
-    crankDynamo, toggleBreaker, restoreCompartment, buyUpgrade,
-    setPayload, getFreeDrones, launchDrone, resolveEncounter, deployBeacon,
-    placeBayModule, moveBayModule, dismantleBayModule, repairBayModule,
-    completeLogDecryption, getDecryptedCount, fireMeteorLaser, clearMagStorm,
-    advanceProtocol, restorePreEnding, getCurrentDirective,
-    tick, save, resetCampaign, exportSaveString, importSaveString, onEvent
+    init() { loadMeta(); loadRun(); },
+    getMeta: () => meta,
+    getRun: () => run,
+    getMetaLv, buyMetaUpgrade, unlockChassis, selectChassis, selectAscension,
+    hasRelic, getChassis, getAscension, getStratum, getOverheatLimit,
+    startNewRun, abandonRun, enterMapNode, findMapNode,
+    setDeckSteam, moveCrew, ventDeck,
+    simulateTurn, executeTurn,
+    rerollDraft, applyDraftChoice, skipDraft,
+    swapDeckOrder, shopRepairHull, shopUpgradeDeck, shopBuyRelic, shopBuyDeck, closeWorkshop,
+    resolveCampEvent,
+    exportSave, importSave, hardResetAll,
+    onEvent
   };
 })();

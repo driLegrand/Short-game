@@ -1,492 +1,39 @@
 /* ==========================================================================
-   RELAIS 09 v2 — Fullscreen Canvas Interaction Controller, Contextual Sheet
-   & Tactile Instrument Modals (Zero Scroll / Direct World Touch)
+   STRATE ZÉRO — UI Controller, Surface Base, Vertical Branching Map,
+   Direct Cutaway Touch Controls & Roguelite Draft / Workshop / Event Modals
    ========================================================================== */
-window.R09 = window.R09 || {};
+window.SZ = window.SZ || {};
 
-R09.UI = (function () {
-  const E = R09.Engine;
-  const D = R09.Data;
-  const R = R09.Render;
+SZ.UI = (function () {
+  const D = SZ.Data;
+  const E = SZ.Engine;
+  const R = SZ.Render;
 
-  let viewMode = "station"; // "station" | "orbit" | "bay"
-  let sheetContext = null;  // { kind: "room"|"protocol"|"target"|"bayCell", id }
-  let selectedTargetId = "navette";
-  let selectedBayCell = null;
-  let bayMode = "build";    // "build" | "move"
-  let moveSourceCell = null;
-
-  let crankVisualAngle = 0;
+  let screen = "base"; // "base" | "map" | "drill"
+  let selectedDeckIdx = null;
+  let selectedCrewUid = null;
   let lastFrame = 0;
-  let hudAccum = 0;
-  let lastSheetSig = "";
-  let modalCleanups = [];
 
   const $ = (id) => document.getElementById(id);
 
-  function resLbl(k) {
-    return k === "energy" ? "Wh" : k === "ti" ? "Ti" : k === "si" ? "Si" : k === "cells" ? "Iso" : k === "data" ? "Ko" : k;
-  }
-
-  function costChips(cost, s) {
-    if (!cost) return "";
-    return Object.entries(cost).map(([k, v]) => {
-      const ok = (s.res[k] || 0) >= v;
-      return `<span class="cost-chip ${ok ? "ok" : "no"}">${v} ${resLbl(k)}</span>`;
-    }).join("");
-  }
-
-  function formatDuration(sec) {
-    const m = Math.floor(sec / 60), h = Math.floor(m / 60);
-    if (h > 0) return `${h}h ${String(m % 60).padStart(2, "0")}m`;
-    return `${m}m ${String(Math.floor(sec % 60)).padStart(2, "0")}s`;
-  }
-
   // ========================================================================
-  // TOAST FEEDBACK
+  // TOASTS & MODAL HELPERS
   // ========================================================================
   function showToast(text, cls = "") {
-    const stack = $("toast-stack");
+    const box = $("toast-box");
     const el = document.createElement("div");
-    el.className = "toast-item " + cls;
+    el.className = "toast-msg " + cls;
     el.textContent = text;
-    stack.prepend(el);
-    while (stack.children.length > 3) stack.lastChild.remove();
+    box.prepend(el);
+    while (box.children.length > 3) box.lastChild.remove();
     setTimeout(() => {
       el.style.opacity = "0";
-      el.style.transition = "opacity 0.35s ease";
-      setTimeout(() => el.remove(), 380);
-    }, 3600);
+      el.style.transition = "opacity 0.3s ease";
+      setTimeout(() => el.remove(), 320);
+    }, 3200);
   }
 
-  // ========================================================================
-  // CONTEXTUAL BOTTOM SHEET
-  // ========================================================================
-  function openSheet(ctx) {
-    sheetContext = ctx;
-    renderSheet();
-    $("context-sheet").classList.remove("hidden");
-  }
-
-  function closeSheet() {
-    sheetContext = null;
-    $("context-sheet").classList.add("hidden");
-  }
-
-  function renderSheet() {
-    if (!sheetContext) return;
-    const s = E.getState();
-
-    if (sheetContext.kind === "room") {
-      renderRoomSheet(sheetContext.id, s);
-    } else if (sheetContext.kind === "protocol") {
-      renderProtocolSheet(s);
-    } else if (sheetContext.kind === "target") {
-      renderTargetSheet(sheetContext.id, s);
-    } else if (sheetContext.kind === "bayCell") {
-      renderBayCellSheet(sheetContext.id, s);
-    }
-  }
-
-  function renderRoomSheet(roomId, s) {
-    const comp = D.COMPARTMENTS.find((c) => c.id === roomId);
-    if (!comp) return closeSheet();
-    const active = !!s.compartments[roomId];
-    const warmOk = s.temp >= comp.minTemp;
-    const canRestore = !active && warmOk && E.canAfford(comp.cost);
-
-    $("sheet-dot").className = "status-dot " + (active ? "green" : warmOk ? "" : "cold");
-    $("sheet-title").textContent = comp.name.toUpperCase();
-    $("sheet-badge").textContent = active ? "EN LIGNE" : warmOk ? "PRÊT" : `REQ. ${comp.minTemp}°C`;
-
-    let html = `<p class="sheet-desc">${comp.desc}</p>`;
-
-    if (!active) {
-      html += `
-        <div class="cost-row">
-          <span class="cost-chip ${warmOk ? "ok" : "no"}">≥ ${comp.minTemp}°C</span>
-          ${costChips(comp.cost, s)}
-        </div>
-        <button class="game-btn ${canRestore ? "green" : ""}" id="sh-restore" ${canRestore ? "" : "disabled"}>
-          ${comp.requiresScope ? "CALIBRER & ACTIVER" : "RESTAURER LA SALLE"}
-        </button>
-      `;
-    } else {
-      // Quick contextual action for active rooms
-      if (roomId === "radar") {
-        const free = E.getFreeDrones();
-        html += `<button class="game-btn green" id="sh-go-orbit">OUVRIR VUE ORBITE (${free}/${s.drones.count} DRONE LIBRE)</button>`;
-      } else if (roomId === "bay") {
-        html += `<button class="game-btn green" id="sh-go-bay">ZOOMER DANS LA BAIE 4×4</button>`;
-      } else if (roomId === "archive") {
-        html += `<button class="game-btn green" id="sh-go-logs">OUVRIR LECTEUR DE BANDES (${E.getDecryptedCount()}/${D.LOGS.length})</button>`;
-      } else if (roomId === "core" && s.act >= 4) {
-        html += `<button class="game-btn green" id="sh-go-proto">OUVRIR LES PROTOCOLES FINAUX (ACTE IV)</button>`;
-      } else if (roomId === "solar") {
-        html += `<button class="game-btn steel" id="sh-shutters">${s.breakers.solarShutters ? "FERMER VOLETS SOLAIRES" : "OUVRIR VOLETS SOLAIRES"}</button>`;
-      }
-
-      // Room-attached Upgrades
-      const ups = D.UPGRADES.filter((u) => u.room === roomId && !s.upgrades[u.id] && s.compartments[u.reqComp]);
-      if (ups.length > 0) {
-        html += ups.map((u) => {
-          const ok = E.canAfford(u.cost);
-          return `
-            <div class="mini-row">
-              <div class="mini-row-info">
-                <div class="mini-row-title">${u.name}</div>
-                <div class="mini-row-sub">${u.desc}</div>
-                <div class="cost-row" style="margin-top:3px;">${costChips(u.cost, s)}</div>
-              </div>
-              <button class="game-btn" data-up="${u.id}" ${ok ? "" : "disabled"}>POSER</button>
-            </div>
-          `;
-        }).join("");
-      }
-    }
-
-    $("sheet-body").innerHTML = html;
-
-    const rBtn = $("sh-restore");
-    if (rBtn) rBtn.onclick = () => E.restoreCompartment(roomId);
-    const oBtn = $("sh-go-orbit");
-    if (oBtn) oBtn.onclick = () => { closeSheet(); switchView("orbit"); };
-    const bBtn = $("sh-go-bay");
-    if (bBtn) bBtn.onclick = () => { closeSheet(); switchView("bay"); };
-    const lBtn = $("sh-go-logs");
-    if (lBtn) lBtn.onclick = () => { closeSheet(); openTapeDeckModal(); };
-    const pBtn = $("sh-go-proto");
-    if (pBtn) pBtn.onclick = () => openSheet({ kind: "protocol", id: "protocol" });
-    const sBtn = $("sh-shutters");
-    if (sBtn) sBtn.onclick = () => E.toggleBreaker("solarShutters");
-
-    $("sheet-body").querySelectorAll("[data-up]").forEach((btn) => {
-      btn.onclick = () => E.buyUpgrade(btn.dataset.up);
-    });
-  }
-
-  function renderProtocolSheet(s) {
-    $("sheet-dot").className = "status-dot";
-    $("sheet-title").textContent = "PROTOCOLES FINAUX";
-    $("sheet-badge").textContent = "ACTE IV";
-
-    $("sheet-body").innerHTML = D.PROTOCOLS.map((p) => {
-      const locked = p.requiresFlag && !s.flags[p.requiresFlag];
-      const step = s.protocols[p.id] || 0;
-      const stage = p.stages[step];
-      const done = step >= p.stages.length;
-      const ok = !locked && !done && E.canAfford(stage.cost);
-      return `
-        <div class="mini-row" style="flex-direction:column;align-items:stretch;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span class="mini-row-title" style="color:var(--amber)">${p.name}</span>
-            <span class="sheet-badge">${locked ? "VERROUILLÉ" : `${step}/${p.stages.length}`}</span>
-          </div>
-          <div class="mini-row-sub">${locked ? p.lockHint : done ? "Complété !" : `${stage.name} — ${p.subtitle}`}</div>
-          ${(!locked && !done) ? `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
-              <div class="cost-row">${costChips(stage.cost, s)}</div>
-              <button class="game-btn ${stage.interactive ? "green" : ""}" data-proto="${p.id}" ${ok ? "" : "disabled"}>
-                ${stage.interactive ? "LANCER FINAL" : "BÂTIR"}
-              </button>
-            </div>
-          ` : ""}
-          ${done ? `<button class="game-btn green" style="margin-top:4px;" data-rev="${p.id}">VOIR LE BILAN</button>` : ""}
-        </div>
-      `;
-    }).join("");
-
-    $("sheet-body").querySelectorAll("[data-proto]").forEach((btn) => {
-      btn.onclick = () => E.advanceProtocol(btn.dataset.proto);
-    });
-    $("sheet-body").querySelectorAll("[data-rev]").forEach((btn) => {
-      btn.onclick = () => {
-        const pr = D.PROTOCOLS.find((x) => x.id === btn.dataset.rev);
-        if (pr) openEndingModal(pr);
-      };
-    });
-  }
-
-  function renderTargetSheet(targetId, s) {
-    const t = D.TARGETS.find((x) => x.id === targetId);
-    if (!t) return closeSheet();
-    const ts = s.targetsState[t.id];
-    const inWin = E.isTargetInWindow(t.id);
-    const free = E.getFreeDrones();
-    const eCost = Math.round(t.energyCost * (inWin ? 0.75 : 1.0));
-    const canLaunch = free > 0 && s.res.energy >= eCost;
-
-    $("sheet-dot").className = "status-dot " + (ts.beacon ? "green" : inWin ? "green" : "");
-    $("sheet-title").textContent = t.name.toUpperCase();
-    $("sheet-badge").textContent = `A${t.ring} · ${ts.beacon ? "BALISE" : inWin ? "OPTIMAL" : ts.explored ? "EXPLORÉ" : "NOUVEAU"}`;
-
-    const yieldStr = Object.entries(t.yields).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${resLbl(k)}`).join(" · ");
-    const payloadsHtml = D.PAYLOADS.map((pl) => `
-      <button class="payload-opt ${s.drones.selectedPayload === pl.id ? "active" : ""}" data-pl="${pl.id}">
-        <strong>${pl.name}</strong>${pl.bonus}
-      </button>
-    `).join("");
-
-    // Pending encounter button if a drone is waiting there
-    const pendingM = s.drones.missions.find((m) => m.targetId === t.id && m.encounterPending);
-
-    let beaconHtml = "";
-    if (s.upgrades.beacons_tech && ts.explored && !ts.beacon) {
-      const okB = E.canAfford(t.beaconCost);
-      beaconHtml = `
-        <div class="mini-row">
-          <div class="mini-row-info">
-            <div class="mini-row-title">Balise Autonome</div>
-            <div class="cost-row" style="margin-top:2px;">${costChips(t.beaconCost, s)}</div>
-          </div>
-          <button class="game-btn green" id="sh-beacon" ${okB ? "" : "disabled"}>ANCRER</button>
-        </div>
-      `;
-    } else if (ts.beacon) {
-      const br = Object.entries(t.beaconRate).filter(([, v]) => v > 0).map(([k, v]) => `+${v.toFixed(2)} ${resLbl(k)}/s`).join(" · ");
-      beaconHtml = `<div class="mini-row"><span class="mini-row-sub green">BALISE ACTIVE : ${br}</span></div>`;
-    }
-
-    $("sheet-body").innerHTML = `
-      <p class="sheet-desc">${t.desc} <strong style="color:var(--cream)">(${yieldStr})</strong></p>
-      ${pendingM ? `<button class="game-btn green" id="sh-enc">OUVRIR RAPPORT DE CONTACT !</button>` : ""}
-      <div class="payload-grid">${payloadsHtml}</div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <div class="cost-row">
-          <span class="cost-chip ${s.res.energy >= eCost ? "ok" : "no"}">${eCost} Wh${inWin ? " (-25%)" : ""}</span>
-          <span class="cost-chip">~${Math.round(t.flightTime * (inWin ? 0.72 : 1))}s</span>
-        </div>
-        <button class="game-btn" id="sh-launch" ${canLaunch ? "" : "disabled"}>
-          ${free > 0 ? `LANCER (${free}/${s.drones.count})` : "DRONES EN VOL"}
-        </button>
-      </div>
-      ${beaconHtml}
-    `;
-
-    $("sheet-body").querySelectorAll("[data-pl]").forEach((b) => { b.onclick = () => E.setPayload(b.dataset.pl); });
-    const lBtn = $("sh-launch");
-    if (lBtn) lBtn.onclick = () => E.launchDrone(t.id);
-    const bBtn = $("sh-beacon");
-    if (bBtn) bBtn.onclick = () => E.deployBeacon(t.id);
-    const eBtn = $("sh-enc");
-    if (eBtn && pendingM) eBtn.onclick = () => openEncounterModal(pendingM, t);
-  }
-
-  function renderBayCellSheet(cellIdx, s) {
-    const bayStats = E.computeBayStats();
-    const slot = s.bay[cellIdx];
-    const info = bayStats.cellsInfo[cellIdx];
-
-    $("sheet-dot").className = "status-dot " + (info.damaged || info.overheated ? "red" : slot ? "green" : "off");
-    $("sheet-title").textContent = `ALVÉOLE #${cellIdx + 1}`;
-    $("sheet-badge").textContent = info.zone === "hull" ? "COQUE EXT." : "NOYAU (+15%)";
-
-    if (slot) {
-      const def = E.getModuleDef(slot.id);
-      const synHtml = info.synergies.length > 0
-        ? info.synergies.map((sy) => `<div class="mini-row-sub ${sy.cls}">• ${sy.text}</div>`).join("")
-        : `<div class="mini-row-sub">Aucune synergie adjacente active.</div>`;
-      $("sheet-body").innerHTML = `
-        <div class="mini-row-title" style="color:var(--amber)">${def.name} (${def.code})</div>
-        <p class="sheet-desc">${def.desc}</p>
-        <div class="mini-row" style="flex-direction:column;align-items:flex-start;gap:2px;">${synHtml}</div>
-        <div style="display:flex;gap:6px;">
-          ${info.damaged ? `<button class="game-btn green" style="flex:1" id="sh-bay-rep" ${E.canAfford({ ti: 8, si: 5 }) ? "" : "disabled"}>RÉPARER (8 Ti, 5 Si)</button>` : ""}
-          <button class="game-btn red" style="flex:1" id="sh-bay-del">DÉMANTELER (80%)</button>
-        </div>
-      `;
-      const rep = $("sh-bay-rep");
-      if (rep) rep.onclick = () => E.repairBayModule(cellIdx);
-      $("sh-bay-del").onclick = () => E.dismantleBayModule(cellIdx);
-    } else {
-      $("sheet-body").innerHTML = `<div class="bay-build-grid">${D.BAY_MODULES.map((m) => {
-        const zOk = !m.hullOnly || info.zone === "hull";
-        const ok = zOk && E.canAfford(m.cost);
-        const costStr = Object.entries(m.cost).map(([k, v]) => `${v}${resLbl(k)}`).join(" ");
-        return `
-          <button class="bay-mod-btn" data-bmod="${m.id}" ${ok ? "" : "disabled"}>
-            <strong>${m.name}</strong>
-            <span>${m.desc}</span>
-            <span style="color:${ok ? "var(--green)" : "var(--red)"};font-family:var(--font-mono);font-size:9.5px;">${zOk ? costStr : "COQUE REQ."}</span>
-          </button>
-        `;
-      }).join("")}</div>`;
-      $("sheet-body").querySelectorAll("[data-bmod]").forEach((btn) => {
-        btn.onclick = () => E.placeBayModule(cellIdx, btn.dataset.bmod);
-      });
-    }
-  }
-
-  // ========================================================================
-  // VIEW SWITCHING & BOTTOM SWITCH STRIP
-  // ========================================================================
-  function switchView(next) {
-    const s = E.getState();
-    if (next === "orbit" && !s.compartments.radar) return;
-    if (next === "bay" && !s.compartments.bay) return;
-    if (next === "logs") {
-      if (!s.flags.coreCalibrated && !s.compartments.archive) return;
-      s.badges.logs = false;
-      R09.Audio.click(1.05);
-      closeSheet();
-      openTapeDeckModal();
-      return;
-    }
-
-    viewMode = next;
-    moveSourceCell = null;
-    if (next === "orbit") s.badges.orbit = false;
-    if (next === "bay") s.badges.bay = false;
-    closeSheet();
-    R09.Audio.click(1.05);
-
-    document.querySelectorAll(".cam-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.view === viewMode);
-    });
-    updateHUD();
-  }
-
-  function renderSwitches(s) {
-    const strip = $("switch-strip");
-    if (!s.flags.breakersUnlocked) {
-      strip.classList.add("hidden");
-      return;
-    }
-    const vis = D.BREAKERS.filter((b) => {
-      if (b.unlockAt === "breakers") return true;
-      if (b.unlockAt === "act4") return s.act >= 4;
-      return !!s.compartments[b.unlockAt];
-    });
-    strip.classList.remove("hidden");
-    strip.innerHTML = vis.map((b) => {
-      const on = !!s.breakers[b.id];
-      const alert = (b.id === "solarShutters" && on && s.crisis && s.crisis.id === "solar_flare");
-      return `
-        <button class="rocker-pill ${on ? "is-on" : ""} ${b.cool ? "is-cool" : ""} ${alert ? "is-alert" : ""}" data-bk="${b.id}">
-          <span class="rk-led"></span>
-          <span>${b.short}</span>
-        </button>
-      `;
-    }).join("");
-    strip.querySelectorAll("[data-bk]").forEach((btn) => {
-      btn.onclick = () => E.toggleBreaker(btn.dataset.bk);
-    });
-  }
-
-  // ========================================================================
-  // HUD UPDATE (~5Hz)
-  // ========================================================================
-  function updateHUD() {
-    const s = E.getState();
-    const orbit = E.getOrbitInfo();
-    const rates = E.computeRates();
-    const cap = E.getEnergyCap();
-
-    $("hud-act").textContent = ["I", "II", "III", "IV"][s.act - 1] || "IV";
-    $("hud-orbit").textContent = (orbit.isDay ? "☀ " : "☾ ") + orbit.remSec + "s";
-    $("hud-orbit").style.color = orbit.isDay ? "#e8a33d" : "#79bfd9";
-    $("hud-alt").classList.toggle("hidden", s.act < 4);
-    $("hud-alt").textContent = `${s.altitude.toFixed(0)} km`;
-    $("hud-alt").style.color = s.altitude < 350 ? "#e05240" : "#e5dfd1";
-
-    $("sys-dot").className = "status-dot " + (
-      E.isPaused() ? "off"
-        : (s.crisis && s.crisis.phase === "active") || s.overheatCooldown > 0 ? "red blink"
-        : s.temp >= 10 && s.temp <= 65 ? "green" : ""
-    );
-
-    $("btn-speed").textContent = E.getSpeed() + "×";
-    $("btn-speed").classList.toggle("on-amber", E.getSpeed() === 2);
-    $("btn-pause").textContent = E.isPaused() ? "▶" : "II";
-    $("btn-pause").classList.toggle("on-red", E.isPaused());
-    $("btn-sound").classList.toggle("on-green", R09.Audio.isEnabled());
-
-    $("val-energy").textContent = `${s.res.energy.toFixed(0)}/${cap}`;
-    $("rate-energy").textContent = `${rates.energyNet >= 0 ? "+" : ""}${rates.energyNet.toFixed(1)}`;
-    $("rate-energy").style.color = rates.energyNet < -0.05 ? "#e05240" : rates.energyNet > 0.05 ? "#6fcf7f" : "#8c9396";
-
-    const tEl = $("val-temp");
-    tEl.textContent = `${s.temp >= 0 ? "+" : ""}${s.temp.toFixed(0)}°`;
-    tEl.className = "res-num " + (s.temp < -20 ? "cold" : s.temp > 70 ? "hot" : s.temp >= 10 ? "green" : "amber");
-    $("rate-temp").textContent = s.overheatCooldown > 0 ? `SÉCU ${Math.ceil(s.overheatCooldown)}s`
-      : `${rates.tempDelta >= 0 ? "+" : ""}${rates.tempDelta.toFixed(1)}°`;
-
-    const showA2 = s.compartments.radar || s.res.ti > 0 || s.res.si > 0;
-    $("chip-ti").classList.toggle("hidden", !showA2);
-    $("chip-si").classList.toggle("hidden", !showA2);
-    $("chip-cells").classList.toggle("hidden", !(s.upgrades.ring_2 || s.res.cells > 0 || s.compartments.bay));
-    $("chip-data").classList.toggle("hidden", !(s.compartments.radar || s.res.data > 0));
-    $("val-ti").textContent = Math.floor(s.res.ti);
-    $("val-si").textContent = Math.floor(s.res.si);
-    $("val-cells").textContent = s.res.cells.toFixed(1);
-    $("val-data").textContent = Math.floor(s.res.data);
-
-    $("objective-text").textContent = E.getCurrentDirective();
-
-    // Floating Crank FAB (visible on Station view, tucked gently once Bay is active)
-    const fab = $("btn-crank-fab");
-    fab.classList.toggle("hidden", viewMode !== "station" || !!sheetContext);
-    fab.style.opacity = s.compartments.bay ? "0.45" : "1";
-    $("crank-lbl").textContent = s.upgrades.dynamo_gear ? "+8 Wh" : "+4 Wh";
-
-    // Crisis Pill
-    const cp = $("crisis-pill");
-    if (!s.crisis) {
-      cp.classList.add("hidden");
-    } else {
-      const def = D.CRISES.find((c) => c.id === s.crisis.id);
-      cp.classList.remove("hidden");
-      cp.classList.toggle("warn", s.crisis.phase === "warning");
-      $("crisis-title").textContent = (s.crisis.phase === "warning" ? "PRÉ-ALERTE · " : "") + def.name;
-      $("crisis-timer").textContent = Math.max(0, Math.ceil(s.crisis.timer)) + "s";
-      $("crisis-desc").textContent = s.crisis.phase === "warning" ? def.warnDesc : def.activeDesc;
-
-      const acts = $("crisis-actions");
-      if (s.crisis.id === "micrometeors" && s.crisis.phase === "active" && s.crisis.meteorsLeft > 0) {
-        acts.innerHTML = `<button class="game-btn red" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-laser" ${s.res.energy >= 14 ? "" : "disabled"}>LASER (-14 Wh) · ${s.crisis.meteorsLeft} REST.</button>`;
-        const b = $("cr-laser"); if (b) b.onclick = () => E.fireMeteorLaser();
-      } else if (s.crisis.id === "mag_storm" && s.crisis.phase === "active") {
-        acts.innerHTML = `<button class="game-btn" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-mag" ${s.res.data >= 12 ? "" : "disabled"}>FILTRE (-12 Ko)</button>`;
-        const b = $("cr-mag"); if (b) b.onclick = () => E.clearMagStorm();
-      } else if (s.crisis.id === "solar_flare" && s.breakers.solarShutters) {
-        acts.innerHTML = `<button class="game-btn" style="padding:5px 9px;min-height:28px;font-size:10px;" id="cr-shut">FERMER VOLETS</button>`;
-        const b = $("cr-shut"); if (b) b.onclick = () => E.toggleBreaker("solarShutters");
-      } else {
-        acts.innerHTML = "";
-      }
-    }
-
-    // Bottom camera dock unlock states & badges
-    $("cam-orbit").classList.toggle("locked", !s.compartments.radar);
-    $("badge-orbit").classList.toggle("hidden", !s.badges.orbit);
-    $("cam-bay").classList.toggle("locked", !s.compartments.bay);
-    $("badge-bay").classList.toggle("hidden", !s.badges.bay);
-    $("cam-logs").classList.toggle("locked", !(s.flags.coreCalibrated || s.compartments.archive));
-    $("badge-logs").classList.toggle("hidden", !s.badges.logs);
-
-    renderSwitches(s);
-
-    // Refresh open contextual sheet only when relevant affordability/status actually changed
-    if (sheetContext) {
-      const sig = [
-        sheetContext.kind, sheetContext.id, s.act,
-        Math.floor(s.res.energy / 6), Math.floor(s.res.ti / 4), Math.floor(s.res.si / 4),
-        Math.floor(s.res.cells), Math.floor(s.res.data / 4), Math.floor(s.temp / 4),
-        s.drones.missions.map((m) => m.id + (m.encounterPending ? "!" : "")).join(","),
-        sheetContext.kind === "target" ? (E.isTargetInWindow(sheetContext.id) ? "W" : "N") : ""
-      ].join("|");
-      if (sig !== lastSheetSig) {
-        lastSheetSig = sig;
-        renderSheet();
-      }
-    }
-  }
-
-  // ========================================================================
-  // MODALS (Tape Deck, Oscilloscope, Cascading Signal Aligner, Burn, Ending, System)
-  // ========================================================================
   function openModal(title, html, opts = {}) {
-    closeModal();
     $("modal-title").textContent = title;
     $("modal-body").innerHTML = html;
     $("modal-close").classList.toggle("hidden", !!opts.hideClose);
@@ -494,440 +41,794 @@ R09.UI = (function () {
   }
 
   function closeModal() {
-    modalCleanups.forEach((fn) => { try { fn(); } catch (e) {} });
-    modalCleanups = [];
     $("modal-backdrop").classList.add("hidden");
     $("modal-body").innerHTML = "";
   }
 
-  function openTapeDeckModal() {
-    const s = E.getState();
-    const hasDec = !!s.compartments.archive;
-    const gridHtml = D.LOGS.map((l) => {
-      const st = s.logs[l.id];
-      if (!st || !st.discovered) {
-        return `<div class="tape-slot unk"><small>BANDE #${l.num}</small><strong>NON LOCALISÉE</strong></div>`;
-      }
-      if (st.decrypted) {
-        return `<button class="tape-slot dec" data-read="${l.id}"><small>#${l.num} · ${l.date}</small><strong>${l.title}</strong></button>`;
-      }
-      return `<button class="tape-slot enc" data-dec="${l.id}"><small>#${l.num} · CORROMPUE (${l.dataCost} Ko)</small><strong>${l.title}</strong></button>`;
+  // ========================================================================
+  // SCREEN ROUTER
+  // ========================================================================
+  function setScreen(next) {
+    screen = next;
+    selectedDeckIdx = null;
+    selectedCrewUid = null;
+    closeDeckSheet();
+
+    $("screen-base").classList.toggle("hidden", next !== "base");
+    $("screen-map").classList.toggle("hidden", next !== "map");
+    $("hud-top").classList.toggle("hidden", next !== "drill");
+    $("hud-bottom").classList.toggle("hidden", next !== "drill");
+
+    if (next === "base") renderBaseScreen();
+    else if (next === "map") renderMapScreen();
+    else if (next === "drill") renderDrillHUD();
+  }
+
+  // ========================================================================
+  // SCREEN 1: BASE DE SURFACE
+  // ========================================================================
+  function renderBaseScreen() {
+    const m = E.getMeta();
+    const activeRun = E.getRun();
+
+    $("base-cores").textContent = `◆ ${m.cores} CAROTTES`;
+    $("base-record").textContent = `RECORD : ${m.bestDepth} m`;
+    $("base-wins").textContent = `${m.wins} VICTOIRE${m.wins > 1 ? "S" : ""}`;
+
+    // Resume banner if an active run exists
+    const canResume = activeRun && activeRun.status !== "victory" && activeRun.status !== "defeat";
+    $("base-resume-box").classList.toggle("hidden", !canResume);
+    if (canResume) {
+      const ch = D.CHASSIS.find((c) => c.id === activeRun.chassisId) || D.CHASSIS[0];
+      $("resume-title").textContent = `${ch.name} · P${activeRun.ascension}`;
+      $("resume-sub").textContent = `Strate ${activeRun.stratum} · ${Math.round(activeRun.totalDepth)} m · Coque ${activeRun.hull}/${activeRun.maxHull}`;
+    }
+
+    // Chassis selector
+    $("base-chassis-list").innerHTML = D.CHASSIS.map((ch) => {
+      const unlocked = !!m.unlockedChassis[ch.id];
+      const sel = m.selectedChassis === ch.id;
+      const canBuy = !unlocked && m.cores >= ch.unlockCost;
+      return `
+        <div class="chassis-card ${sel ? "selected" : ""} ${unlocked ? "" : "locked"}" data-ch="${ch.id}">
+          <div class="chassis-top">
+            <span class="chassis-name">${ch.name}</span>
+            ${unlocked
+              ? `<span class="mini-tag ${sel ? "amber" : ""}">${sel ? "SÉLECTIONNÉ" : ch.tag}</span>`
+              : `<button class="sz-btn sm" data-unlock-ch="${ch.id}" ${canBuy ? "" : "disabled"}>DÉBLOQUER (${ch.unlockCost} ◆)</button>`}
+          </div>
+          <div class="chassis-desc">${ch.desc}</div>
+          <div class="chassis-tags">
+            <span class="mini-tag">Coque ${ch.maxHull + E.getMetaLv("meta_hull") * 10}</span>
+            <span class="mini-tag">Vapeur ${ch.baseSteam + E.getMetaLv("meta_steam")}</span>
+            <span class="mini-tag">Seuil ${ch.overheatLimit}°C</span>
+          </div>
+        </div>
+      `;
     }).join("");
 
-    openModal(`LECTEUR DE BANDES (${E.getDecryptedCount()}/${D.LOGS.length})`, `
-      <p class="sheet-desc">${hasDec ? "Touchez une bande verte pour l'écouter, ou une bande ambre pour reconstruire sa trame." : "Restaurez les Banques Mémoire (bas-gauche) pour décrypter les bandes ambre."}</p>
-      <div class="tape-grid">${gridHtml}</div>
-    `);
-
-    $("modal-body").querySelectorAll("[data-read]").forEach((btn) => {
-      btn.onclick = () => {
-        const l = D.LOGS.find((x) => x.id === btn.dataset.read);
-        if (!l) return;
-        R09.Audio.click(1.1);
-        openModal(`BANDE #${l.num} — ${l.title.toUpperCase()}`, `
-          <div style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">${l.date} · ${l.author}</div>
-          <div class="story-card">${l.body}</div>
-          <button class="game-btn steel" id="btn-back-tapes">◀ RETOUR AUX BANDES</button>
-        `);
-        $("btn-back-tapes").onclick = () => openTapeDeckModal();
+    $("base-chassis-list").querySelectorAll("[data-ch]").forEach((el) => {
+      el.onclick = (e) => {
+        if (e.target.closest("[data-unlock-ch]")) return;
+        E.selectChassis(el.dataset.ch);
       };
     });
+    $("base-chassis-list").querySelectorAll("[data-unlock-ch]").forEach((btn) => {
+      btn.onclick = (e) => { e.stopPropagation(); E.unlockChassis(btn.dataset.unlockCh); };
+    });
 
-    $("modal-body").querySelectorAll("[data-dec]").forEach((btn) => {
-      btn.onclick = () => {
-        const l = D.LOGS.find((x) => x.id === btn.dataset.dec);
-        if (!l) return;
-        if (!hasDec) { showToast("Restaurez les Banques Mémoire d'abord.", "amber"); return; }
-        if (!E.canAfford({ data: l.dataCost })) { showToast(`Il faut ${l.dataCost} Ko de données.`, "red"); return; }
-        openFramePuzzleModal({
-          title: `DÉCODAGE — BANDE #${l.num}`,
-          puzzle: l.puzzle,
-          onSuccess: () => {
-            E.completeLogDecryption(l.id);
-            openTapeDeckModal();
-          }
-        });
-      };
+    // Ascension bar
+    $("base-ascension-bar").innerHTML = D.ASCENSIONS.map((a) => {
+      const open = a.lv <= m.maxAscension;
+      const active = m.selectedAscension === a.lv;
+      return `<button class="asc-btn ${active ? "active" : ""}" data-asc="${a.lv}" ${open ? "" : "disabled"} title="${a.desc}">${a.name}${open ? "" : " 🔒"}</button>`;
+    }).join("");
+    $("base-ascension-bar").querySelectorAll("[data-asc]").forEach((btn) => {
+      btn.onclick = () => E.selectAscension(parseInt(btn.dataset.asc, 10));
+    });
+
+    // Meta upgrades grid
+    $("base-upgrades-grid").innerHTML = D.META_UPGRADES.map((u) => {
+      const lv = E.getMetaLv(u.id);
+      const maxed = lv >= u.maxLv;
+      const cost = u.baseCost + lv * u.stepCost;
+      const canBuy = !maxed && m.cores >= cost;
+      return `
+        <div class="meta-card ${maxed ? "maxed" : ""}">
+          <strong>${u.name} (${lv}/${u.maxLv})</strong>
+          <span>${u.desc}</span>
+          <button class="sz-btn sm ${maxed ? "green" : ""}" data-meta="${u.id}" ${canBuy ? "" : "disabled"}>
+            ${maxed ? "MAX" : `ACHETER (${cost} ◆)`}
+          </button>
+        </div>
+      `;
+    }).join("");
+    $("base-upgrades-grid").querySelectorAll("[data-meta]").forEach((btn) => {
+      btn.onclick = () => E.buyMetaUpgrade(btn.dataset.meta);
     });
   }
 
-  function openOscilloscopeModal(opts) {
-    const targetF = opts.hard ? 2.6 : 2.1;
-    const targetA = opts.hard ? 0.78 : 0.72;
-    const targetP = opts.hard ? 2.3 : 1.7;
-    let userF = 1.2, userA = 0.45, userP = 0.4, locked = false, raf = null;
+  // ========================================================================
+  // SCREEN 2: VERTICAL BRANCHING MAP
+  // ========================================================================
+  function renderMapScreen() {
+    const run = E.getRun();
+    if (!run) return setScreen("base");
+    const st = E.getStratum();
 
-    openModal(opts.title || "OSCILLOSCOPE", `
-      <p class="sheet-desc">${opts.subtitle || "Alignez l'onde verte sur l'onde ambre."}</p>
-      <div class="crt-frame"><canvas id="canvas-scope" width="400" height="150"></canvas></div>
-      <div class="slider-lbl"><span>SYNCHRONISATION</span><strong id="sc-sync" class="amber">0%</strong></div>
-      <div class="slider-group"><div class="slider-lbl"><span>FRÉQUENCE</span><span id="sc-f">1.20 Hz</span></div><input type="range" class="hw-slider" id="in-f" min="0.8" max="3.5" step="0.05" value="1.2"></div>
-      <div class="slider-group"><div class="slider-lbl"><span>AMPLITUDE</span><span id="sc-a">45%</span></div><input type="range" class="hw-slider" id="in-a" min="0.2" max="1.0" step="0.02" value="0.45"></div>
-      <div class="slider-group"><div class="slider-lbl"><span>PHASE</span><span id="sc-p">0.40 rad</span></div><input type="range" class="hw-slider" id="in-p" min="0" max="6.2" step="0.1" value="0.4"></div>
-      <button class="game-btn green" id="btn-sc-ok" disabled>VERROUILLER (≥ 90%)</button>
-    `);
+    $("map-kicker").textContent = `${st.name} · PRESSION P${run.ascension}`;
+    $("map-title").textContent = `CARTE DE DESCENTE (${Math.round(run.totalDepth)} m)`;
+    $("map-relic-count").textContent = run.relics.length;
 
-    const cv = $("canvas-scope"), ctx = cv.getContext("2d");
-    let anim = 0;
-    function syncVal() {
-      const df = Math.abs(userF - targetF) / 1.5;
-      const da = Math.abs(userA - targetA) / 0.7;
-      let dp = Math.abs(userP - targetP) % (Math.PI * 2);
-      if (dp > Math.PI) dp = Math.PI * 2 - dp;
-      return Math.max(0, Math.min(100, Math.round((1 - (df * 0.42 + da * 0.28 + (dp / Math.PI) * 0.30)) * 100)));
-    }
-    function loop() {
-      anim += 0.04;
-      const w = cv.width, h = cv.height;
-      ctx.fillStyle = "#070a08"; ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(111,207,127,0.1)"; ctx.lineWidth = 1;
-      for (let x = 0; x <= w; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
-      for (let y = 0; y <= h; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+    $("map-stats-bar").innerHTML = `
+      <span class="green">COQUE ${run.hull}/${run.maxHull}</span>
+      <span class="amber">FER ${run.scrap}</span>
+      <span class="amber">◆ ${run.coresEarned}</span>
+      <span>MORAL ${run.morale}%</span>
+      <span>ÉQUIP. ${run.crew.length}/6</span>
+    `;
 
-      ctx.save(); ctx.strokeStyle = "#e8a33d"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.beginPath();
-      for (let x = 0; x < w; x += 3) {
-        const y = h * 0.5 + Math.sin((x / w) * Math.PI * 2 * targetF + targetP + anim) * (h * 0.38 * targetA);
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke(); ctx.restore();
+    const layer = $("map-nodes-layer");
+    const svg = $("map-svg");
+    const rows = run.map.rows;
+    const rowH = 88;
+    const totalH = rows.length * rowH + 50;
+    layer.style.height = totalH + "px";
+    svg.setAttribute("viewBox", `0 0 360 ${totalH}`);
+    svg.style.height = totalH + "px";
 
-      const sv = syncVal();
-      ctx.strokeStyle = sv >= 90 ? "#6fcf7f" : "#89c9a2"; ctx.lineWidth = 2.4; ctx.beginPath();
-      for (let x = 0; x < w; x += 3) {
-        const y = h * 0.5 + Math.sin((x / w) * Math.PI * 2 * userF + userP + anim) * (h * 0.38 * userA);
-        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-      $("sc-sync").textContent = sv + "%";
-      $("sc-sync").style.color = sv >= 90 ? "#6fcf7f" : "#e8a33d";
-      $("btn-sc-ok").disabled = sv < 90;
-      if (!locked) raf = requestAnimationFrame(loop);
-    }
-    $("in-f").oninput = (e) => { userF = parseFloat(e.target.value); $("sc-f").textContent = userF.toFixed(2) + " Hz"; };
-    $("in-a").oninput = (e) => { userA = parseFloat(e.target.value); $("sc-a").textContent = Math.round(userA * 100) + "%"; };
-    $("in-p").oninput = (e) => { userP = parseFloat(e.target.value); $("sc-p").textContent = userP.toFixed(2) + " rad"; };
-    $("btn-sc-ok").onclick = () => { locked = true; cancelAnimationFrame(raf); closeModal(); if (opts.onSuccess) opts.onSuccess(); };
-    raf = requestAnimationFrame(loop);
-    modalCleanups.push(() => cancelAnimationFrame(raf));
-  }
+    const typeMeta = {
+      drill:    { ico: "⛏", lbl: "FORAGE", sub: "Standard" },
+      rich:     { ico: "◆", lbl: "VEINE RICHE", sub: "+Fer & Carottes" },
+      hazard:   { ico: "⚠", lbl: "FAILLE", sub: "Relique garantie" },
+      workshop: { ico: "⚙", lbl: "ATELIER", sub: "Plans & Ordre" },
+      camp:     { ico: "⛺", lbl: "CAMP", sub: "Événement" },
+      boss:     { ico: "☠", lbl: st.boss.name, sub: `BOSS · ${st.boss.depth} m` }
+    };
 
-  function openFramePuzzleModal(opts) {
-    const p = opts.puzzle;
-    const pos = p.starts.slice();
-    const len = 9, targetCol = 4;
+    const coords = {};
+    let nodesHtml = "";
 
-    openModal(opts.title || "ALIGNEMENT TRAME", `
-      <p class="sheet-desc">Alignez chaque pic sur la colonne <strong>5</strong>. ${p.coupling ? "<span class='amber'>Couplage en cascade : bouger une piste décale aussi la suivante (la dernière est libre).</span>" : ""}</p>
-      <div id="fp-box" style="display:flex;flex-direction:column;gap:6px;"></div>
-      <div class="slider-lbl"><span>PARITÉ</span><strong id="fp-pct" class="amber">0%</strong></div>
-      <button class="game-btn green" id="fp-ok" disabled>VALIDER</button>
-    `);
+    rows.forEach((row, rIdx) => {
+      const y = 42 + rIdx * rowH;
+      row.forEach((n, cIdx) => {
+        const xPct = row.length === 1 ? 50 : row.length === 2 ? (cIdx === 0 ? 28 : 72) : (cIdx === 0 ? 18 : cIdx === 1 ? 50 : 82);
+        coords[n.id] = { x: (xPct / 100) * 360, y };
 
-    function drawTracks() {
-      let okCount = 0;
-      $("fp-box").innerHTML = pos.map((v, idx) => {
-        const ok = v === targetCol;
-        if (ok) okCount++;
-        let cells = "";
-        for (let c = 0; c < len; c++) {
-          cells += `<div class="frame-cell ${c === targetCol ? "target-col" : ""} ${c === v ? "lit" : ""} ${c === v && ok ? "locked" : ""}">${c === v ? "▲" : c + 1}</div>`;
-        }
-        return `
-          <div class="frame-track">
-            <div class="frame-cells">${cells}</div>
-            <div class="frame-ctrls">
-              <span>PISTE 0${idx + 1} ${ok ? "<strong class='green'>OK</strong>" : ""}</span>
-              <div style="display:flex;gap:5px;">
-                <button class="pill-btn" data-sh="${idx}:-1">◀ -1</button>
-                <button class="pill-btn" data-sh="${idx}:1">+1 ▶</button>
-              </div>
-            </div>
-          </div>
+        const avail = run.map.availableIds.includes(n.id);
+        const isCur = run.map.currentNodeId === n.id;
+        const tm = typeMeta[n.type] || typeMeta.drill;
+        const cls = [
+          "map-node-btn",
+          n.type === "boss" ? "boss" : "",
+          avail ? "avail" : "",
+          n.visited ? "visited" : "",
+          isCur ? "current" : ""
+        ].join(" ");
+
+        nodesHtml += `
+          <button class="${cls}" style="left:${xPct}%;top:${y}px;" data-node="${n.id}" ${avail ? "" : "disabled"}>
+            <span class="node-ico">${tm.ico}</span>
+            <span>${tm.lbl}</span>
+            <span class="node-sub">${tm.sub}</span>
+          </button>
         `;
-      }).join("");
-      const pct = Math.round((okCount / pos.length) * 100);
-      $("fp-pct").textContent = pct + "%";
-      $("fp-pct").style.color = pct === 100 ? "#6fcf7f" : "#e8a33d";
-      $("fp-ok").disabled = pct < 100;
-
-      $("fp-box").querySelectorAll("[data-sh]").forEach((btn) => {
-        btn.onclick = () => {
-          const [iS, dS] = btn.dataset.sh.split(":");
-          const idx = parseInt(iS, 10), delta = parseInt(dS, 10);
-          pos[idx] = (pos[idx] + delta + len) % len;
-          if (p.coupling && idx + 1 < pos.length) pos[idx + 1] = (pos[idx + 1] + delta + len) % len;
-          R09.Audio.click(1 + idx * 0.08);
-          drawTracks();
-        };
       });
-    }
-    $("fp-ok").onclick = () => { closeModal(); if (opts.onSuccess) opts.onSuccess(); };
-    drawTracks();
+    });
+
+    // Draw SVG connecting tunnels
+    let linesHtml = "";
+    rows.forEach((row) => {
+      row.forEach((n) => {
+        const p1 = coords[n.id];
+        n.next.forEach((nid) => {
+          const p2 = coords[nid];
+          if (!p1 || !p2) return;
+          const isActiveEdge = (run.map.currentNodeId === n.id && run.map.availableIds.includes(nid));
+          const stroke = isActiveEdge ? "#f0b354" : n.visited ? "#3b5944" : "#2c3842";
+          const sw = isActiveEdge ? 2.8 : 1.6;
+          linesHtml += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${sw}" stroke-dasharray="${isActiveEdge ? "" : "5 4"}" />`;
+        });
+      });
+    });
+
+    svg.innerHTML = linesHtml;
+    layer.innerHTML = nodesHtml;
+
+    layer.querySelectorAll("[data-node]").forEach((btn) => {
+      btn.onclick = () => E.enterMapNode(btn.dataset.node);
+    });
+
+    // Resume any pending modal (draft/workshop/event) cleanly
+    if (run.pendingDraft) openDraftModal(run.pendingDraft);
+    else if (run.pendingShop) openWorkshopModal(run.pendingShop);
+    else if (run.pendingEvent) openEventModal(run.pendingEvent);
   }
 
-  function openBurnFinaleModal(opts) {
-    let thrust = 50, angle = 82;
-    openModal("POUSSÉE RÉTROGRADE — RETOUR", `
-      <p class="sheet-desc">Calibrez dans le couloir vert : <strong>Poussée 74–82%</strong> et <strong>Angle -6.5° à -5.5°</strong>.</p>
-      <div class="story-card" id="br-info" style="font-family:var(--font-mono);font-size:11px;"></div>
-      <div class="slider-group"><div class="slider-lbl"><span>POUSSÉE</span><span id="br-t">50%</span></div><input type="range" class="hw-slider" id="in-bt" min="20" max="100" value="50"></div>
-      <div class="slider-group"><div class="slider-lbl"><span>ANGLE</span><span id="br-a">-8.2°</span></div><input type="range" class="hw-slider" id="in-ba" min="30" max="90" value="82"></div>
-      <button class="game-btn green" id="btn-br-go" disabled>ALLUMER LA TUYÈRE</button>
-    `);
-    function upd() {
-      const ang = -(angle / 10);
-      const tOk = thrust >= 74 && thrust <= 82;
-      const aOk = ang <= -5.5 && ang >= -6.5;
-      $("br-t").textContent = thrust + "%";
-      $("br-a").textContent = ang.toFixed(1) + "°";
-      $("br-info").innerHTML = `• Poussée : ${tOk ? "<span class='green'>NOMINALE</span>" : "<span class='amber'>HORS FENÊTRE</span>"}\n• Angle : ${aOk ? "<span class='green'>SÉCURISÉ</span>" : "<span class='amber'>HORS COULOIR</span>"}`;
-      $("btn-br-go").disabled = !(tOk && aOk);
-    }
-    $("in-bt").oninput = (e) => { thrust = parseInt(e.target.value, 10); upd(); };
-    $("in-ba").oninput = (e) => { angle = parseInt(e.target.value, 10); upd(); };
-    $("btn-br-go").onclick = () => { closeModal(); if (opts.onSuccess) opts.onSuccess(); };
-    upd();
+  // ========================================================================
+  // SCREEN 3: DRILLING HUD & CREW DOCK
+  // ========================================================================
+  function renderDrillHUD() {
+    const run = E.getRun();
+    if (!run || !run.sector) return;
+    const prev = E.simulateTurn(false);
+    const st = E.getStratum();
+
+    $("hud-stratum").textContent = st.short;
+    $("hud-depth").textContent = `${run.sector.drilled} / ${run.sector.targetDepth} m`;
+    $("hud-turn").textContent = `T${run.sector.turn}`;
+    $("hud-relic-count").textContent = run.relics.length;
+    $("hud-crew-count").textContent = run.crew.length;
+    $("btn-sound").classList.toggle("on", SZ.Audio.isEnabled());
+
+    // Hull & Armor preview
+    const hEl = $("val-hull");
+    hEl.textContent = `${run.hull}/${run.maxHull}`;
+    hEl.className = "st-val " + (run.hull < run.maxHull * 0.35 ? "red" : run.hull < run.maxHull * 0.65 ? "amber" : "green");
+    const armEl = $("val-armor");
+    armEl.classList.toggle("hidden", prev.armorGain <= 0);
+    armEl.textContent = `+${prev.armorGain}🛡`;
+
+    $("val-steam").textContent = `${run.steamLeft}/${run.steamMax}`;
+    $("val-morale").textContent = `${run.morale}%`;
+    $("val-morale").className = "st-val " + (run.morale >= 75 ? "green" : run.morale <= 30 ? "red" : "");
+    $("val-scrap").textContent = run.scrap;
+    $("val-cores").textContent = run.coresEarned;
+
+    // Telegraphed Threat Strip
+    $("threat-sector").textContent = run.sector.name;
+    $("threat-preview").textContent = `FORAGE +${prev.drillGain} m${prev.nextTurnSteam > 0 ? ` · +${prev.nextTurnSteam} Vap.` : ""}`;
+
+    $("threat-chips").innerHTML = run.sector.threats.map((th, idx) => {
+      const out = prev.threatOutcomes[idx];
+      const mit = out && out.mitigatedPct >= 95;
+      const cls = mit ? "mitigated" : th.kind === "ice" || th.kind === "water" ? "ice" : th.kind === "heat" ? "heat" : "";
+      const mitTxt = out && out.mitigatedPct > 0 && !mit ? ` (-${out.mitigatedPct}%)` : "";
+      return `<span class="t-chip ${cls}">${th.name} : ${th.desc}${mitTxt}</span>`;
+    }).join("");
+
+    // Bottom FORER button exact outcome preview!
+    const hullTxt = prev.netHullDmg > 0
+      ? `-${prev.netHullDmg} COQUE !`
+      : prev.hullHeal > 0 ? `+${prev.hullHeal} COQUE` : "COQUE INTACTE";
+    $("drill-btn-sub").textContent = `+${prev.drillGain} m · ${hullTxt}${prev.overheatDmg > 0 ? " (SURCHAUFFE !)" : ""}`;
+    $("drill-btn-sub").style.color = prev.netHullDmg > 0 ? "#f8b4aa" : "#c8eed0";
+
+    // Purge button highlights if any deck is hot
+    const hotDeckIdx = run.decks.findIndex((d) => d.temp >= 55);
+    $("btn-vent-all").disabled = run.ventedThisTurn || hotDeckIdx === -1;
+    $("btn-vent-all").classList.toggle("red", !run.ventedThisTurn && run.decks.some((d) => d.temp >= E.getOverheatLimit() - 10));
+
+    // Bottom Crew Dock (Tap specialist -> Tap any deck to move!)
+    $("crew-dock").innerHTML = run.crew.map((c) => {
+      const rDef = D.ROLES[c.role];
+      const dkName = D.DECKS[run.decks[c.deckIdx].id].short;
+      const sel = selectedCrewUid === c.uid;
+      const fatCls = c.fatigue >= 80 ? "crit" : c.fatigue >= 50 ? "warn" : "";
+      return `
+        <button class="crew-chip ${sel ? "selected" : ""} ${c.fatigue >= 80 ? "tired" : ""}" data-crew="${c.uid}">
+          <div class="crew-chip-top">
+            <span>${rDef.short}${c.rank >= 2 ? "★" : ""}</span>
+          </div>
+          <div class="crew-chip-deck">P${c.deckIdx + 1}·${dkName}</div>
+          <div class="fat-track"><div class="fat-fill ${fatCls}" style="width:${Math.max(8, 100 - c.fatigue)}%"></div></div>
+        </button>
+      `;
+    }).join("");
+
+    $("crew-dock").querySelectorAll("[data-crew]").forEach((btn) => {
+      btn.onclick = () => {
+        selectedCrewUid = selectedCrewUid === btn.dataset.crew ? null : btn.dataset.crew;
+        closeDeckSheet();
+        SZ.Audio.click(1.1);
+        renderDrillHUD();
+      };
+    });
+
+    if (selectedDeckIdx !== null) renderDeckSheet(selectedDeckIdx);
   }
 
-  function openEncounterModal(mission, target) {
-    const enc = target.encounter;
-    openModal(enc.title, `
-      <div class="story-card">${enc.text}</div>
-      <div style="display:flex;flex-direction:column;gap:6px;">
-        ${enc.choices.map((c, idx) => `<button class="choice-card" data-ch="${idx}"><strong>${c.label}</strong><span>${c.sub}</span></button>`).join("")}
+  // ========================================================================
+  // CONTEXTUAL DECK INSPECTOR SHEET
+  // ========================================================================
+  function openDeckSheet(idx) {
+    selectedDeckIdx = idx;
+    renderDeckSheet(idx);
+    $("deck-sheet").classList.remove("hidden");
+  }
+
+  function closeDeckSheet() {
+    selectedDeckIdx = null;
+    $("deck-sheet").classList.add("hidden");
+  }
+
+  function renderDeckSheet(idx) {
+    const run = E.getRun();
+    if (!run || !run.decks[idx]) return closeDeckSheet();
+    const dk = run.decks[idx];
+    const def = D.DECKS[dk.id];
+    const brDef = dk.lv === 2 ? (dk.branch === "A" ? def.branchA : def.branchB) : null;
+    const limit = E.getOverheatLimit();
+
+    $("ds-dot").className = "dot " + (dk.temp >= limit ? "red" : dk.water >= 2 ? "ice" : dk.steam > 0 ? "green" : "amber");
+    $("ds-name").textContent = `PONT ${idx + 1} · ${def.name.toUpperCase()}`;
+    $("ds-lv").textContent = dk.lv === 2 ? `NIV 2 (${dk.branch})` : "NIV 1";
+
+    let pipsHtml = "";
+    for (let p = 0; p < def.maxSteam; p++) {
+      pipsHtml += `<span class="s-pip ${p < dk.steam ? "lit" : ""}"></span>`;
+    }
+
+    const canVent = !run.ventedThisTurn && dk.temp >= 45;
+    $("ds-body").innerHTML = `
+      <div class="sub-txt" style="color:var(--cream);margin:0;">${brDef ? `<strong>${brDef.name} :</strong> ${brDef.desc}` : def.desc}</div>
+      <div class="chassis-tags">
+        <span class="mini-tag ${dk.temp >= limit ? "red" : dk.temp < 0 ? "ice" : "amber"}">Temp: ${dk.temp}°C (seuil ${limit}°C)</span>
+        <span class="mini-tag ${dk.water >= 2 ? "ice" : ""}">Eau: ${dk.water}/3</span>
+        <span class="mini-tag">Métier idéal: ${D.ROLES[def.preferredRole].name}</span>
+      </div>
+      <div class="steam-ctrl-row">
+        <span style="font-family:var(--mono);font-size:10.5px;">VAPEUR (${dk.steam}/${def.maxSteam})</span>
+        <div class="steam-pips">
+          <button class="icon-btn" id="ds-st-m" ${dk.steam > 0 ? "" : "disabled"}>−</button>
+          ${pipsHtml}
+          <button class="icon-btn on" id="ds-st-p" ${dk.steam < def.maxSteam && run.steamLeft > 0 ? "" : "disabled"}>+</button>
+        </div>
+      </div>
+      ${canVent ? `<button class="sz-btn ice sm" id="ds-vent">PURGER LA CHALEUR (-35°C${E.hasRelic("live_steam") ? " + +42 m !" : ""})</button>` : ""}
+    `;
+
+    $("ds-st-m").onclick = () => E.setDeckSteam(idx, -1);
+    $("ds-st-p").onclick = () => E.setDeckSteam(idx, +1);
+    const vBtn = $("ds-vent");
+    if (vBtn) vBtn.onclick = () => E.ventDeck(idx);
+  }
+
+  // ========================================================================
+  // DIRECT CANVAS TAP HANDLER
+  // ========================================================================
+  function handleCanvasTap(e) {
+    if (screen !== "drill") return;
+    const rect = $("world-canvas").getBoundingClientRect();
+    const hit = R.hitTest(e.clientX - rect.left, e.clientY - rect.top);
+    if (!hit) {
+      selectedCrewUid = null;
+      closeDeckSheet();
+      renderDrillHUD();
+      return;
+    }
+
+    if (hit.kind === "steamMinus") {
+      E.setDeckSteam(hit.deckIdx, -1);
+      return;
+    }
+    if (hit.kind === "steamPlus") {
+      E.setDeckSteam(hit.deckIdx, +1);
+      return;
+    }
+    if (hit.kind === "crew") {
+      if (selectedCrewUid && selectedCrewUid !== hit.uid) {
+        // Move selected crew to this deck
+        E.moveCrew(selectedCrewUid, hit.deckIdx);
+        selectedCrewUid = null;
+      } else {
+        selectedCrewUid = selectedCrewUid === hit.uid ? null : hit.uid;
+        closeDeckSheet();
+        SZ.Audio.click(1.1);
+      }
+      renderDrillHUD();
+      return;
+    }
+    if (hit.kind === "deckBody") {
+      if (selectedCrewUid) {
+        E.moveCrew(selectedCrewUid, hit.deckIdx);
+        selectedCrewUid = null;
+        renderDrillHUD();
+      } else {
+        SZ.Audio.click(1.0);
+        openDeckSheet(hit.deckIdx);
+      }
+    }
+  }
+
+  // ========================================================================
+  // ROGUELITE MODALS: DRAFT, SLOT PICKER, WORKSHOP/REORDER, CAMP, RELICS, CREW, SUMMARY
+  // ========================================================================
+  function openDraftModal(draft) {
+    const run = E.getRun();
+    const canReroll = run.rerolls > 0 || run.scrap >= 15;
+    const rrLabel = run.rerolls > 0 ? `RELANCER (${run.rerolls} GRATUIT)` : "RELANCER (15 FER)";
+
+    const cardsHtml = draft.choices.map((c, idx) => `
+      <button class="draft-card ${c.kind === "relic" ? "relic" : c.kind === "deck" ? "deck" : c.kind === "upgrade" ? "upgrade" : "crew"}" data-draft="${idx}">
+        <div class="draft-top">
+          <strong>${c.title}</strong>
+          <span class="mini-badge">${c.tag}</span>
+        </div>
+        <div class="draft-desc">${c.desc}</div>
+      </button>
+    `).join("");
+
+    openModal(draft.title, `
+      <div class="sub-txt" style="margin:0;">Choisissez une amélioration pour façonner votre build :</div>
+      ${cardsHtml}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
+        <button class="sz-btn steel sm" id="btn-draft-reroll" ${canReroll ? "" : "disabled"}>${rrLabel}</button>
+        <button class="sz-btn steel sm" id="btn-draft-skip">PASSER (+15 FER)</button>
       </div>
     `, { hideClose: true });
-    $("modal-body").querySelectorAll("[data-ch]").forEach((b) => {
-      b.onclick = () => { closeModal(); E.resolveEncounter(mission.id, parseInt(b.dataset.ch, 10)); };
+
+    $("modal-body").querySelectorAll("[data-draft]").forEach((btn) => {
+      btn.onclick = () => {
+        closeModal();
+        E.applyDraftChoice(parseInt(btn.dataset.draft, 10));
+      };
+    });
+    $("btn-draft-reroll").onclick = () => E.rerollDraft();
+    $("btn-draft-skip").onclick = () => { closeModal(); E.skipDraft(); };
+  }
+
+  function openDeckSlotPickerModal(payload) {
+    const run = E.getRun();
+    const newDef = D.DECKS[payload.deckId];
+    const rowsHtml = run.decks.map((dk, idx) => `
+      <button class="draft-card deck" data-slot="${idx}">
+        <div class="draft-top">
+          <strong>ÉTAGE ${idx + 1} · ${D.DECKS[dk.id].name}</strong>
+          <span class="mini-badge">NIV ${dk.lv}</span>
+        </div>
+        <div class="draft-desc">Remplacer cet étage par <strong>${newDef.name}</strong>.</div>
+      </button>
+    `).join("");
+
+    openModal(`INSTALLER : ${newDef.name.toUpperCase()}`, `
+      <div class="sub-txt" style="margin:0;">Choisissez quel étage remplacer (1 = Haut, 5 = Bas près de la foreuse) :</div>
+      ${rowsHtml}
+      <button class="sz-btn steel sm" id="btn-slot-cancel">◀ RETOUR AU DRAFT</button>
+    `, { hideClose: true });
+
+    $("modal-body").querySelectorAll("[data-slot]").forEach((btn) => {
+      btn.onclick = () => {
+        const slotIdx = parseInt(btn.dataset.slot, 10);
+        closeModal();
+        if (payload.fromShop) {
+          E.shopBuyDeck(slotIdx);
+          openWorkshopModal(E.getRun().pendingShop);
+        } else {
+          E.applyDraftChoice(payload.choiceIdx, slotIdx);
+        }
+      };
+    });
+    $("btn-slot-cancel").onclick = () => {
+      if (payload.fromShop) openWorkshopModal(E.getRun().pendingShop);
+      else openDraftModal(E.getRun().pendingDraft);
+    };
+  }
+
+  function openWorkshopModal(shop) {
+    const run = E.getRun();
+    if (!run || !shop) return;
+
+    const orderHtml = run.decks.map((dk, idx) => {
+      const def = D.DECKS[dk.id];
+      return `
+        <div class="rig-order-row">
+          <div class="rig-order-info">
+            <strong>${idx + 1}. ${def.name} ${dk.lv === 2 ? `(${dk.branch})` : ""}</strong>
+            <span>${dk.lv === 1 ? "Améliorable Niv.2 (30 Fer)" : "Niveau Max"}</span>
+          </div>
+          <div class="rig-order-btns">
+            <button class="icon-btn sm" data-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
+            <button class="icon-btn sm" data-dn="${idx}" ${idx === 4 ? "disabled" : ""}>▼</button>
+            ${dk.lv === 1 ? `<button class="sz-btn sm" data-upg="${idx}" ${run.scrap >= 30 ? "" : "disabled"}>NIV.2</button>` : ""}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const relicsHtml = shop.relics.map((item, idx) => {
+      const r = D.RELICS.find((x) => x.id === item.id);
+      return `
+        <div class="rig-order-row">
+          <div class="rig-order-info">
+            <strong class="amber">${r.name} (${r.tag})</strong>
+            <span>${r.desc}</span>
+          </div>
+          <button class="sz-btn sm ${item.bought ? "green" : ""}" data-buy-r="${idx}" ${item.bought || run.scrap < item.price ? "disabled" : ""}>
+            ${item.bought ? "OK" : `${item.price} F`}
+          </button>
+        </div>
+      `;
+    }).join("");
+
+    let deckHtml = "";
+    if (shop.deck) {
+      const d = D.DECKS[shop.deck.id];
+      deckHtml = `
+        <div class="rig-order-row">
+          <div class="rig-order-info">
+            <strong class="ice">Plan : ${d.name}</strong>
+            <span>${d.desc}</span>
+          </div>
+          <button class="sz-btn sm ice" id="btn-shop-deck" ${shop.deck.bought || run.scrap < shop.deck.price ? "disabled" : ""}>
+            ${shop.deck.bought ? "OK" : `${shop.deck.price} F`}
+          </button>
+        </div>
+      `;
+    }
+
+    openModal(`ATELIER SOUTERRAIN · ${run.scrap} FER`, `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span class="green" style="font-family:var(--mono);font-size:11px;">COQUE ${run.hull}/${run.maxHull}</span>
+        <button class="sz-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>RÉPARER +30 COQUE (18 FER)</button>
+      </div>
+      <div class="section-lbl">ORDRE DES PONTS (GRATUIT) & AMÉLIORATIONS</div>
+      ${orderHtml}
+      <div class="section-lbl">RELIQUES & PLANS DISPONIBLES</div>
+      ${relicsHtml}
+      ${deckHtml}
+      <button class="sz-btn green" id="btn-shop-done" style="margin-top:4px;">QUITTER L'ATELIER</button>
+    `, { hideClose: true });
+
+    $("btn-shop-heal").onclick = () => { E.shopRepairHull(); openWorkshopModal(shop); };
+    $("modal-body").querySelectorAll("[data-up]").forEach((b) => {
+      b.onclick = () => { const i = parseInt(b.dataset.up, 10); E.swapDeckOrder(i, i - 1); openWorkshopModal(shop); };
+    });
+    $("modal-body").querySelectorAll("[data-dn]").forEach((b) => {
+      b.onclick = () => { const i = parseInt(b.dataset.dn, 10); E.swapDeckOrder(i, i + 1); openWorkshopModal(shop); };
+    });
+    $("modal-body").querySelectorAll("[data-upg]").forEach((b) => {
+      b.onclick = () => openBranchPickerModal(parseInt(b.dataset.upg, 10), shop);
+    });
+    $("modal-body").querySelectorAll("[data-buy-r]").forEach((b) => {
+      b.onclick = () => { E.shopBuyRelic(parseInt(b.dataset.buyR, 10)); openWorkshopModal(shop); };
+    });
+    const sdBtn = $("btn-shop-deck");
+    if (sdBtn) sdBtn.onclick = () => openDeckSlotPickerModal({ deckId: shop.deck.id, fromShop: true });
+    $("btn-shop-done").onclick = () => { closeModal(); E.closeWorkshop(); };
+  }
+
+  function openBranchPickerModal(deckIdx, shop) {
+    const dk = E.getRun().decks[deckIdx];
+    const def = D.DECKS[dk.id];
+    openModal(`SPÉCIALISATION : ${def.name.toUpperCase()}`, `
+      <div class="sub-txt" style="margin:0;">Choisissez la branche Niv.2 définitive (30 Ferraille) :</div>
+      <button class="draft-card upgrade" id="br-a">
+        <div class="draft-top"><strong>BRANCHE A · ${def.branchA.name}</strong></div>
+        <div class="draft-desc">${def.branchA.desc}</div>
+      </button>
+      <button class="draft-card deck" id="br-b">
+        <div class="draft-top"><strong>BRANCHE B · ${def.branchB.name}</strong></div>
+        <div class="draft-desc">${def.branchB.desc}</div>
+      </button>
+      <button class="sz-btn steel sm" id="br-back">◀ ANNULER</button>
+    `, { hideClose: true });
+    $("br-a").onclick = () => { E.shopUpgradeDeck(deckIdx, "A"); openWorkshopModal(shop); };
+    $("br-b").onclick = () => { E.shopUpgradeDeck(deckIdx, "B"); openWorkshopModal(shop); };
+    $("br-back").onclick = () => openWorkshopModal(shop);
+  }
+
+  function openEventModal(ev) {
+    const run = E.getRun();
+    openModal(ev.title, `
+      <div class="story-panel">${ev.text}</div>
+      ${ev.choices.map((c, idx) => {
+        const ok = !c.costScrap || run.scrap >= c.costScrap;
+        return `
+          <button class="draft-card relic" data-ev="${idx}" ${ok ? "" : "disabled"}>
+            <div class="draft-top"><strong>${c.label}</strong></div>
+            <div class="draft-desc">${c.sub}</div>
+          </button>
+        `;
+      }).join("")}
+    `, { hideClose: true });
+    $("modal-body").querySelectorAll("[data-ev]").forEach((btn) => {
+      btn.onclick = () => { closeModal(); E.resolveCampEvent(parseInt(btn.dataset.ev, 10)); };
     });
   }
 
-  function openEndingModal(proto) {
-    const s = E.getState();
-    openModal(proto.endingTitle, `
-      <div class="story-card">${proto.endingText}</div>
-      <div class="stats-grid">
-        <div class="stat-box"><small>DURÉE</small><strong>${formatDuration(s.simTime)}</strong></div>
-        <div class="stat-box"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
-        <div class="stat-box"><small>BANDES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
-        <div class="stat-box"><small>DRONES</small><strong>${s.stats.droneFlights}</strong></div>
-      </div>
-      <button class="game-btn green" id="end-rew">REVENIR AVANT LE FINAL (AUTRE FIN)</button>
-      <button class="game-btn steel" id="end-free">CONTINUER EN MODE LIBRE</button>
+  function openRelicsModal() {
+    const run = E.getRun();
+    if (!run) return;
+    openModal(`RELIQUES ACTIVES (${run.relics.length})`, run.relics.map((rid) => {
+      const r = D.RELICS.find((x) => x.id === rid);
+      return `<div class="draft-card relic" style="cursor:default;"><div class="draft-top"><strong>${r.name}</strong><span class="mini-badge">${r.tag}</span></div><div class="draft-desc">${r.desc}</div></div>`;
+    }).join(""));
+  }
+
+  function openCrewModal() {
+    const run = E.getRun();
+    if (!run) return;
+    openModal(`ÉQUIPAGE (${run.crew.length}/6)`, run.crew.map((c) => {
+      const rDef = D.ROLES[c.role];
+      const tDef = D.TRAITS.find((t) => t.id === c.trait);
+      return `
+        <div class="draft-card crew" style="cursor:default;">
+          <div class="draft-top"><strong>${c.name} · ${rDef.name} ${c.rank >= 2 ? "★" : ""}</strong><span class="mini-badge">FATIGUE ${c.fatigue}%</span></div>
+          <div class="draft-desc">${rDef.bonus}</div>
+          <div class="draft-syn">Trait ${tDef.name} : ${tDef.desc}</div>
+        </div>
+      `;
+    }).join(""));
+  }
+
+  function openRigQuickModal() {
+    const run = E.getRun();
+    if (!run) return;
+    const rows = run.decks.map((dk, i) => {
+      const def = D.DECKS[dk.id];
+      const br = dk.lv === 2 ? (dk.branch === "A" ? def.branchA.name : def.branchB.name) : "Niv.1";
+      return `<div class="rig-order-row"><div class="rig-order-info"><strong>${i + 1}. ${def.name} (${br})</strong><span>${def.desc}</span></div></div>`;
+    }).join("");
+    openModal("CONFIGURATION DE LA FOREUSE", `
+      <div class="sub-txt" style="margin:0;">Réorganisez vos étages gratuitement aux Ateliers souterrains.</div>
+      ${rows}
+      <button class="sz-btn steel sm" id="btn-rig-crew">VOIR L'ÉQUIPAGE (${run.crew.length})</button>
     `);
-    $("end-rew").onclick = () => { closeModal(); E.restorePreEnding(); };
-    $("end-free").onclick = () => { closeModal(); E.setPaused(false); };
+    $("btn-rig-crew").onclick = () => openCrewModal();
+  }
+
+  function openRunSummaryModal(victory) {
+    const run = E.getRun();
+    const title = victory ? "VICTOIRE · STRATE ZÉRO ATTEINTE !" : "COQUE PERCÉE · EXPÉDITION INTERROMPUE";
+    const text = victory
+      ? `Votre foreuse a percé le Verrou de Strate Zéro à ${Math.round(run.totalDepth)} m de profondeur ! Les carottes géologiques remontent à la Base de Surface et déverrouillent le palier de Pression supérieur.`
+      : `La pression des profondeurs a eu raison de la coque à ${Math.round(run.totalDepth)} m. Vos capsules de carottes sont néanmoins remontées automatiquement à la Base de Surface pour renforcer votre prochaine descente.`;
+
+    openModal(title, `
+      <div class="story-panel">${text}</div>
+      <div class="stats-2col">
+        <div class="stat-tile"><small>PROFONDEUR</small><strong>${Math.round(run.totalDepth)} m</strong></div>
+        <div class="stat-tile"><small>CAROTTES GAGNÉES</small><strong class="green">+${run.finalCoresBanked || 0} ◆</strong></div>
+        <div class="stat-tile"><small>SECTEURS PERCÉS</small><strong>${run.stats.sectors}</strong></div>
+        <div class="stat-tile"><small>RELIQUES</small><strong>${run.relics.length}</strong></div>
+      </div>
+      <button class="sz-btn green" id="btn-sum-base">RETOUR À LA BASE DE SURFACE</button>
+    `, { hideClose: true });
+    $("btn-sum-base").onclick = () => {
+      closeModal();
+      E.abandonRun();
+      setScreen("base");
+    };
   }
 
   function openSystemModal() {
-    const s = E.getState();
+    const info = R.getLoadedAssetInfo();
     let armed = false;
     openModal("SYSTÈME & SAUVEGARDE", `
-      <div class="stats-grid">
-        <div class="stat-box"><small>TEMPS DE VOL</small><strong>${formatDuration(s.simTime)}</strong></div>
-        <div class="stat-box"><small>ORBITES</small><strong>#${s.orbits}</strong></div>
-        <div class="stat-box"><small>BANDES</small><strong>${E.getDecryptedCount()}/${D.LOGS.length}</strong></div>
-        <div class="stat-box"><small>DÉCORS HD</small><strong>${R.getLoadedAssetInfo ? R.getLoadedAssetInfo().loaded.length + "/" + R.getLoadedAssetInfo().total : "0/30"}</strong></div>
+      <div class="stats-2col">
+        <div class="stat-tile"><small>DÉCORS HD</small><strong class="green">${info.loaded}/${info.total}</strong></div>
+        <div class="stat-tile"><small>AUDIO</small><strong>${SZ.Audio.isEnabled() ? "ACTIF" : "MUET"}</strong></div>
       </div>
-      <textarea class="save-box" id="sv-area" placeholder="Sauvegarde auto toutes les 5s. Exportez ou collez un code ici..."></textarea>
+      <textarea class="save-area" id="sv-txt" placeholder="Sauvegarde automatique active. Exportez ou importez un code ici..."></textarea>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-        <button class="game-btn steel" id="sv-exp">EXPORTER</button>
-        <button class="game-btn" id="sv-imp">IMPORTER</button>
+        <button class="sz-btn steel sm" id="sv-exp">EXPORTER</button>
+        <button class="sz-btn sm" id="sv-imp">IMPORTER</button>
       </div>
-      <div id="sv-msg" class="mini-row-sub green"></div>
-      <button class="game-btn red" id="sv-rst">RÉINITIALISER LA PARTIE</button>
+      <div id="sv-msg" class="sub-txt green"></div>
+      ${screen !== "base" ? `<button class="sz-btn steel sm" id="sv-to-base">RETOUR BASE DE SURFACE</button>` : ""}
+      <button class="sz-btn red sm" id="sv-reset">EFFACER TOUTE PROGRESSION</button>
     `);
+
     $("sv-exp").onclick = () => {
-      const code = E.exportSaveString();
-      $("sv-area").value = code;
-      $("sv-area").select();
+      const code = E.exportSave();
+      $("sv-txt").value = code; $("sv-txt").select();
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).catch(() => {});
       $("sv-msg").textContent = "Code copié dans le presse-papiers.";
     };
     $("sv-imp").onclick = () => {
-      const ok = E.importSaveString($("sv-area").value);
-      $("sv-msg").className = "mini-row-sub " + (ok ? "green" : "hot");
-      $("sv-msg").textContent = ok ? "Sauvegarde restaurée !" : "Code invalide.";
-      if (ok) updateHUD();
+      const ok = E.importSave($("sv-txt").value);
+      $("sv-msg").className = "sub-txt " + (ok ? "green" : "red");
+      $("sv-msg").textContent = ok ? "Sauvegarde chargée !" : "Code invalide.";
+      if (ok) { closeModal(); setScreen("base"); }
     };
-    $("sv-rst").onclick = () => {
-      if (!armed) { armed = true; $("sv-rst").textContent = "CONFIRMER EFFACEMENT ?"; return; }
-      E.resetCampaign(); closeModal(); switchView("station");
+    const tb = $("sv-to-base");
+    if (tb) tb.onclick = () => { closeModal(); setScreen("base"); };
+    $("sv-reset").onclick = () => {
+      if (!armed) { armed = true; $("sv-reset").textContent = "CONFIRMER EFFACEMENT TOTAL ?"; return; }
+      E.hardResetAll(); closeModal(); setScreen("base");
     };
   }
 
   // ========================================================================
-  // DIRECT WORLD CANVAS TAP HANDLER
-  // ========================================================================
-  function handleCanvasTap(e) {
-    const rect = $("game-canvas").getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const hit = R.hitTest(x, y);
-    const s = E.getState();
-
-    if (!hit) {
-      closeSheet();
-      return;
-    }
-
-    if (hit.kind === "meteor") {
-      if (!E.fireMeteorLaser(hit.cx, hit.cy)) {
-        showToast("14 Wh requis pour le laser !", "red");
-      }
-      return;
-    }
-
-    if (hit.kind === "solarWings") {
-      if (s.compartments.solar) {
-        E.toggleBreaker("solarShutters");
-        showToast(s.breakers.solarShutters ? "Volets solaires OUVERTS" : "Volets solaires FERMÉS", "amber");
-      } else {
-        R09.Audio.click();
-        openSheet({ kind: "room", id: "solar" });
-      }
-      return;
-    }
-
-    if (hit.kind === "radarDish") {
-      if (s.compartments.radar) switchView("orbit");
-      else { R09.Audio.click(); openSheet({ kind: "room", id: "radar" }); }
-      return;
-    }
-
-    if (hit.kind === "protocolBay") {
-      R09.Audio.click();
-      openSheet({ kind: "protocol", id: "protocol" });
-      return;
-    }
-
-    if (hit.kind === "room") {
-      // Early Act I: tapping Core directly cranks the dynamo for instant tactile joy!
-      if (hit.id === "core" && !s.flags.breakersUnlocked) {
-        triggerCrankAction();
-        return;
-      }
-      R09.Audio.click(1.05);
-      openSheet({ kind: "room", id: hit.id });
-      return;
-    }
-
-    if (hit.kind === "target") {
-      selectedTargetId = hit.id;
-      R09.Audio.ping();
-      openSheet({ kind: "target", id: hit.id });
-      return;
-    }
-
-    if (hit.kind === "bayMoveToggle") {
-      bayMode = bayMode === "build" ? "move" : "build";
-      moveSourceCell = null;
-      R09.Audio.click();
-      closeSheet();
-      showToast(bayMode === "move" ? "Touchez un module puis sa destination." : "Mode Construction / Inspection", "amber");
-      return;
-    }
-
-    if (hit.kind === "bayCell") {
-      const idx = hit.id;
-      if (bayMode === "move") {
-        if (moveSourceCell === null) {
-          if (s.bay[idx]) { moveSourceCell = idx; selectedBayCell = idx; R09.Audio.click(1.1); }
-        } else {
-          if (moveSourceCell !== idx) {
-            if (!E.moveBayModule(moveSourceCell, idx)) {
-              R09.Audio.alertBeep();
-              showToast("Placement impossible (Solaires/Radiateurs = COQUE).", "red");
-            }
-          }
-          moveSourceCell = null;
-          selectedBayCell = idx;
-        }
-      } else {
-        selectedBayCell = idx;
-        R09.Audio.click(1.05);
-        openSheet({ kind: "bayCell", id: idx });
-      }
-    }
-  }
-
-  function triggerCrankAction() {
-    if (E.crankDynamo()) {
-      crankVisualAngle += 75;
-      const arm = $("crank-arm");
-      if (arm) arm.setAttribute("transform", `rotate(${crankVisualAngle} 28 28)`);
-    }
-  }
-
-  // ========================================================================
-  // MAIN ANIMATION LOOP
+  // MAIN ANIMATION LOOP & INIT
   // ========================================================================
   function frame(ts) {
     if (!lastFrame) lastFrame = ts;
-    const rawDt = Math.min(0.25, (ts - lastFrame) / 1000);
+    const dt = Math.min(0.1, (ts - lastFrame) / 1000);
     lastFrame = ts;
 
-    E.tick(rawDt);
-
-    R.drawFrame($("game-canvas"), viewMode, {
-      selectedRoomId: sheetContext && sheetContext.kind === "room" ? sheetContext.id : (sheetContext && sheetContext.kind === "protocol" ? "protocol" : null),
-      selectedTargetId,
-      selectedBayCell,
-      moveSourceCell,
-      bayMode
-    }, rawDt);
-
-    hudAccum += rawDt;
-    if (hudAccum >= 0.16) {
-      hudAccum = 0;
-      updateHUD();
-    }
-
+    const run = E.getRun();
+    const preview = (screen === "drill" && run && run.status === "drill") ? E.simulateTurn(false) : null;
+    R.drawFrame($("world-canvas"), { selectedDeckIdx, selectedCrewUid, preview }, dt);
     requestAnimationFrame(frame);
   }
 
   function init() {
     E.init();
 
-    $("btn-speed").onclick = () => { E.toggleSpeed(); updateHUD(); };
-    $("btn-pause").onclick = () => { E.togglePause(); updateHUD(); };
-    $("btn-sound").onclick = () => { R09.Audio.toggle(); updateHUD(); };
-    $("btn-menu").onclick = () => openSystemModal();
-    $("sheet-close").onclick = () => closeSheet();
+    // Base controls
+    $("btn-start-run").onclick = () => E.startNewRun();
+    $("btn-resume-run").onclick = () => {
+      const run = E.getRun();
+      if (!run) return;
+      setScreen(run.status === "drill" ? "drill" : "map");
+    };
+    $("btn-abandon-run").onclick = () => E.abandonRun();
+    $("btn-base-sys").onclick = () => openSystemModal();
+
+    // Map controls
+    $("btn-map-rig").onclick = () => openRigQuickModal();
+    $("btn-map-relics").onclick = () => openRelicsModal();
+    $("btn-map-sys").onclick = () => openSystemModal();
+
+    // Drill HUD controls
+    $("btn-relics").onclick = () => openRelicsModal();
+    $("btn-crew-info").onclick = () => openCrewModal();
+    $("btn-sound").onclick = () => { SZ.Audio.toggle(); renderDrillHUD(); };
+    $("btn-sys").onclick = () => openSystemModal();
+    $("ds-close").onclick = () => closeDeckSheet();
     $("modal-close").onclick = () => closeModal();
-    $("btn-crank-fab").onclick = () => triggerCrankAction();
 
-    document.querySelectorAll(".cam-btn").forEach((btn) => {
-      btn.onclick = () => switchView(btn.dataset.view);
-    });
+    $("btn-vent-all").onclick = () => {
+      const run = E.getRun();
+      if (!run) return;
+      // Vent the hottest deck automatically (or selected deck if >= 45C)
+      let target = selectedDeckIdx;
+      if (target === null || run.decks[target].temp < 45) {
+        let best = -1, maxT = 44;
+        run.decks.forEach((d, idx) => { if (d.temp > maxT) { maxT = d.temp; best = idx; } });
+        target = best;
+      }
+      if (target >= 0) E.ventDeck(target);
+    };
 
-    $("game-canvas").addEventListener("click", handleCanvasTap);
+    $("btn-drill").onclick = () => {
+      selectedCrewUid = null;
+      closeDeckSheet();
+      E.executeTurn();
+    };
 
-    E.onEvent((ev, payload) => {
-      if (ev === "stateChanged") {
-        updateHUD();
-        if (sheetContext) renderSheet();
+    $("btn-view-map").onclick = () => {
+      const run = E.getRun();
+      if (run) openRigQuickModal();
+    };
+
+    $("world-canvas").addEventListener("click", handleCanvasTap);
+
+    // Engine event hooks
+    E.onEvent((ev, data) => {
+      if (ev === "metaChanged") {
+        if (screen === "base") renderBaseScreen();
+      } else if (ev === "runStarted" || ev === "showMap") {
+        setScreen("map");
+      } else if (ev === "enterDrill") {
+        setScreen("drill");
+      } else if (ev === "stateChanged") {
+        if (screen === "drill") renderDrillHUD();
+        else if (screen === "map") renderMapScreen();
       } else if (ev === "toast") {
-        showToast(payload.text, payload.cls);
+        showToast(data.text, data.cls);
       } else if (ev === "fx") {
-        R.triggerFX(payload);
-      } else if (ev === "openOscilloscope") {
-        openOscilloscopeModal(payload);
-      } else if (ev === "openFramePuzzle") {
-        openFramePuzzleModal(payload);
-      } else if (ev === "openEncounter") {
-        openEncounterModal(payload.mission, payload.target);
-      } else if (ev === "openBurnFinale") {
-        openBurnFinaleModal(payload);
-      } else if (ev === "openEnding") {
-        openEndingModal(payload);
+        R.triggerFX(data);
+      } else if (ev === "openDraft") {
+        setScreen("map");
+        openDraftModal(data);
+      } else if (ev === "pickDeckSlot") {
+        openDeckSlotPickerModal(data);
+      } else if (ev === "openWorkshop") {
+        openWorkshopModal(data);
+      } else if (ev === "openEvent") {
+        openEventModal(data);
+      } else if (ev === "runEnded") {
+        openRunSummaryModal(data.victory);
       }
     });
 
-    updateHUD();
+    setScreen("base");
     requestAnimationFrame(frame);
   }
 
   document.addEventListener("DOMContentLoaded", init);
-  return { switchView };
+  return { setScreen };
 })();

@@ -1,9 +1,9 @@
 /* ==========================================================================
-   RELAIS 09 v2 — Tactile Mechanical & Ambient Web Audio Synthesizer
+   STRATE ZÉRO — Procedural Mechanical, Steam & Drill Web Audio Synthesizer
    ========================================================================== */
-window.R09 = window.R09 || {};
+window.SZ = window.SZ || {};
 
-R09.Audio = (function () {
+SZ.Audio = (function () {
   let ctx = null;
   let enabled = true;
 
@@ -22,117 +22,115 @@ R09.Audio = (function () {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
-    const o = c.createOscillator();
-    const g = c.createGain();
+    const o = c.createOscillator(), g = c.createGain();
     o.type = "triangle";
-    o.frequency.setValueAtTime(440 * pitch, t);
-    o.frequency.exponentialRampToValueAtTime(105 * pitch, t + 0.032);
+    o.frequency.setValueAtTime(410 * pitch, t);
+    o.frequency.exponentialRampToValueAtTime(110 * pitch, t + 0.032);
     g.gain.setValueAtTime(0.08, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.038);
     o.connect(g); g.connect(c.destination);
     o.start(t); o.stop(t + 0.042);
   }
 
-  function breaker(on) {
+  function valve(up) {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
-    const o = c.createOscillator();
-    const f = c.createBiquadFilter();
-    const g = c.createGain();
-    o.type = "square";
-    o.frequency.setValueAtTime(on ? 190 : 155, t);
-    o.frequency.exponentialRampToValueAtTime(on ? 310 : 75, t + 0.045);
-    f.type = "lowpass"; f.frequency.value = 850;
-    g.gain.setValueAtTime(0.065, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-    o.connect(f); f.connect(g); g.connect(c.destination);
-    o.start(t); o.stop(t + 0.06);
-  }
-
-  function dynamo() {
-    const c = ensure();
-    if (!c) return;
-    const t = c.currentTime;
-    const o = c.createOscillator();
-    const f = c.createBiquadFilter();
-    const g = c.createGain();
+    const o = c.createOscillator(), g = c.createGain();
     o.type = "sawtooth";
-    o.frequency.setValueAtTime(86, t);
-    o.frequency.exponentialRampToValueAtTime(162, t + 0.12);
-    f.type = "lowpass"; f.frequency.value = 480;
+    o.frequency.setValueAtTime(up ? 220 : 190, t);
+    o.frequency.exponentialRampToValueAtTime(up ? 390 : 105, t + 0.055);
+    const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 950;
     g.gain.setValueAtTime(0.06, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
     o.connect(f); f.connect(g); g.connect(c.destination);
-    o.start(t); o.stop(t + 0.15);
+    o.start(t); o.stop(t + 0.07);
   }
 
-  function laser() {
+  // Heavy rock-drilling rumble + metallic bite
+  function drill() {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
-    const o = c.createOscillator();
-    const g = c.createGain();
+    const dur = 0.55;
+    // Low sawtooth mechanical rumble
+    const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
     o.type = "sawtooth";
-    o.frequency.setValueAtTime(980, t);
-    o.frequency.exponentialRampToValueAtTime(210, t + 0.18);
-    g.gain.setValueAtTime(0.07, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-    o.connect(g); g.connect(c.destination);
-    o.start(t); o.stop(t + 0.21);
+    o.frequency.setValueAtTime(58, t);
+    o.frequency.linearRampToValueAtTime(84, t + 0.2);
+    o.frequency.linearRampToValueAtTime(48, t + dur);
+    f.type = "lowpass"; f.frequency.value = 340;
+    g.gain.setValueAtTime(0.11, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(f); f.connect(g); g.connect(c.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+
+    // Filtered white-noise steam/grit burst
+    const bufSize = Math.floor(c.sampleRate * dur);
+    const buf = c.createBuffer(1, bufSize, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * 0.5;
+    const noise = c.createBufferSource();
+    noise.buffer = buf;
+    const nf = c.createBiquadFilter(); nf.type = "bandpass"; nf.frequency.value = 720; nf.Q.value = 1.2;
+    const ng = c.createGain();
+    ng.gain.setValueAtTime(0.065, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    noise.connect(nf); nf.connect(ng); ng.connect(c.destination);
+    noise.start(t);
   }
 
-  function ping() {
+  function hiss() {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
-    const o = c.createOscillator();
+    const dur = 0.28;
+    const bufSize = Math.floor(c.sampleRate * dur);
+    const buf = c.createBuffer(1, bufSize, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = "highpass"; f.frequency.value = 2100;
     const g = c.createGain();
+    g.gain.setValueAtTime(0.055, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    src.start(t);
+  }
+
+  function thud() {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator(), g = c.createGain();
     o.type = "sine";
-    o.frequency.setValueAtTime(1140, t);
-    o.frequency.exponentialRampToValueAtTime(820, t + 0.24);
-    g.gain.setValueAtTime(0.05, t);
-    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.28);
+    o.frequency.setValueAtTime(115, t);
+    o.frequency.exponentialRampToValueAtTime(34, t + 0.22);
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
     o.connect(g); g.connect(c.destination);
-    o.start(t); o.stop(t + 0.3);
+    o.start(t); o.stop(t + 0.26);
   }
 
   function chime() {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
-    [392.0, 493.88, 587.33].forEach((freq, i) => {
-      const o = c.createOscillator();
-      const g = c.createGain();
-      o.type = "sine";
+    [329.63, 440.0, 523.25].forEach((freq, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = "triangle";
       o.frequency.setValueAtTime(freq, t + i * 0.08);
       g.gain.setValueAtTime(0.001, t + i * 0.08);
       g.gain.linearRampToValueAtTime(0.06, t + i * 0.08 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.08 + 0.4);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.08 + 0.36);
       o.connect(g); g.connect(c.destination);
-      o.start(t + i * 0.08); o.stop(t + i * 0.08 + 0.43);
-    });
-  }
-
-  function alertBeep() {
-    const c = ensure();
-    if (!c) return;
-    const t = c.currentTime;
-    [0, 0.18].forEach((off) => {
-      const o = c.createOscillator();
-      const g = c.createGain();
-      o.type = "triangle";
-      o.frequency.setValueAtTime(510, t + off);
-      g.gain.setValueAtTime(0.055, t + off);
-      g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.12);
-      o.connect(g); g.connect(c.destination);
-      o.start(t + off); o.stop(t + off + 0.13);
+      o.start(t + i * 0.08); o.stop(t + i * 0.08 + 0.4);
     });
   }
 
   return {
     isEnabled: () => enabled,
     toggle() { enabled = !enabled; if (enabled) click(); return enabled; },
-    click, breaker, dynamo, laser, ping, chime, alertBeep
+    click, valve, drill, hiss, thud, chime
   };
 })();
