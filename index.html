@@ -3,113 +3,158 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#090c0f" />
+  <meta name="theme-color" content="#080b0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>STRATE ZÉRO</title>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json?v=sz3" />
+  <link rel="stylesheet" href="style.css?v=sz3" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 100% FULLSCREEN INTERACTIVE 2D WORLD CANVAS -->
+    <!-- 100% FULLSCREEN INTERACTIVE 2D CANVAS (Hangar Polaire / Coupe Géologique / Forage 2D) -->
     <canvas id="world-canvas" class="world-canvas"></canvas>
 
     <!-- ================================================================
-         SCREEN 1: BASE DE SURFACE (Meta-Progression, Chassis, Ascension)
+         OVERLAY 1: HANGAR POLAIRE (Diegetic Menu HUD over Live Hangar Canvas)
          ================================================================ -->
-    <section id="screen-base" class="overlay-screen">
-      <div class="base-header">
-        <div class="base-kicker">EXPÉDITION POLAIRE · ROGUELITE TACTIQUE</div>
-        <h1 class="base-title">STRATE ZÉRO</h1>
-        <div class="base-meta-row">
-          <span class="meta-pill amber" id="base-cores">◆ 0 CAROTTES</span>
-          <span class="meta-pill" id="base-record">RECORD : 0 m</span>
-          <span class="meta-pill green" id="base-wins">0 VICTOIRE</span>
-          <button class="icon-btn" id="btn-base-sys" title="Système">⚙</button>
+    <header id="hud-hangar-top" class="hangar-top">
+      <div class="hangar-brand-row">
+        <div>
+          <div class="rivet-kicker">BASE POLAIRE · PUITS 00</div>
+          <h1 class="hangar-title">STRATE ZÉRO</h1>
+        </div>
+        <div class="hud-right-btns">
+          <button class="steel-btn icon" id="btn-base-help" aria-label="Guide">?</button>
+          <button class="steel-btn icon" id="btn-base-sound" aria-label="Son">♪</button>
+          <button class="steel-btn icon" id="btn-base-sys" aria-label="Système">⚙</button>
+        </div>
+      </div>
+      <div class="hangar-metrics">
+        <span class="gauge-chip amber" id="base-cores">◆ 0 CAROTTES</span>
+        <span class="gauge-chip" id="base-record">RECORD 0 m</span>
+        <span class="gauge-chip green" id="base-wins">0 VICTOIRE</span>
+      </div>
+    </header>
+
+    <footer id="hud-hangar-bottom" class="hangar-bottom">
+      <div id="base-resume-box" class="resume-plate hidden">
+        <div class="resume-plate-info">
+          <strong id="resume-title">EXPÉDITION EN COURS</strong>
+          <span id="resume-sub">Strate I · 0 m</span>
+        </div>
+        <div style="display:flex;gap:5px;">
+          <button class="plate-btn green sm" id="btn-resume-run">REPRENDRE</button>
+          <button class="plate-btn red sm" id="btn-abandon-run" title="Abandonner">✕</button>
         </div>
       </div>
 
-      <div class="base-scroll">
-        <!-- Resume Active Run Banner -->
-        <div id="base-resume-box" class="resume-banner hidden">
-          <div>
-            <strong id="resume-title">DESCENTE EN COURS</strong>
-            <div class="sub-txt" id="resume-sub">Strate I · 120 m</div>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <button class="sz-btn green" id="btn-resume-run">REPRENDRE</button>
-            <button class="sz-btn red sm" id="btn-abandon-run">✕</button>
-          </div>
+      <div class="chassis-plaque" id="chassis-plaque">
+        <div class="plaque-head">
+          <span class="plaque-name" id="plaque-name">L'ENCLUME</span>
+          <span class="plaque-tag" id="plaque-tag">BLINDAGE &amp; RÉPARATION</span>
         </div>
-
-        <!-- Chassis Selector -->
-        <div class="section-lbl">CHÂSSIS DE FOREUSE</div>
-        <div class="chassis-list" id="base-chassis-list"></div>
-
-        <!-- Ascension / Pressure Tier -->
-        <div class="section-lbl">PRESSION GÉOLOGIQUE (DIFFICULTÉ)</div>
-        <div class="ascension-bar" id="base-ascension-bar"></div>
-
-        <!-- Permanent Surface Base Upgrades -->
-        <div class="section-lbl">BASE DE SURFACE (AMÉLIORATIONS PERMANENTES)</div>
-        <div class="meta-grid" id="base-upgrades-grid"></div>
+        <div class="plaque-desc" id="plaque-desc"></div>
+        <div class="plaque-specs" id="plaque-specs"></div>
       </div>
 
-      <div class="base-footer">
-        <button class="sz-btn primary-launch" id="btn-start-run">LANCER LA DESCENTE</button>
+      <div class="hangar-dock">
+        <button class="plate-btn steel hangar-side" id="btn-hangar-pressure">
+          <span class="hs-lbl">PRESSION</span>
+          <strong class="hs-val amber" id="val-hangar-p">P1</strong>
+        </button>
+        <button class="plate-btn launch-lever" id="btn-start-run">
+          <span class="lever-main" id="launch-main">OUVRIR LE PUITS</span>
+          <span class="lever-sub" id="launch-sub">DESCENDRE EN STRATE I</span>
+        </button>
+        <button class="plate-btn steel hangar-side" id="btn-hangar-bench">
+          <span class="hs-lbl">ÉTABLI</span>
+          <strong class="hs-val green" id="val-hangar-bench">PLANS</strong>
+          <span class="bench-dot hidden" id="bench-dot"></span>
+        </button>
       </div>
-    </section>
+    </footer>
 
     <!-- ================================================================
-         SCREEN 2: DRILLING HUD OVERLAY (100% Portrait, Zero Scroll)
+         OVERLAY 2: COUPE GÉOLOGIQUE (Diegetic Map HUD over Carved Tunnels Canvas)
+         ================================================================ -->
+    <header id="hud-map-top" class="map-hud-top hidden">
+      <div class="hud-r1">
+        <div class="hud-left-meta">
+          <span class="stratum-plate" id="map-stratum">STRATE I</span>
+          <span class="depth-readout" id="map-depth">0 m</span>
+          <span class="turn-readout" id="map-asc">P1</span>
+        </div>
+        <div class="hud-right-btns">
+          <button class="steel-btn" id="btn-map-rig">RIG</button>
+          <button class="steel-btn" id="btn-map-relics">◈<span id="map-relic-count">0</span></button>
+          <button class="steel-btn icon" id="btn-map-help">?</button>
+          <button class="steel-btn icon" id="btn-map-sys">⚙</button>
+        </div>
+      </div>
+      <div class="hud-r2" id="map-stats-bar"></div>
+    </header>
+
+    <footer id="hud-map-bottom" class="map-hud-bottom hidden">
+      <div class="map-target-plate" id="map-target-plate">
+        <div class="mtp-info">
+          <strong id="mtp-title">SONDE GÉOLOGIQUE</strong>
+          <span id="mtp-sub">Touchez une cavité éclairée par le sonar pour tracer la descente.</span>
+        </div>
+        <button class="plate-btn green hidden" id="btn-map-enter">DESCENDRE</button>
+      </div>
+    </footer>
+
+    <!-- ================================================================
+         OVERLAY 3: DRILLING HUD (100% Portrait Cutaway, Crystal-Clear Preview)
          ================================================================ -->
     <header id="hud-top" class="hud-top hidden">
       <div class="hud-r1">
         <div class="hud-left-meta">
-          <span class="stratum-tag" id="hud-stratum">STRATE I</span>
-          <span class="depth-tag" id="hud-depth">0 / 120 m</span>
-          <span class="turn-tag" id="hud-turn">T1</span>
+          <span class="stratum-plate" id="hud-stratum">STRATE I</span>
+          <span class="depth-readout" id="hud-depth">0 / 120 m</span>
+          <span class="turn-readout" id="hud-turn">T1</span>
         </div>
         <div class="hud-right-btns">
-          <button class="icon-btn" id="btn-relics" title="Reliques">◈<span id="hud-relic-count">0</span></button>
-          <button class="icon-btn" id="btn-crew-info" title="Équipage">♦<span id="hud-crew-count">4</span></button>
-          <button class="icon-btn" id="btn-sound" title="Audio">♪</button>
-          <button class="icon-btn" id="btn-sys" title="Système">⚙</button>
+          <button class="steel-btn" id="btn-relics" title="Reliques">◈<span id="hud-relic-count">0</span></button>
+          <button class="steel-btn" id="btn-crew-info" title="Équipage">♦<span id="hud-crew-count">4</span></button>
+          <button class="steel-btn icon" id="btn-help" title="Guide des mécaniques">?</button>
+          <button class="steel-btn icon" id="btn-sound" title="Audio">♪</button>
+          <button class="steel-btn icon" id="btn-sys" title="Système">⚙</button>
         </div>
       </div>
 
-      <!-- Resource & Rig Status Chips -->
       <div class="hud-r2">
-        <div class="stat-pill" id="pill-hull">
-          <span class="st-lbl">COQUE</span>
-          <strong class="st-val green" id="val-hull">110/110</strong>
-          <span class="st-arm hidden" id="val-armor">+0</span>
+        <div class="stat-gauge" id="pill-hull" title="Coque actuelle (+Blindage temporaire de ce tour)">
+          <span class="sg-lbl">COQUE</span>
+          <strong class="sg-val green" id="val-hull">105/105</strong>
+          <span class="sg-arm hidden" id="val-armor">+0B</span>
         </div>
-        <div class="stat-pill" id="pill-steam">
-          <span class="st-lbl">VAPEUR</span>
-          <strong class="st-val amber" id="val-steam">4/4</strong>
+        <div class="stat-gauge" id="pill-steam">
+          <span class="sg-lbl">VAP</span>
+          <strong class="sg-val amber" id="val-steam">4/4</strong>
         </div>
-        <div class="stat-pill">
-          <span class="st-lbl">MORAL</span>
-          <strong class="st-val" id="val-morale">75%</strong>
+        <div class="stat-gauge">
+          <span class="sg-lbl">MOR</span>
+          <strong class="sg-val" id="val-morale">70%</strong>
         </div>
-        <div class="stat-pill">
-          <span class="st-lbl">FERRAILLE</span>
-          <strong class="st-val" id="val-scrap">20</strong>
+        <div class="stat-gauge">
+          <span class="sg-lbl">FER</span>
+          <strong class="sg-val" id="val-scrap">20</strong>
         </div>
-        <div class="stat-pill">
-          <span class="st-lbl">◆</span>
-          <strong class="st-val amber" id="val-cores">0</strong>
+        <div class="stat-gauge">
+          <span class="sg-lbl">◆</span>
+          <strong class="sg-val amber" id="val-cores">0</strong>
         </div>
       </div>
 
-      <!-- Telegraphed Sonar Threat Strip (Into the Breach Clarity) -->
-      <div class="threat-strip" id="threat-strip">
+      <!-- Clickable Telegraphed Threat & Turn Forecast Strip -->
+      <div class="threat-plate clickable" id="threat-strip" role="button" tabindex="0">
         <div class="threat-head">
-          <span class="dot red"></span>
+          <span class="led red" id="threat-led"></span>
           <span class="threat-sector" id="threat-sector">SECTEUR</span>
           <span class="threat-preview" id="threat-preview">FORAGE +0 m</span>
+          <span class="threat-more">DÉTAIL ▸</span>
         </div>
         <div class="threat-chips" id="threat-chips"></div>
       </div>
@@ -118,75 +163,50 @@
     <!-- Floating Toast Notifications -->
     <div id="toast-box" class="toast-box"></div>
 
-    <!-- Contextual Selected Deck / Steam / Crew Sheet (Slim, over canvas) -->
+    <!-- Contextual Selected Deck Sheet -->
     <div id="deck-sheet" class="deck-sheet hidden">
       <div class="deck-sheet-head">
         <div class="deck-sheet-title-row">
-          <span class="dot amber" id="ds-dot"></span>
+          <span class="led amber" id="ds-dot"></span>
           <strong id="ds-name">PONT</strong>
-          <span class="mini-badge" id="ds-lv">NIV 1</span>
+          <span class="brass-tag" id="ds-lv">NIV 1</span>
         </div>
-        <button class="icon-btn sm" id="ds-close">✕</button>
+        <button class="steel-btn icon sm" id="ds-close">✕</button>
       </div>
       <div class="deck-sheet-body" id="ds-body"></div>
     </div>
 
-    <!-- Fixed Bottom Tactical Dock (Crew Selector + FORER Lever) -->
+    <!-- Fixed Bottom Tactical Dock (Crew + FORER Lever) -->
     <footer id="hud-bottom" class="hud-bottom hidden">
       <div class="crew-dock" id="crew-dock"></div>
       <div class="action-dock">
-        <button class="sz-btn steel dock-aux" id="btn-vent-all" title="Purger la surchauffe d'un pont">PURGE</button>
-        <button class="sz-btn primary-drill" id="btn-drill">
-          <span class="drill-main">FORER · FIN DU TOUR</span>
-          <span class="drill-sub" id="drill-btn-sub">+30 m · COQUE OK</span>
+        <button class="plate-btn steel dock-aux" id="btn-vent-all">PURGE</button>
+        <button class="plate-btn drill-lever" id="btn-drill">
+          <span class="lever-main">FORER · FIN DU TOUR</span>
+          <span class="lever-sub" id="drill-btn-sub">+30 m · COQUE OK</span>
         </button>
-        <button class="sz-btn steel dock-aux" id="btn-view-map" title="Voir la carte">CARTE</button>
+        <button class="plate-btn steel dock-aux" id="btn-view-map">RIG</button>
       </div>
     </footer>
 
     <!-- ================================================================
-         SCREEN 3: VERTICAL BRANCHING GEOLOGICAL MAP
-         ================================================================ -->
-    <section id="screen-map" class="overlay-screen hidden">
-      <div class="map-top">
-        <div>
-          <div class="base-kicker" id="map-kicker">STRATE I · BANQUISE BASSE</div>
-          <h2 class="map-title" id="map-title">CARTE DE DESCENTE</h2>
-        </div>
-        <div style="display:flex;gap:5px;align-items:center;">
-          <button class="icon-btn" id="btn-map-rig" title="Inspecter & Réorganiser la foreuse">RIG</button>
-          <button class="icon-btn" id="btn-map-relics" title="Reliques">◈<span id="map-relic-count">0</span></button>
-          <button class="icon-btn" id="btn-map-sys" title="Système">⚙</button>
-        </div>
-      </div>
-      <div class="map-stats-bar" id="map-stats-bar"></div>
-      <div class="map-scroll" id="map-scroll">
-        <svg id="map-svg" class="map-svg"></svg>
-        <div id="map-nodes-layer" class="map-nodes-layer"></div>
-      </div>
-      <div class="map-footer" id="map-footer">
-        Sélectionnez un palier accessible ci-dessous pour descendre.
-      </div>
-    </section>
-
-    <!-- ================================================================
-         MODALS (Draft Rewards, Workshop/Reorder, Camp Event, Relics, Rig Inspector, Run Summary)
+         RIVETED STEEL & BLUEPRINT MODALS
          ================================================================ -->
     <div id="modal-backdrop" class="modal-backdrop hidden">
-      <div class="modal-card" id="modal-card">
+      <div class="modal-plate" id="modal-card">
         <div class="modal-head">
-          <strong class="modal-title" id="modal-title">INTERFACE</strong>
-          <button class="icon-btn sm" id="modal-close">✕</button>
+          <strong class="modal-title" id="modal-title">APPAREIL</strong>
+          <button class="steel-btn icon sm" id="modal-close">✕</button>
         </div>
         <div class="modal-body" id="modal-body"></div>
       </div>
     </div>
   </div>
 
-  <script src="audio.js"></script>
-  <script src="data.js"></script>
-  <script src="engine.js"></script>
-  <script src="render.js"></script>
-  <script src="ui.js"></script>
+  <script src="audio.js?v=sz3"></script>
+  <script src="data.js?v=sz3"></script>
+  <script src="engine.js?v=sz3"></script>
+  <script src="render.js?v=sz3"></script>
+  <script src="ui.js?v=sz3"></script>
 </body>
 </html>

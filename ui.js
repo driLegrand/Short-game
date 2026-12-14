@@ -1,6 +1,6 @@
 /* ==========================================================================
-   STRATE ZÉRO — UI Controller, Surface Base, Vertical Branching Map,
-   Direct Cutaway Touch Controls & Roguelite Draft / Workshop / Event Modals
+   STRATE ZÉRO v2 — Diegetic Hangar, Carved Geological Map & Drilling UI
+   Firefox Android VisualViewport Sync + Illustrated Blueprint Modals
    ========================================================================== */
 window.SZ = window.SZ || {};
 
@@ -10,14 +10,30 @@ SZ.UI = (function () {
   const R = SZ.Render;
 
   let screen = "base"; // "base" | "map" | "drill"
+  let previewChassisIdx = 0;
+  let selectedMapNodeId = null;
   let selectedDeckIdx = null;
   let selectedCrewUid = null;
+  let launching = false;
   let lastFrame = 0;
 
   const $ = (id) => document.getElementById(id);
 
   // ========================================================================
-  // TOASTS & MODAL HELPERS
+  // VIEWPORT HEIGHT LOCK (Fixes Firefox Android dynamic toolbar cutoff)
+  // ========================================================================
+  function syncViewportHeight() {
+    const app = $("app");
+    if (!app) return;
+    const vv = window.visualViewport;
+    const h = vv ? Math.min(window.innerHeight || vv.height, vv.height) : window.innerHeight;
+    if (h && h > 200) {
+      app.style.height = Math.round(h) + "px";
+    }
+  }
+
+  // ========================================================================
+  // TOASTS & RIVETED MODAL HELPERS
   // ========================================================================
   function showToast(text, cls = "") {
     const box = $("toast-box");
@@ -52,201 +68,226 @@ SZ.UI = (function () {
     screen = next;
     selectedDeckIdx = null;
     selectedCrewUid = null;
+    selectedMapNodeId = null;
     closeDeckSheet();
 
-    $("screen-base").classList.toggle("hidden", next !== "base");
-    $("screen-map").classList.toggle("hidden", next !== "map");
+    $("hud-hangar-top").classList.toggle("hidden", next !== "base");
+    $("hud-hangar-bottom").classList.toggle("hidden", next !== "base");
+    $("hud-map-top").classList.toggle("hidden", next !== "map");
+    $("hud-map-bottom").classList.toggle("hidden", next !== "map");
     $("hud-top").classList.toggle("hidden", next !== "drill");
     $("hud-bottom").classList.toggle("hidden", next !== "drill");
 
-    if (next === "base") renderBaseScreen();
-    else if (next === "map") renderMapScreen();
+    if (next === "base") renderHangarHUD();
+    else if (next === "map") renderMapHUD();
     else if (next === "drill") renderDrillHUD();
   }
 
   // ========================================================================
-  // SCREEN 1: BASE DE SURFACE
+  // SCREEN 1: HANGAR POLAIRE HUD
   // ========================================================================
-  function renderBaseScreen() {
+  function currentPreviewChassis() {
+    return D.CHASSIS[previewChassisIdx] || D.CHASSIS[0];
+  }
+
+  function stepChassis(delta) {
+    previewChassisIdx = (previewChassisIdx + delta + D.CHASSIS.length) % D.CHASSIS.length;
+    const ch = currentPreviewChassis();
+    const m = E.getMeta();
+    if (m.unlockedChassis[ch.id]) {
+      E.selectChassis(ch.id);
+    } else {
+      SZ.Audio.click(0.95);
+    }
+    renderHangarHUD();
+  }
+
+  function cyclePressure() {
+    const m = E.getMeta();
+    if (m.maxAscension <= 1) {
+      showToast("Vainquez la Strate IV pour débloquer Pression P2–P5.", "");
+      SZ.Audio.click(0.85);
+      return;
+    }
+    const next = (m.selectedAscension % m.maxAscension) + 1;
+    E.selectAscension(next);
+    const aDef = D.ASCENSIONS[next - 1];
+    showToast(`Pression ${aDef.name} : ${aDef.desc}`, "green");
+    renderHangarHUD();
+  }
+
+  function renderHangarHUD() {
     const m = E.getMeta();
     const activeRun = E.getRun();
+    const ch = currentPreviewChassis();
+    const unlocked = !!m.unlockedChassis[ch.id];
 
     $("base-cores").textContent = `◆ ${m.cores} CAROTTES`;
-    $("base-record").textContent = `RECORD : ${m.bestDepth} m`;
+    $("base-record").textContent = `RECORD ${m.bestDepth} m`;
     $("base-wins").textContent = `${m.wins} VICTOIRE${m.wins > 1 ? "S" : ""}`;
+    $("btn-base-sound").classList.toggle("on", SZ.Audio.isEnabled());
 
-    // Resume banner if an active run exists
+    // Resume plate if an expedition is active
     const canResume = activeRun && activeRun.status !== "victory" && activeRun.status !== "defeat";
     $("base-resume-box").classList.toggle("hidden", !canResume);
     if (canResume) {
-      const ch = D.CHASSIS.find((c) => c.id === activeRun.chassisId) || D.CHASSIS[0];
-      $("resume-title").textContent = `${ch.name} · P${activeRun.ascension}`;
+      const rCh = D.CHASSIS.find((c) => c.id === activeRun.chassisId) || D.CHASSIS[0];
+      $("resume-title").textContent = `${rCh.name} · P${activeRun.ascension}`;
       $("resume-sub").textContent = `Strate ${activeRun.stratum} · ${Math.round(activeRun.totalDepth)} m · Coque ${activeRun.hull}/${activeRun.maxHull}`;
     }
 
-    // Chassis selector
-    $("base-chassis-list").innerHTML = D.CHASSIS.map((ch) => {
-      const unlocked = !!m.unlockedChassis[ch.id];
-      const sel = m.selectedChassis === ch.id;
-      const canBuy = !unlocked && m.cores >= ch.unlockCost;
-      return `
-        <div class="chassis-card ${sel ? "selected" : ""} ${unlocked ? "" : "locked"}" data-ch="${ch.id}">
-          <div class="chassis-top">
-            <span class="chassis-name">${ch.name}</span>
-            ${unlocked
-              ? `<span class="mini-tag ${sel ? "amber" : ""}">${sel ? "SÉLECTIONNÉ" : ch.tag}</span>`
-              : `<button class="sz-btn sm" data-unlock-ch="${ch.id}" ${canBuy ? "" : "disabled"}>DÉBLOQUER (${ch.unlockCost} ◆)</button>`}
-          </div>
-          <div class="chassis-desc">${ch.desc}</div>
-          <div class="chassis-tags">
-            <span class="mini-tag">Coque ${ch.maxHull + E.getMetaLv("meta_hull") * 10}</span>
-            <span class="mini-tag">Vapeur ${ch.baseSteam + E.getMetaLv("meta_steam")}</span>
-            <span class="mini-tag">Seuil ${ch.overheatLimit}°C</span>
-          </div>
-        </div>
-      `;
-    }).join("");
+    // Chassis technical brass plaque
+    $("plaque-name").textContent = ch.name;
+    $("plaque-tag").textContent = unlocked ? ch.tag : `VERROUILLÉ · ${ch.unlockCost} ◆`;
+    $("plaque-desc").textContent = ch.desc;
+    $("plaque-specs").innerHTML = `
+      <span class="spec-stamp">COQUE ${ch.maxHull + E.getMetaLv("meta_hull") * 10}</span>
+      <span class="spec-stamp amber">VAPEUR ${ch.baseSteam + E.getMetaLv("meta_steam")}</span>
+      <span class="spec-stamp">SEUIL ${ch.overheatLimit}°C</span>
+      <span class="spec-stamp">DRAFT ×${ch.draftChoices}</span>
+    `;
 
-    $("base-chassis-list").querySelectorAll("[data-ch]").forEach((el) => {
-      el.onclick = (e) => {
-        if (e.target.closest("[data-unlock-ch]")) return;
-        E.selectChassis(el.dataset.ch);
-      };
+    // Pressure & Workbench buttons
+    $("val-hangar-p").textContent = `P${m.selectedAscension}/${m.maxAscension}`;
+    const canBuyAny = D.META_UPGRADES.some((u) => {
+      const lv = E.getMetaLv(u.id);
+      return lv < u.maxLv && m.cores >= u.baseCost + lv * u.stepCost;
     });
-    $("base-chassis-list").querySelectorAll("[data-unlock-ch]").forEach((btn) => {
-      btn.onclick = (e) => { e.stopPropagation(); E.unlockChassis(btn.dataset.unlockCh); };
-    });
+    $("bench-dot").classList.toggle("hidden", !canBuyAny);
 
-    // Ascension bar
-    $("base-ascension-bar").innerHTML = D.ASCENSIONS.map((a) => {
-      const open = a.lv <= m.maxAscension;
-      const active = m.selectedAscension === a.lv;
-      return `<button class="asc-btn ${active ? "active" : ""}" data-asc="${a.lv}" ${open ? "" : "disabled"} title="${a.desc}">${a.name}${open ? "" : " 🔒"}</button>`;
-    }).join("");
-    $("base-ascension-bar").querySelectorAll("[data-asc]").forEach((btn) => {
-      btn.onclick = () => E.selectAscension(parseInt(btn.dataset.asc, 10));
-    });
+    // Main launch lever (switches to Unlock if viewing locked chassis!)
+    const launchBtn = $("btn-start-run");
+    if (!unlocked) {
+      const canBuy = m.cores >= ch.unlockCost;
+      launchBtn.disabled = !canBuy;
+      $("launch-main").textContent = `DÉBLOQUER ${ch.name}`;
+      $("launch-sub").textContent = canBuy ? `COÛT : ${ch.unlockCost} ◆ CAROTTES` : `IL FAUT ${ch.unlockCost} ◆ (${m.cores} DISPO)`;
+    } else {
+      launchBtn.disabled = launching;
+      $("launch-main").textContent = "OUVRIR LE PUITS";
+      $("launch-sub").textContent = `${ch.name} · PRESSION P${m.selectedAscension}`;
+    }
+  }
 
-    // Meta upgrades grid
-    $("base-upgrades-grid").innerHTML = D.META_UPGRADES.map((u) => {
+  function triggerLaunchOrUnlock() {
+    if (launching) return;
+    const m = E.getMeta();
+    const ch = currentPreviewChassis();
+    if (!m.unlockedChassis[ch.id]) {
+      if (E.unlockChassis(ch.id)) {
+        showToast(`${ch.name} débloqué dans le hangar !`, "green");
+        renderHangarHUD();
+      }
+      return;
+    }
+    E.selectChassis(ch.id);
+    launching = true;
+    SZ.Audio.drill();
+    R.triggerFX({ type: "hangarLaunch" });
+    setTimeout(() => {
+      launching = false;
+      E.startNewRun();
+    }, 440);
+  }
+
+  function openWorkbenchModal() {
+    const m = E.getMeta();
+    const cards = D.META_UPGRADES.map((u) => {
       const lv = E.getMetaLv(u.id);
       const maxed = lv >= u.maxLv;
       const cost = u.baseCost + lv * u.stepCost;
-      const canBuy = !maxed && m.cores >= cost;
+      const ok = !maxed && m.cores >= cost;
+      let pips = "";
+      for (let i = 0; i < u.maxLv; i++) pips += `<span class="bench-pip ${i < lv ? "lit" : ""}"></span>`;
       return `
-        <div class="meta-card ${maxed ? "maxed" : ""}">
-          <strong>${u.name} (${lv}/${u.maxLv})</strong>
+        <div class="bench-plate ${maxed ? "maxed" : ""}">
+          <strong>${u.name}</strong>
+          <div class="bench-pips">${pips}</div>
           <span>${u.desc}</span>
-          <button class="sz-btn sm ${maxed ? "green" : ""}" data-meta="${u.id}" ${canBuy ? "" : "disabled"}>
-            ${maxed ? "MAX" : `ACHETER (${cost} ◆)`}
+          <button class="plate-btn sm ${maxed ? "green" : ""}" data-meta="${u.id}" ${ok ? "" : "disabled"}>
+            ${maxed ? "ACQUIS" : `${cost} ◆`}
           </button>
         </div>
       `;
     }).join("");
-    $("base-upgrades-grid").querySelectorAll("[data-meta]").forEach((btn) => {
-      btn.onclick = () => E.buyMetaUpgrade(btn.dataset.meta);
+
+    const ascBtns = D.ASCENSIONS.map((a) => {
+      const open = a.lv <= m.maxAscension;
+      const act = m.selectedAscension === a.lv;
+      return `<button class="plate-btn sm ${act ? "" : "steel"}" data-asc="${a.lv}" ${open ? "" : "disabled"}>${a.name}</button>`;
+    }).join("");
+    const curAsc = D.ASCENSIONS[(m.selectedAscension || 1) - 1];
+
+    openModal(`ÉTABLI POLAIRE · ${m.cores} ◆ CAROTTES`, `
+      <div class="section-bar">PRESSION GÉOLOGIQUE</div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;">${ascBtns}</div>
+      <div class="bp-desc" style="margin-top:-2px;">${curAsc.desc}</div>
+      <div class="section-bar" style="margin-top:4px;">PLANS PERMANENTS DE LA BASE</div>
+      <div class="bench-grid">${cards}</div>
+    `);
+
+    $("modal-body").querySelectorAll("[data-meta]").forEach((btn) => {
+      btn.onclick = () => { E.buyMetaUpgrade(btn.dataset.meta); openWorkbenchModal(); renderHangarHUD(); };
+    });
+    $("modal-body").querySelectorAll("[data-asc]").forEach((btn) => {
+      btn.onclick = () => { E.selectAscension(parseInt(btn.dataset.asc, 10)); openWorkbenchModal(); renderHangarHUD(); };
     });
   }
 
   // ========================================================================
-  // SCREEN 2: VERTICAL BRANCHING MAP
+  // SCREEN 2: COUPE GÉOLOGIQUE MAP HUD
   // ========================================================================
-  function renderMapScreen() {
+  const NODE_INFO = {
+    drill:    { title: "GALERIE DE FORAGE", sub: "Strate standard · +26 Ferraille, +4 Carottes & Draft." },
+    rich:     { title: "FILON MINÉRAL RICHE", sub: "Roche plus dense · +42 Ferraille, +7 Carottes & Draft." },
+    hazard:   { title: "FAILLE SISMIQUE", sub: "Double menace · Relique garantie en fin de secteur !" },
+    workshop: { title: "ATELIER SOUTERRAIN", sub: "Réorganisez vos étages gratuitement, réparez ou spécialisez Niv.2." },
+    camp:     { title: "CAMP D'EXPÉDITION", sub: "Rencontre ou abri souterrain avec choix tactique." },
+    boss:     { title: "VERROU DE STRATE", sub: "Boss géologique multi-phases · Relique + passage strate suivante." }
+  };
+
+  function renderMapHUD() {
     const run = E.getRun();
     if (!run) return setScreen("base");
     const st = E.getStratum();
 
-    $("map-kicker").textContent = `${st.name} · PRESSION P${run.ascension}`;
-    $("map-title").textContent = `CARTE DE DESCENTE (${Math.round(run.totalDepth)} m)`;
+    $("map-stratum").textContent = st.short;
+    $("map-depth").textContent = `${Math.round(run.totalDepth)} m`;
+    $("map-asc").textContent = `P${run.ascension}`;
     $("map-relic-count").textContent = run.relics.length;
 
     $("map-stats-bar").innerHTML = `
-      <span class="green">COQUE ${run.hull}/${run.maxHull}</span>
-      <span class="amber">FER ${run.scrap}</span>
-      <span class="amber">◆ ${run.coresEarned}</span>
-      <span>MORAL ${run.morale}%</span>
-      <span>ÉQUIP. ${run.crew.length}/6</span>
+      <div class="stat-gauge"><span class="sg-lbl">COQUE</span><strong class="sg-val ${run.hull < run.maxHull * 0.4 ? "red" : "green"}">${run.hull}/${run.maxHull}</strong></div>
+      <div class="stat-gauge"><span class="sg-lbl">FER</span><strong class="sg-val">${run.scrap}</strong></div>
+      <div class="stat-gauge"><span class="sg-lbl">◆</span><strong class="sg-val amber">${run.coresEarned}</strong></div>
+      <div class="stat-gauge"><span class="sg-lbl">MOR</span><strong class="sg-val">${run.morale}%</strong></div>
+      <div class="stat-gauge"><span class="sg-lbl">ÉQ</span><strong class="sg-val">${run.crew.length}/6</strong></div>
     `;
 
-    const layer = $("map-nodes-layer");
-    const svg = $("map-svg");
-    const rows = run.map.rows;
-    const rowH = 88;
-    const totalH = rows.length * rowH + 50;
-    layer.style.height = totalH + "px";
-    svg.setAttribute("viewBox", `0 0 360 ${totalH}`);
-    svg.style.height = totalH + "px";
+    const selNode = selectedMapNodeId ? E.findMapNode(selectedMapNodeId) : null;
+    const isAvail = selNode && run.map.availableIds.includes(selNode.id);
+    const enterBtn = $("btn-map-enter");
 
-    const typeMeta = {
-      drill:    { ico: "⛏", lbl: "FORAGE", sub: "Standard" },
-      rich:     { ico: "◆", lbl: "VEINE RICHE", sub: "+Fer & Carottes" },
-      hazard:   { ico: "⚠", lbl: "FAILLE", sub: "Relique garantie" },
-      workshop: { ico: "⚙", lbl: "ATELIER", sub: "Plans & Ordre" },
-      camp:     { ico: "⛺", lbl: "CAMP", sub: "Événement" },
-      boss:     { ico: "☠", lbl: st.boss.name, sub: `BOSS · ${st.boss.depth} m` }
-    };
+    if (selNode) {
+      const ni = NODE_INFO[selNode.type] || NODE_INFO.drill;
+      $("mtp-title").textContent = selNode.type === "boss" ? `BOSS · ${st.boss.name}` : ni.title;
+      $("mtp-sub").textContent = selNode.type === "boss" ? `${st.boss.desc} (${st.boss.depth} m)` : ni.sub;
+      enterBtn.classList.toggle("hidden", !isAvail);
+      enterBtn.textContent = selNode.type === "workshop" ? "ENTRENIR" : selNode.type === "camp" ? "EXPLORER" : "DESCENDRE";
+    } else {
+      $("mtp-title").textContent = st.name;
+      $("mtp-sub").textContent = "Touchez une cavité éclairée en ambre pour inspecter ou descendre.";
+      enterBtn.classList.add("hidden");
+    }
 
-    const coords = {};
-    let nodesHtml = "";
-
-    rows.forEach((row, rIdx) => {
-      const y = 42 + rIdx * rowH;
-      row.forEach((n, cIdx) => {
-        const xPct = row.length === 1 ? 50 : row.length === 2 ? (cIdx === 0 ? 28 : 72) : (cIdx === 0 ? 18 : cIdx === 1 ? 50 : 82);
-        coords[n.id] = { x: (xPct / 100) * 360, y };
-
-        const avail = run.map.availableIds.includes(n.id);
-        const isCur = run.map.currentNodeId === n.id;
-        const tm = typeMeta[n.type] || typeMeta.drill;
-        const cls = [
-          "map-node-btn",
-          n.type === "boss" ? "boss" : "",
-          avail ? "avail" : "",
-          n.visited ? "visited" : "",
-          isCur ? "current" : ""
-        ].join(" ");
-
-        nodesHtml += `
-          <button class="${cls}" style="left:${xPct}%;top:${y}px;" data-node="${n.id}" ${avail ? "" : "disabled"}>
-            <span class="node-ico">${tm.ico}</span>
-            <span>${tm.lbl}</span>
-            <span class="node-sub">${tm.sub}</span>
-          </button>
-        `;
-      });
-    });
-
-    // Draw SVG connecting tunnels
-    let linesHtml = "";
-    rows.forEach((row) => {
-      row.forEach((n) => {
-        const p1 = coords[n.id];
-        n.next.forEach((nid) => {
-          const p2 = coords[nid];
-          if (!p1 || !p2) return;
-          const isActiveEdge = (run.map.currentNodeId === n.id && run.map.availableIds.includes(nid));
-          const stroke = isActiveEdge ? "#f0b354" : n.visited ? "#3b5944" : "#2c3842";
-          const sw = isActiveEdge ? 2.8 : 1.6;
-          linesHtml += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${stroke}" stroke-width="${sw}" stroke-dasharray="${isActiveEdge ? "" : "5 4"}" />`;
-        });
-      });
-    });
-
-    svg.innerHTML = linesHtml;
-    layer.innerHTML = nodesHtml;
-
-    layer.querySelectorAll("[data-node]").forEach((btn) => {
-      btn.onclick = () => E.enterMapNode(btn.dataset.node);
-    });
-
-    // Resume any pending modal (draft/workshop/event) cleanly
-    if (run.pendingDraft) openDraftModal(run.pendingDraft);
-    else if (run.pendingShop) openWorkshopModal(run.pendingShop);
-    else if (run.pendingEvent) openEventModal(run.pendingEvent);
+    // Reopen pending draft / shop / event modals cleanly if resuming
+    if (run.pendingDraft && $("modal-backdrop").classList.contains("hidden")) openDraftModal(run.pendingDraft);
+    else if (run.pendingShop && $("modal-backdrop").classList.contains("hidden")) openWorkshopModal(run.pendingShop);
+    else if (run.pendingEvent && $("modal-backdrop").classList.contains("hidden")) openEventModal(run.pendingEvent);
   }
 
   // ========================================================================
-  // SCREEN 3: DRILLING HUD & CREW DOCK
+  // SCREEN 3: DRILLING HUD
   // ========================================================================
   function renderDrillHUD() {
     const run = E.getRun();
@@ -261,45 +302,42 @@ SZ.UI = (function () {
     $("hud-crew-count").textContent = run.crew.length;
     $("btn-sound").classList.toggle("on", SZ.Audio.isEnabled());
 
-    // Hull & Armor preview
     const hEl = $("val-hull");
     hEl.textContent = `${run.hull}/${run.maxHull}`;
-    hEl.className = "st-val " + (run.hull < run.maxHull * 0.35 ? "red" : run.hull < run.maxHull * 0.65 ? "amber" : "green");
+    hEl.className = "sg-val " + (run.hull < run.maxHull * 0.35 ? "red" : run.hull < run.maxHull * 0.65 ? "amber" : "green");
     const armEl = $("val-armor");
     armEl.classList.toggle("hidden", prev.armorGain <= 0);
-    armEl.textContent = `+${prev.armorGain}🛡`;
+    armEl.textContent = `+${prev.armorGain}B`;
 
     $("val-steam").textContent = `${run.steamLeft}/${run.steamMax}`;
     $("val-morale").textContent = `${run.morale}%`;
-    $("val-morale").className = "st-val " + (run.morale >= 75 ? "green" : run.morale <= 30 ? "red" : "");
+    $("val-morale").className = "sg-val " + (run.morale >= 75 ? "green" : run.morale <= 30 ? "red" : "");
     $("val-scrap").textContent = run.scrap;
     $("val-cores").textContent = run.coresEarned;
 
-    // Telegraphed Threat Strip
     $("threat-sector").textContent = run.sector.name;
     $("threat-preview").textContent = `FORAGE +${prev.drillGain} m${prev.nextTurnSteam > 0 ? ` · +${prev.nextTurnSteam} Vap.` : ""}`;
 
+    $("threat-led").className = "led " + (prev.netHullDmg > 0 || prev.overheatDmg > 0 ? "red" : prev.mitigatedCount > 0 ? "green" : "amber");
     $("threat-chips").innerHTML = run.sector.threats.map((th, idx) => {
       const out = prev.threatOutcomes[idx];
       const mit = out && out.mitigatedPct >= 95;
-      const cls = mit ? "mitigated" : th.kind === "ice" || th.kind === "water" ? "ice" : th.kind === "heat" ? "heat" : "";
+      const cls = mit ? "mitigated" : th.kind === "ice" || th.kind === "water" ? "ice" : th.kind === "heat" ? "heat" : th.kind === "hard" ? "hard" : "";
       const mitTxt = out && out.mitigatedPct > 0 && !mit ? ` (-${out.mitigatedPct}%)` : "";
-      return `<span class="t-chip ${cls}">${th.name} : ${th.desc}${mitTxt}</span>`;
+      const hardTxt = (th.hardRock && !mit) ? (out.hardCountered ? " [ROCHE CONTRÉE ✓]" : " [-35% FORAGE !]") : "";
+      return `<span class="t-chip ${cls}">${th.name} : ${th.desc}${mitTxt}${hardTxt}</span>`;
     }).join("");
 
-    // Bottom FORER button exact outcome preview!
     const hullTxt = prev.netHullDmg > 0
       ? `-${prev.netHullDmg} COQUE !`
       : prev.hullHeal > 0 ? `+${prev.hullHeal} COQUE` : "COQUE INTACTE";
     $("drill-btn-sub").textContent = `+${prev.drillGain} m · ${hullTxt}${prev.overheatDmg > 0 ? " (SURCHAUFFE !)" : ""}`;
     $("drill-btn-sub").style.color = prev.netHullDmg > 0 ? "#f8b4aa" : "#c8eed0";
 
-    // Purge button highlights if any deck is hot
     const hotDeckIdx = run.decks.findIndex((d) => d.temp >= 55);
     $("btn-vent-all").disabled = run.ventedThisTurn || hotDeckIdx === -1;
     $("btn-vent-all").classList.toggle("red", !run.ventedThisTurn && run.decks.some((d) => d.temp >= E.getOverheatLimit() - 10));
 
-    // Bottom Crew Dock (Tap specialist -> Tap any deck to move!)
     $("crew-dock").innerHTML = run.crew.map((c) => {
       const rDef = D.ROLES[c.role];
       const dkName = D.DECKS[run.decks[c.deckIdx].id].short;
@@ -307,9 +345,7 @@ SZ.UI = (function () {
       const fatCls = c.fatigue >= 80 ? "crit" : c.fatigue >= 50 ? "warn" : "";
       return `
         <button class="crew-chip ${sel ? "selected" : ""} ${c.fatigue >= 80 ? "tired" : ""}" data-crew="${c.uid}">
-          <div class="crew-chip-top">
-            <span>${rDef.short}${c.rank >= 2 ? "★" : ""}</span>
-          </div>
+          <div class="crew-chip-top">${rDef.short}${c.rank >= 2 ? "★" : ""}${c.restedBoost > 0 ? " <span class='green'>+25%</span>" : ""}</div>
           <div class="crew-chip-deck">P${c.deckIdx + 1}·${dkName}</div>
           <div class="fat-track"><div class="fat-fill ${fatCls}" style="width:${Math.max(8, 100 - c.fatigue)}%"></div></div>
         </button>
@@ -328,9 +364,6 @@ SZ.UI = (function () {
     if (selectedDeckIdx !== null) renderDeckSheet(selectedDeckIdx);
   }
 
-  // ========================================================================
-  // CONTEXTUAL DECK INSPECTOR SHEET
-  // ========================================================================
   function openDeckSheet(idx) {
     selectedDeckIdx = idx;
     renderDeckSheet(idx);
@@ -350,32 +383,35 @@ SZ.UI = (function () {
     const brDef = dk.lv === 2 ? (dk.branch === "A" ? def.branchA : def.branchB) : null;
     const limit = E.getOverheatLimit();
 
-    $("ds-dot").className = "dot " + (dk.temp >= limit ? "red" : dk.water >= 2 ? "ice" : dk.steam > 0 ? "green" : "amber");
+    $("ds-dot").className = "led " + (dk.temp >= limit ? "red" : dk.water >= 2 ? "ice" : dk.steam > 0 ? "green" : "amber");
     $("ds-name").textContent = `PONT ${idx + 1} · ${def.name.toUpperCase()}`;
     $("ds-lv").textContent = dk.lv === 2 ? `NIV 2 (${dk.branch})` : "NIV 1";
 
     let pipsHtml = "";
-    for (let p = 0; p < def.maxSteam; p++) {
-      pipsHtml += `<span class="s-pip ${p < dk.steam ? "lit" : ""}"></span>`;
-    }
-
+    for (let p = 0; p < def.maxSteam; p++) pipsHtml += `<span class="s-pip ${p < dk.steam ? "lit" : ""}"></span>`;
     const canVent = !run.ventedThisTurn && dk.temp >= 45;
+
+    const prev = E.simulateTurn(false);
+    const rep = prev && prev.deckReports ? prev.deckReports[idx] : null;
+    const liveStr = rep && rep.chips.length ? rep.chips.join(" · ") : "Aucune action active (ajoutez de la Vapeur ou un spécialiste)";
     $("ds-body").innerHTML = `
-      <div class="sub-txt" style="color:var(--cream);margin:0;">${brDef ? `<strong>${brDef.name} :</strong> ${brDef.desc}` : def.desc}</div>
-      <div class="chassis-tags">
-        <span class="mini-tag ${dk.temp >= limit ? "red" : dk.temp < 0 ? "ice" : "amber"}">Temp: ${dk.temp}°C (seuil ${limit}°C)</span>
-        <span class="mini-tag ${dk.water >= 2 ? "ice" : ""}">Eau: ${dk.water}/3</span>
-        <span class="mini-tag">Métier idéal: ${D.ROLES[def.preferredRole].name}</span>
+      <div class="bp-desc" style="color:var(--cream);">${brDef ? `<strong>${brDef.name} :</strong> ${brDef.desc}` : def.desc}</div>
+      ${def.synHint ? `<div class="syn-badge-inline">${def.synHint}</div>` : ""}
+      <div class="bp-syn" style="margin-top:2px;">EFFET CE TOUR : ${liveStr}</div>
+      <div class="plaque-specs">
+        <span class="spec-stamp ${dk.temp >= limit ? "red" : dk.temp < 0 ? "ice" : "amber"}">TEMP ${dk.temp}°C / ${limit}°C</span>
+        <span class="spec-stamp ${dk.water >= 2 ? "ice" : ""}">EAU ${dk.water}/3</span>
+        <span class="spec-stamp">MÉTIER : ${D.ROLES[def.preferredRole].name.toUpperCase()}</span>
       </div>
       <div class="steam-ctrl-row">
-        <span style="font-family:var(--mono);font-size:10.5px;">VAPEUR (${dk.steam}/${def.maxSteam})</span>
+        <span style="font-family:var(--mono);font-size:10px;font-weight:800;">VAPEUR (${dk.steam}/${def.maxSteam})</span>
         <div class="steam-pips">
-          <button class="icon-btn" id="ds-st-m" ${dk.steam > 0 ? "" : "disabled"}>−</button>
+          <button class="steel-btn icon" id="ds-st-m" ${dk.steam > 0 ? "" : "disabled"}>−</button>
           ${pipsHtml}
-          <button class="icon-btn on" id="ds-st-p" ${dk.steam < def.maxSteam && run.steamLeft > 0 ? "" : "disabled"}>+</button>
+          <button class="steel-btn icon on" id="ds-st-p" ${dk.steam < def.maxSteam && run.steamLeft > 0 ? "" : "disabled"}>+</button>
         </div>
       </div>
-      ${canVent ? `<button class="sz-btn ice sm" id="ds-vent">PURGER LA CHALEUR (-35°C${E.hasRelic("live_steam") ? " + +42 m !" : ""})</button>` : ""}
+      ${canVent ? `<button class="plate-btn ice sm" id="ds-vent">PURGER (-35°C${E.hasRelic("live_steam") ? " · +42 m !" : ""})</button>` : ""}
     `;
 
     $("ds-st-m").onclick = () => E.setDeckSteam(idx, -1);
@@ -385,84 +421,130 @@ SZ.UI = (function () {
   }
 
   // ========================================================================
-  // DIRECT CANVAS TAP HANDLER
+  // UNIFIED FULLSCREEN CANVAS TAP ROUTER (Hangar + Map + Drill)
   // ========================================================================
   function handleCanvasTap(e) {
-    if (screen !== "drill") return;
     const rect = $("world-canvas").getBoundingClientRect();
     const hit = R.hitTest(e.clientX - rect.left, e.clientY - rect.top);
-    if (!hit) {
-      selectedCrewUid = null;
-      closeDeckSheet();
-      renderDrillHUD();
+
+    if (screen === "base") {
+      if (!hit) return;
+      if (hit.kind === "hangarPrevRig") stepChassis(-1);
+      else if (hit.kind === "hangarNextRig") stepChassis(+1);
+      else if (hit.kind === "hangarUnlockRig") triggerLaunchOrUnlock();
+      else if (hit.kind === "hangarPressure") cyclePressure();
+      else if (hit.kind === "hangarBench") { SZ.Audio.click(1.05); openWorkbenchModal(); }
       return;
     }
 
-    if (hit.kind === "steamMinus") {
-      E.setDeckSteam(hit.deckIdx, -1);
-      return;
-    }
-    if (hit.kind === "steamPlus") {
-      E.setDeckSteam(hit.deckIdx, +1);
-      return;
-    }
-    if (hit.kind === "crew") {
-      if (selectedCrewUid && selectedCrewUid !== hit.uid) {
-        // Move selected crew to this deck
-        E.moveCrew(selectedCrewUid, hit.deckIdx);
-        selectedCrewUid = null;
-      } else {
-        selectedCrewUid = selectedCrewUid === hit.uid ? null : hit.uid;
-        closeDeckSheet();
-        SZ.Audio.click(1.1);
+    if (screen === "map") {
+      if (!hit || hit.kind !== "mapNode") {
+        selectedMapNodeId = null;
+        renderMapHUD();
+        return;
       }
-      renderDrillHUD();
+      // Double-tap on an already selected reachable cavern immediately enters it!
+      if (selectedMapNodeId === hit.nodeId && hit.avail) {
+        E.enterMapNode(hit.nodeId);
+        return;
+      }
+      selectedMapNodeId = hit.nodeId;
+      SZ.Audio.click(hit.avail ? 1.15 : 0.85);
+      renderMapHUD();
       return;
     }
-    if (hit.kind === "deckBody") {
-      if (selectedCrewUid) {
-        E.moveCrew(selectedCrewUid, hit.deckIdx);
+
+    if (screen === "drill") {
+      if (!hit) {
         selectedCrewUid = null;
+        closeDeckSheet();
         renderDrillHUD();
-      } else {
-        SZ.Audio.click(1.0);
-        openDeckSheet(hit.deckIdx);
+        return;
+      }
+      if (hit.kind === "threatBadge") { SZ.Audio.click(1.05); openForecastModal(); return; }
+      if (hit.kind === "steamMinus") { E.setDeckSteam(hit.deckIdx, -1); return; }
+      if (hit.kind === "steamPlus") { E.setDeckSteam(hit.deckIdx, +1); return; }
+      if (hit.kind === "crew") {
+        if (selectedCrewUid && selectedCrewUid !== hit.uid) {
+          E.moveCrew(selectedCrewUid, hit.deckIdx);
+          selectedCrewUid = null;
+        } else {
+          selectedCrewUid = selectedCrewUid === hit.uid ? null : hit.uid;
+          closeDeckSheet();
+          SZ.Audio.click(1.1);
+        }
+        renderDrillHUD();
+        return;
+      }
+      if (hit.kind === "deckBody") {
+        if (selectedCrewUid) {
+          E.moveCrew(selectedCrewUid, hit.deckIdx);
+          selectedCrewUid = null;
+          renderDrillHUD();
+        } else {
+          SZ.Audio.click(1.0);
+          openDeckSheet(hit.deckIdx);
+        }
       }
     }
   }
 
   // ========================================================================
-  // ROGUELITE MODALS: DRAFT, SLOT PICKER, WORKSHOP/REORDER, CAMP, RELICS, CREW, SUMMARY
+  // ILLUSTRATED BLUEPRINT MODALS (Draft, Workshop, Events, Relics, Crew, Rig)
   // ========================================================================
+  function draftThumbHtml(c, run) {
+    if (c.kind === "deck") {
+      const def = D.DECKS[c.deckId];
+      return `<div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>`;
+    }
+    if (c.kind === "upgrade") {
+      const dk = run.decks[c.deckIdx];
+      const def = D.DECKS[dk.id];
+      return `<div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>`;
+    }
+    if (c.kind === "recruit") {
+      const rDef = D.ROLES[c.roleId];
+      return `<div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>`;
+    }
+    if (c.kind === "promote") {
+      const m = run.crew.find((x) => x.uid === c.crewUid);
+      const rDef = m ? D.ROLES[m.role] : D.ROLES.driller;
+      return `<div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>`;
+    }
+    // Relic geometric stamp
+    return `<div class="bp-thumb emblem">◈</div>`;
+  }
+
   function openDraftModal(draft) {
     const run = E.getRun();
     const canReroll = run.rerolls > 0 || run.scrap >= 15;
     const rrLabel = run.rerolls > 0 ? `RELANCER (${run.rerolls} GRATUIT)` : "RELANCER (15 FER)";
 
     const cardsHtml = draft.choices.map((c, idx) => `
-      <button class="draft-card ${c.kind === "relic" ? "relic" : c.kind === "deck" ? "deck" : c.kind === "upgrade" ? "upgrade" : "crew"}" data-draft="${idx}">
-        <div class="draft-top">
-          <strong>${c.title}</strong>
-          <span class="mini-badge">${c.tag}</span>
+      <button class="bp-card ${c.kind === "relic" ? "" : c.kind === "deck" ? "deck" : c.kind === "upgrade" ? "upgrade" : "crew"}" data-draft="${idx}">
+        ${draftThumbHtml(c, run)}
+        <div class="bp-info">
+          <div class="bp-top">
+            <strong>${c.title}</strong>
+            <span class="brass-tag">${c.tag}</span>
+          </div>
+          <div class="bp-desc">${c.desc}</div>
+          ${c.syn ? `<div class="bp-syn">${c.syn}</div>` : ""}
         </div>
-        <div class="draft-desc">${c.desc}</div>
       </button>
     `).join("");
 
     openModal(draft.title, `
-      <div class="sub-txt" style="margin:0;">Choisissez une amélioration pour façonner votre build :</div>
+      <div class="bp-desc">Sélectionnez un plan ou une relique à intégrer à la foreuse :</div>
       ${cardsHtml}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
-        <button class="sz-btn steel sm" id="btn-draft-reroll" ${canReroll ? "" : "disabled"}>${rrLabel}</button>
-        <button class="sz-btn steel sm" id="btn-draft-skip">PASSER (+15 FER)</button>
+        <button class="plate-btn steel sm" id="btn-draft-reroll" ${canReroll ? "" : "disabled"}>${rrLabel}</button>
+        <button class="plate-btn steel sm" id="btn-draft-skip">PASSER (+15 FER)</button>
       </div>
     `, { hideClose: true });
 
     $("modal-body").querySelectorAll("[data-draft]").forEach((btn) => {
-      btn.onclick = () => {
-        closeModal();
-        E.applyDraftChoice(parseInt(btn.dataset.draft, 10));
-      };
+      btn.onclick = () => { closeModal(); E.applyDraftChoice(parseInt(btn.dataset.draft, 10)); };
     });
     $("btn-draft-reroll").onclick = () => E.rerollDraft();
     $("btn-draft-skip").onclick = () => { closeModal(); E.skipDraft(); };
@@ -471,32 +553,31 @@ SZ.UI = (function () {
   function openDeckSlotPickerModal(payload) {
     const run = E.getRun();
     const newDef = D.DECKS[payload.deckId];
-    const rowsHtml = run.decks.map((dk, idx) => `
-      <button class="draft-card deck" data-slot="${idx}">
-        <div class="draft-top">
-          <strong>ÉTAGE ${idx + 1} · ${D.DECKS[dk.id].name}</strong>
-          <span class="mini-badge">NIV ${dk.lv}</span>
-        </div>
-        <div class="draft-desc">Remplacer cet étage par <strong>${newDef.name}</strong>.</div>
-      </button>
-    `).join("");
+    const rowsHtml = run.decks.map((dk, idx) => {
+      const def = D.DECKS[dk.id];
+      return `
+        <button class="bp-card deck" data-slot="${idx}">
+          <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+          <div class="bp-info">
+            <div class="bp-top"><strong>ÉTAGE ${idx + 1} · ${def.name}</strong><span class="brass-tag">NIV ${dk.lv}</span></div>
+            <div class="bp-desc">Remplacer par <strong>${newDef.name}</strong>.</div>
+          </div>
+        </button>
+      `;
+    }).join("");
 
     openModal(`INSTALLER : ${newDef.name.toUpperCase()}`, `
-      <div class="sub-txt" style="margin:0;">Choisissez quel étage remplacer (1 = Haut, 5 = Bas près de la foreuse) :</div>
+      <div class="bp-desc">Étage 1 = Sommet · Étage 5 = Base près de la foreuse :</div>
       ${rowsHtml}
-      <button class="sz-btn steel sm" id="btn-slot-cancel">◀ RETOUR AU DRAFT</button>
+      <button class="plate-btn steel sm" id="btn-slot-cancel">◀ RETOUR</button>
     `, { hideClose: true });
 
     $("modal-body").querySelectorAll("[data-slot]").forEach((btn) => {
       btn.onclick = () => {
         const slotIdx = parseInt(btn.dataset.slot, 10);
         closeModal();
-        if (payload.fromShop) {
-          E.shopBuyDeck(slotIdx);
-          openWorkshopModal(E.getRun().pendingShop);
-        } else {
-          E.applyDraftChoice(payload.choiceIdx, slotIdx);
-        }
+        if (payload.fromShop) { E.shopBuyDeck(slotIdx); openWorkshopModal(E.getRun().pendingShop); }
+        else E.applyDraftChoice(payload.choiceIdx, slotIdx);
       };
     });
     $("btn-slot-cancel").onclick = () => {
@@ -513,14 +594,15 @@ SZ.UI = (function () {
       const def = D.DECKS[dk.id];
       return `
         <div class="rig-order-row">
+          <img class="rig-order-thumb" src="${def.img}.jpg" alt="${def.short}" />
           <div class="rig-order-info">
             <strong>${idx + 1}. ${def.name} ${dk.lv === 2 ? `(${dk.branch})` : ""}</strong>
-            <span>${dk.lv === 1 ? "Améliorable Niv.2 (30 Fer)" : "Niveau Max"}</span>
+            <span>${dk.lv === 1 ? "Spécialisable Niv.2 (30 Fer)" : "Niveau Max"}</span>
           </div>
           <div class="rig-order-btns">
-            <button class="icon-btn sm" data-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
-            <button class="icon-btn sm" data-dn="${idx}" ${idx === 4 ? "disabled" : ""}>▼</button>
-            ${dk.lv === 1 ? `<button class="sz-btn sm" data-upg="${idx}" ${run.scrap >= 30 ? "" : "disabled"}>NIV.2</button>` : ""}
+            <button class="steel-btn icon sm" data-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
+            <button class="steel-btn icon sm" data-dn="${idx}" ${idx === 4 ? "disabled" : ""}>▼</button>
+            ${dk.lv === 1 ? `<button class="plate-btn sm" data-upg="${idx}" ${run.scrap >= 30 ? "" : "disabled"}>NIV.2</button>` : ""}
           </div>
         </div>
       `;
@@ -531,10 +613,10 @@ SZ.UI = (function () {
       return `
         <div class="rig-order-row">
           <div class="rig-order-info">
-            <strong class="amber">${r.name} (${r.tag})</strong>
+            <strong class="amber">${r.name} · ${r.tag}</strong>
             <span>${r.desc}</span>
           </div>
-          <button class="sz-btn sm ${item.bought ? "green" : ""}" data-buy-r="${idx}" ${item.bought || run.scrap < item.price ? "disabled" : ""}>
+          <button class="plate-btn sm ${item.bought ? "green" : ""}" data-buy-r="${idx}" ${item.bought || run.scrap < item.price ? "disabled" : ""}>
             ${item.bought ? "OK" : `${item.price} F`}
           </button>
         </div>
@@ -546,11 +628,12 @@ SZ.UI = (function () {
       const d = D.DECKS[shop.deck.id];
       deckHtml = `
         <div class="rig-order-row">
+          <img class="rig-order-thumb" src="${d.img}.jpg" alt="${d.short}" />
           <div class="rig-order-info">
             <strong class="ice">Plan : ${d.name}</strong>
             <span>${d.desc}</span>
           </div>
-          <button class="sz-btn sm ice" id="btn-shop-deck" ${shop.deck.bought || run.scrap < shop.deck.price ? "disabled" : ""}>
+          <button class="plate-btn sm ice" id="btn-shop-deck" ${shop.deck.bought || run.scrap < shop.deck.price ? "disabled" : ""}>
             ${shop.deck.bought ? "OK" : `${shop.deck.price} F`}
           </button>
         </div>
@@ -559,15 +642,15 @@ SZ.UI = (function () {
 
     openModal(`ATELIER SOUTERRAIN · ${run.scrap} FER`, `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span class="green" style="font-family:var(--mono);font-size:11px;">COQUE ${run.hull}/${run.maxHull}</span>
-        <button class="sz-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>RÉPARER +30 COQUE (18 FER)</button>
+        <span class="green" style="font-family:var(--mono);font-size:11px;font-weight:800;">COQUE ${run.hull}/${run.maxHull}</span>
+        <button class="plate-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>SOUDER +30 COQUE (18 F)</button>
       </div>
-      <div class="section-lbl">ORDRE DES PONTS (GRATUIT) & AMÉLIORATIONS</div>
+      <div class="section-bar">ORDRE VERTICAL DES PONTS (GRATUIT)</div>
       ${orderHtml}
-      <div class="section-lbl">RELIQUES & PLANS DISPONIBLES</div>
+      <div class="section-bar">RELIQUES &amp; PLANS DISPONIBLES</div>
       ${relicsHtml}
       ${deckHtml}
-      <button class="sz-btn green" id="btn-shop-done" style="margin-top:4px;">QUITTER L'ATELIER</button>
+      <button class="plate-btn green" id="btn-shop-done" style="margin-top:4px;">QUITTER L'ATELIER</button>
     `, { hideClose: true });
 
     $("btn-shop-heal").onclick = () => { E.shopRepairHull(); openWorkshopModal(shop); };
@@ -592,16 +675,22 @@ SZ.UI = (function () {
     const dk = E.getRun().decks[deckIdx];
     const def = D.DECKS[dk.id];
     openModal(`SPÉCIALISATION : ${def.name.toUpperCase()}`, `
-      <div class="sub-txt" style="margin:0;">Choisissez la branche Niv.2 définitive (30 Ferraille) :</div>
-      <button class="draft-card upgrade" id="br-a">
-        <div class="draft-top"><strong>BRANCHE A · ${def.branchA.name}</strong></div>
-        <div class="draft-desc">${def.branchA.desc}</div>
+      <div class="bp-desc">Choisissez la branche Niv.2 définitive (30 Ferraille) :</div>
+      <button class="bp-card upgrade" id="br-a">
+        <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+        <div class="bp-info">
+          <div class="bp-top"><strong>BRANCHE A · ${def.branchA.name}</strong></div>
+          <div class="bp-desc">${def.branchA.desc}</div>
+        </div>
       </button>
-      <button class="draft-card deck" id="br-b">
-        <div class="draft-top"><strong>BRANCHE B · ${def.branchB.name}</strong></div>
-        <div class="draft-desc">${def.branchB.desc}</div>
+      <button class="bp-card deck" id="br-b">
+        <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+        <div class="bp-info">
+          <div class="bp-top"><strong>BRANCHE B · ${def.branchB.name}</strong></div>
+          <div class="bp-desc">${def.branchB.desc}</div>
+        </div>
       </button>
-      <button class="sz-btn steel sm" id="br-back">◀ ANNULER</button>
+      <button class="plate-btn steel sm" id="br-back">◀ ANNULER</button>
     `, { hideClose: true });
     $("br-a").onclick = () => { E.shopUpgradeDeck(deckIdx, "A"); openWorkshopModal(shop); };
     $("br-b").onclick = () => { E.shopUpgradeDeck(deckIdx, "B"); openWorkshopModal(shop); };
@@ -615,9 +704,11 @@ SZ.UI = (function () {
       ${ev.choices.map((c, idx) => {
         const ok = !c.costScrap || run.scrap >= c.costScrap;
         return `
-          <button class="draft-card relic" data-ev="${idx}" ${ok ? "" : "disabled"}>
-            <div class="draft-top"><strong>${c.label}</strong></div>
-            <div class="draft-desc">${c.sub}</div>
+          <button class="bp-card" data-ev="${idx}" ${ok ? "" : "disabled"}>
+            <div class="bp-info">
+              <div class="bp-top"><strong>${c.label}</strong></div>
+              <div class="bp-desc">${c.sub}</div>
+            </div>
           </button>
         `;
       }).join("")}
@@ -632,7 +723,7 @@ SZ.UI = (function () {
     if (!run) return;
     openModal(`RELIQUES ACTIVES (${run.relics.length})`, run.relics.map((rid) => {
       const r = D.RELICS.find((x) => x.id === rid);
-      return `<div class="draft-card relic" style="cursor:default;"><div class="draft-top"><strong>${r.name}</strong><span class="mini-badge">${r.tag}</span></div><div class="draft-desc">${r.desc}</div></div>`;
+      return `<div class="bp-card" style="cursor:default;"><div class="bp-thumb emblem">◈</div><div class="bp-info"><div class="bp-top"><strong>${r.name}</strong><span class="brass-tag">${r.tag}</span></div><div class="bp-desc">${r.desc}</div></div></div>`;
     }).join(""));
   }
 
@@ -643,10 +734,13 @@ SZ.UI = (function () {
       const rDef = D.ROLES[c.role];
       const tDef = D.TRAITS.find((t) => t.id === c.trait);
       return `
-        <div class="draft-card crew" style="cursor:default;">
-          <div class="draft-top"><strong>${c.name} · ${rDef.name} ${c.rank >= 2 ? "★" : ""}</strong><span class="mini-badge">FATIGUE ${c.fatigue}%</span></div>
-          <div class="draft-desc">${rDef.bonus}</div>
-          <div class="draft-syn">Trait ${tDef.name} : ${tDef.desc}</div>
+        <div class="bp-card crew" style="cursor:default;">
+          <div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>
+          <div class="bp-info">
+            <div class="bp-top"><strong>${c.name} · ${rDef.name} ${c.rank >= 2 ? "★" : ""}</strong><span class="brass-tag">FAT ${c.fatigue}%</span></div>
+            <div class="bp-desc">${rDef.bonus}</div>
+            <div class="bp-syn">Trait ${tDef.name} : ${tDef.desc}</div>
+          </div>
         </div>
       `;
     }).join(""));
@@ -658,22 +752,27 @@ SZ.UI = (function () {
     const rows = run.decks.map((dk, i) => {
       const def = D.DECKS[dk.id];
       const br = dk.lv === 2 ? (dk.branch === "A" ? def.branchA.name : def.branchB.name) : "Niv.1";
-      return `<div class="rig-order-row"><div class="rig-order-info"><strong>${i + 1}. ${def.name} (${br})</strong><span>${def.desc}</span></div></div>`;
+      return `
+        <div class="rig-order-row">
+          <img class="rig-order-thumb" src="${def.img}.jpg" alt="${def.short}" />
+          <div class="rig-order-info"><strong>${i + 1}. ${def.name} (${br})</strong><span>${def.desc}</span></div>
+        </div>
+      `;
     }).join("");
     openModal("CONFIGURATION DE LA FOREUSE", `
-      <div class="sub-txt" style="margin:0;">Réorganisez vos étages gratuitement aux Ateliers souterrains.</div>
+      <div class="bp-desc">Réorganisez vos étages gratuitement aux Ateliers souterrains.</div>
       ${rows}
-      <button class="sz-btn steel sm" id="btn-rig-crew">VOIR L'ÉQUIPAGE (${run.crew.length})</button>
+      <button class="plate-btn steel sm" id="btn-rig-crew">VOIR L'ÉQUIPAGE (${run.crew.length})</button>
     `);
     $("btn-rig-crew").onclick = () => openCrewModal();
   }
 
   function openRunSummaryModal(victory) {
     const run = E.getRun();
-    const title = victory ? "VICTOIRE · STRATE ZÉRO ATTEINTE !" : "COQUE PERCÉE · EXPÉDITION INTERROMPUE";
+    const title = victory ? "VICTOIRE · STRATE ZÉRO ATTEINTE !" : "COQUE PERCÉE · FIN DE DESCENTE";
     const text = victory
-      ? `Votre foreuse a percé le Verrou de Strate Zéro à ${Math.round(run.totalDepth)} m de profondeur ! Les carottes géologiques remontent à la Base de Surface et déverrouillent le palier de Pression supérieur.`
-      : `La pression des profondeurs a eu raison de la coque à ${Math.round(run.totalDepth)} m. Vos capsules de carottes sont néanmoins remontées automatiquement à la Base de Surface pour renforcer votre prochaine descente.`;
+      ? `Votre foreuse a percé le Verrou de Strate Zéro à ${Math.round(run.totalDepth)} m de profondeur ! Les carottes remontent à la Base Polaire et déverrouillent le palier de Pression supérieur.`
+      : `La pression des profondeurs a eu raison de la coque à ${Math.round(run.totalDepth)} m. Vos capsules de carottes sont néanmoins remontées au Hangar Polaire pour renforcer votre prochaine descente.`;
 
     openModal(title, `
       <div class="story-panel">${text}</div>
@@ -683,13 +782,78 @@ SZ.UI = (function () {
         <div class="stat-tile"><small>SECTEURS PERCÉS</small><strong>${run.stats.sectors}</strong></div>
         <div class="stat-tile"><small>RELIQUES</small><strong>${run.relics.length}</strong></div>
       </div>
-      <button class="sz-btn green" id="btn-sum-base">RETOUR À LA BASE DE SURFACE</button>
+      <button class="plate-btn green" id="btn-sum-base">RETOUR AU HANGAR POLAIRE</button>
     `, { hideClose: true });
     $("btn-sum-base").onclick = () => {
       closeModal();
       E.abandonRun();
       setScreen("base");
     };
+  }
+
+
+  function openForecastModal() {
+    const run = E.getRun();
+    if (!run || !run.sector) return;
+    const prev = E.simulateTurn(false);
+    const limit = E.getOverheatLimit();
+
+    const threatsHtml = prev.threatOutcomes.map((o) => `
+      <div class="forecast-row">
+        <div>
+          <strong class="${o.mitigatedPct >= 95 ? "green" : "amber"}">${o.name}</strong>
+          <div class="bp-desc" style="font-size:10.5px;">${o.desc}</div>
+        </div>
+        <span class="brass-tag">${o.mitigatedPct >= 95 ? "ANNULÉ ✓" : o.mitigatedPct > 0 ? `-${o.mitigatedPct}%` : o.shortTag}</span>
+      </div>
+    `).join("");
+
+    const linksHtml = prev.deckLinks.length
+      ? prev.deckLinks.map((l) => {
+          const fromN = `${l.from + 1}.${D.DECKS[run.decks[l.from].id].short}`;
+          const toN = `${l.to + 1}.${D.DECKS[run.decks[l.to].id].short}`;
+          return `<div class="forecast-row"><span>${fromN} → ${toN}</span><strong class="${l.kind === "water" ? "ice" : l.kind === "heat" || l.kind === "overcharge" ? "amber" : "green"}">${l.label}</strong></div>`;
+        }).join("")
+      : `<div class="bp-desc">Aucun transfert actif entre étages pour l'instant (ajoutez de la Vapeur ou chauffez un pont).</div>`;
+
+    const overheated = run.decks.map((d, i) => ({ i, d, nt: prev.temps[i] })).filter((x) => x.nt >= limit);
+
+    openModal("PRÉVISION EXACTE DU TOUR", `
+      <div class="section-bar">1. MENACES ENTRANTES (${Math.min(100, Math.round(prev.sonarPower * 100))}% RÉDUCTION SONAR)</div>
+      ${threatsHtml}
+      ${prev.hardRockPenaltyActive ? `<div class="bp-desc red"><strong>ROCHE DURE ACTIVE (-35% forage) :</strong> utilisez le Sonar (≥50%), chauffez la Foreuse (≥45°C) ou installez Foreuse Diamant !</div>` : ""}
+      <div class="section-bar">2. BILAN COQUE &amp; BLINDAGE (TEMPORAIRE)</div>
+      <div class="stats-2col">
+        <div class="stat-tile"><small>DÉGÂTS BRUTS</small><strong class="${prev.incomingHullDmg + prev.overheatDmg > 0 ? "red" : "green"}">${prev.incomingHullDmg + prev.overheatDmg}♥</strong></div>
+        <div class="stat-tile"><small>BLINDAGE CE TOUR</small><strong class="ice">${prev.armorGain}B (bloque ${prev.blocked})</strong></div>
+        <div class="stat-tile"><small>SOIN COQUE</small><strong class="green">+${prev.hullHeal}♥</strong></div>
+        <div class="stat-tile"><small>COQUE APRÈS TOUR</small><strong class="${prev.netHullDmg > 0 ? "red" : "green"}">${prev.nextHull}/${run.maxHull}</strong></div>
+      </div>
+      ${overheated.length ? `<div class="bp-desc red"><strong>SURCHAUFFE PRÉVUE :</strong> ${overheated.map((x) => `Pont ${x.i + 1} (${x.nt}°C)`).join(", ")} → -10♥ et -8% Moral chacun ! Utilisez PURGE ou CRYO.</div>` : ""}
+      <div class="section-bar">3. INFLUENCES VERTICALES ENTRE PONTS</div>
+      ${linksHtml}
+    `);
+  }
+
+  function openGuideModal() {
+    openModal("GUIDE TACTIQUE · STRATE ZÉRO", `
+      <div class="guide-rule">
+        <strong>1. PHYSIQUE VERTICALE ENTRE LES 5 PONTS</strong>
+        <span>• <strong>La chaleur monte (▲) :</strong> un pont chaud chauffe le pont au-dessus. Mettez Chaudière ou Foreuse en bas pour réchauffer le rig (et booster le pont juste au-dessus de la Chaudière de +20% !).<br>• <strong>L'eau coule vers le bas (▼) :</strong> 1💧 réduit de -35%, 2💧 inonde et coupe le pont. Placez <strong>Pompes</strong> ou <strong>Sas</strong> en dessous pour la capter.<br>• <strong>Les badges sur les poutres</strong> entre étages montrent en direct chaque transfert actif.</span>
+      </div>
+      <div class="guide-rule">
+        <strong>2. CONTRER CHAQUE MENACE (PAS JUSTE LA FOREUSE !)</strong>
+        <span>• <strong>Roche Dure (-35% forage) :</strong> contrée par le <strong>Sonar</strong>, la <strong>Foreuse chaude (≥45°C)</strong> ou <strong>Foreuse Diamant</strong>.<br>• <strong>Chocs Coque (-♥) :</strong> le <strong>Blindage (B)</strong> est <em>temporaire pour le tour</em> et absorbe les coups avant la Coque (Atelier, Cryo sur pont chaud, Pompes, Sas).<br>• <strong>Surchauffe (≥85°C) :</strong> -10♥ et -8% Moral → utilisez <strong>PURGE</strong> ou <strong>Échangeur Cryo</strong> (qui transforme la chaleur en Blindage !).</span>
+      </div>
+      <div class="guide-rule">
+        <strong>3. ÉQUIPAGE, FATIGUE &amp; MORAL</strong>
+        <span>• Un spécialiste sur un pont actif gagne <strong>+22% fatigue/tour</strong> (à ≥80%, efficacité -40%).<br>• Faites-le passer 1 tour au <strong>Dortoir</strong> : il perd -50% fatigue ET gagne <strong>REPOSÉ (+25% au tour suivant)</strong>.<br>• Moral ≥75% = <strong>+15% global</strong> ; Moral ≤30% = <strong>-20% global</strong>.</span>
+      </div>
+      <div class="guide-rule">
+        <strong>4. LÉGENDE DES SYMBOLES SUR LES PONTS</strong>
+        <span><strong>+m</strong> Forage · <strong>B</strong> Blindage du tour · <strong>♥</strong> Coque · <strong>V</strong> Vapeur · <strong>F</strong> Ferraille · <strong>◆</strong> Carottes · <strong>💧</strong> Eau · <strong>22°→38°</strong> Température actuelle → fin de tour.</span>
+      </div>
+    `);
   }
 
   function openSystemModal() {
@@ -702,12 +866,12 @@ SZ.UI = (function () {
       </div>
       <textarea class="save-area" id="sv-txt" placeholder="Sauvegarde automatique active. Exportez ou importez un code ici..."></textarea>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-        <button class="sz-btn steel sm" id="sv-exp">EXPORTER</button>
-        <button class="sz-btn sm" id="sv-imp">IMPORTER</button>
+        <button class="plate-btn steel sm" id="sv-exp">EXPORTER</button>
+        <button class="plate-btn sm" id="sv-imp">IMPORTER</button>
       </div>
-      <div id="sv-msg" class="sub-txt green"></div>
-      ${screen !== "base" ? `<button class="sz-btn steel sm" id="sv-to-base">RETOUR BASE DE SURFACE</button>` : ""}
-      <button class="sz-btn red sm" id="sv-reset">EFFACER TOUTE PROGRESSION</button>
+      <div id="sv-msg" class="bp-syn"></div>
+      ${screen !== "base" ? `<button class="plate-btn steel sm" id="sv-to-base">RETOUR AU HANGAR POLAIRE</button>` : ""}
+      <button class="plate-btn red sm" id="sv-reset">EFFACER TOUTE PROGRESSION</button>
     `);
 
     $("sv-exp").onclick = () => {
@@ -718,7 +882,7 @@ SZ.UI = (function () {
     };
     $("sv-imp").onclick = () => {
       const ok = E.importSave($("sv-txt").value);
-      $("sv-msg").className = "sub-txt " + (ok ? "green" : "red");
+      $("sv-msg").className = ok ? "bp-syn" : "bp-desc red";
       $("sv-msg").textContent = ok ? "Sauvegarde chargée !" : "Code invalide.";
       if (ok) { closeModal(); setScreen("base"); }
     };
@@ -731,7 +895,7 @@ SZ.UI = (function () {
   }
 
   // ========================================================================
-  // MAIN ANIMATION LOOP & INIT
+  // ANIMATION LOOP & INIT
   // ========================================================================
   function frame(ts) {
     if (!lastFrame) lastFrame = ts;
@@ -740,32 +904,56 @@ SZ.UI = (function () {
 
     const run = E.getRun();
     const preview = (screen === "drill" && run && run.status === "drill") ? E.simulateTurn(false) : null;
-    R.drawFrame($("world-canvas"), { selectedDeckIdx, selectedCrewUid, preview }, dt);
+    R.drawFrame($("world-canvas"), screen, {
+      previewChassisId: currentPreviewChassis().id,
+      selectedMapNodeId,
+      selectedDeckIdx,
+      selectedCrewUid,
+      preview
+    }, dt);
+
     requestAnimationFrame(frame);
   }
 
   function init() {
-    E.init();
+    syncViewportHeight();
+    window.addEventListener("resize", syncViewportHeight);
+    if (window.visualViewport) window.visualViewport.addEventListener("resize", syncViewportHeight);
 
-    // Base controls
-    $("btn-start-run").onclick = () => E.startNewRun();
+    E.init();
+    const m = E.getMeta();
+    const selIdx = D.CHASSIS.findIndex((c) => c.id === m.selectedChassis);
+    previewChassisIdx = selIdx >= 0 ? selIdx : 0;
+
+    // Hangar controls
+    $("btn-start-run").onclick = () => triggerLaunchOrUnlock();
+    $("btn-hangar-pressure").onclick = () => cyclePressure();
+    $("btn-hangar-bench").onclick = () => { SZ.Audio.click(1.05); openWorkbenchModal(); };
+    $("btn-base-sound").onclick = () => { SZ.Audio.toggle(); renderHangarHUD(); };
+    $("btn-base-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
+    $("btn-base-sys").onclick = () => openSystemModal();
     $("btn-resume-run").onclick = () => {
       const run = E.getRun();
       if (!run) return;
       setScreen(run.status === "drill" ? "drill" : "map");
     };
-    $("btn-abandon-run").onclick = () => E.abandonRun();
-    $("btn-base-sys").onclick = () => openSystemModal();
+    $("btn-abandon-run").onclick = () => { E.abandonRun(); renderHangarHUD(); };
 
     // Map controls
     $("btn-map-rig").onclick = () => openRigQuickModal();
     $("btn-map-relics").onclick = () => openRelicsModal();
+    $("btn-map-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
     $("btn-map-sys").onclick = () => openSystemModal();
+    $("btn-map-enter").onclick = () => {
+      if (selectedMapNodeId) E.enterMapNode(selectedMapNodeId);
+    };
 
     // Drill HUD controls
     $("btn-relics").onclick = () => openRelicsModal();
     $("btn-crew-info").onclick = () => openCrewModal();
     $("btn-sound").onclick = () => { SZ.Audio.toggle(); renderDrillHUD(); };
+    $("btn-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
+    $("threat-strip").onclick = () => { SZ.Audio.click(1.05); openForecastModal(); };
     $("btn-sys").onclick = () => openSystemModal();
     $("ds-close").onclick = () => closeDeckSheet();
     $("modal-close").onclick = () => closeModal();
@@ -773,7 +961,6 @@ SZ.UI = (function () {
     $("btn-vent-all").onclick = () => {
       const run = E.getRun();
       if (!run) return;
-      // Vent the hottest deck automatically (or selected deck if >= 45C)
       let target = selectedDeckIdx;
       if (target === null || run.decks[target].temp < 45) {
         let best = -1, maxT = 44;
@@ -796,17 +983,16 @@ SZ.UI = (function () {
 
     $("world-canvas").addEventListener("click", handleCanvasTap);
 
-    // Engine event hooks
     E.onEvent((ev, data) => {
       if (ev === "metaChanged") {
-        if (screen === "base") renderBaseScreen();
+        if (screen === "base") renderHangarHUD();
       } else if (ev === "runStarted" || ev === "showMap") {
         setScreen("map");
       } else if (ev === "enterDrill") {
         setScreen("drill");
       } else if (ev === "stateChanged") {
         if (screen === "drill") renderDrillHUD();
-        else if (screen === "map") renderMapScreen();
+        else if (screen === "map") renderMapHUD();
       } else if (ev === "toast") {
         showToast(data.text, data.cls);
       } else if (ev === "fx") {
