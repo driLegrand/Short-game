@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>STRATE ZÉRO</title>
-  <link rel="manifest" href="manifest.json?v=sz3" />
-  <link rel="stylesheet" href="style.css?v=sz3" />
+  <link rel="manifest" href="manifest.json?v=sz4" />
+  <link rel="stylesheet" href="style.css?v=sz4" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -72,6 +72,36 @@
           <strong class="hs-val green" id="val-hangar-bench">PLANS</strong>
           <span class="bench-dot hidden" id="bench-dot"></span>
         </button>
+      </div>
+    </footer>
+
+    <!-- ================================================================
+         OVERLAY 1B: TABLE À DESSIN BLUEPRINT (Permanent Meta-Upgrades)
+         ================================================================ -->
+    <header id="hud-bp-top" class="bp-hud-top hidden">
+      <div class="hud-r1">
+        <div class="hud-left-meta">
+          <button class="steel-btn" id="btn-bp-back">◀ HANGAR</button>
+          <span class="stratum-plate">PLANS · BASE POLAIRE</span>
+        </div>
+        <div class="hud-right-btns">
+          <span class="gauge-chip amber" id="bp-cores">◆ 0</span>
+        </div>
+      </div>
+      <div class="bp-asc-row" id="bp-asc-row"></div>
+    </header>
+
+    <footer id="hud-bp-bottom" class="bp-hud-bottom hidden">
+      <div class="bp-inspect-plate" id="bp-inspect-plate">
+        <div class="bpi-head">
+          <strong class="plaque-name" id="bpi-name">RIVETS D'ACIER</strong>
+          <span class="brass-tag" id="bpi-lv">NIV 0 / 4</span>
+        </div>
+        <div class="bpi-desc" id="bpi-desc">Touchez un nœud sur le plan bleu pour inspecter et installer une amélioration permanente.</div>
+        <div class="bpi-actions">
+          <div class="bpi-pips" id="bpi-pips"></div>
+          <button class="plate-btn green" id="btn-bp-buy">INSTALLER</button>
+        </div>
       </div>
     </footer>
 
@@ -203,10 +233,10 @@
     </div>
   </div>
 
-  <script src="audio.js?v=sz3"></script>
-  <script src="data.js?v=sz3"></script>
-  <script src="engine.js?v=sz3"></script>
-  <script src="render.js?v=sz3"></script>
-  <script src="ui.js?v=sz3"></script>
+  <script src="audio.js?v=sz4"></script>
+  <script src="data.js?v=sz4"></script>
+  <script src="engine.js?v=sz4"></script>
+  <script src="render.js?v=sz4"></script>
+  <script src="ui.js?v=sz4"></script>
 </body>
 </html>

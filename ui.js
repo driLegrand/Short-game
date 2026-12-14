@@ -9,8 +9,9 @@ SZ.UI = (function () {
   const E = SZ.Engine;
   const R = SZ.Render;
 
-  let screen = "base"; // "base" | "map" | "drill"
+  let screen = "base"; // "base" | "blueprint" | "map" | "drill"
   let previewChassisIdx = 0;
+  let selectedBpId = "meta_hull";
   let selectedMapNodeId = null;
   let selectedDeckIdx = null;
   let selectedCrewUid = null;
@@ -73,12 +74,15 @@ SZ.UI = (function () {
 
     $("hud-hangar-top").classList.toggle("hidden", next !== "base");
     $("hud-hangar-bottom").classList.toggle("hidden", next !== "base");
+    $("hud-bp-top").classList.toggle("hidden", next !== "blueprint");
+    $("hud-bp-bottom").classList.toggle("hidden", next !== "blueprint");
     $("hud-map-top").classList.toggle("hidden", next !== "map");
     $("hud-map-bottom").classList.toggle("hidden", next !== "map");
     $("hud-top").classList.toggle("hidden", next !== "drill");
     $("hud-bottom").classList.toggle("hidden", next !== "drill");
 
     if (next === "base") renderHangarHUD();
+    else if (next === "blueprint") renderBlueprintHUD();
     else if (next === "map") renderMapHUD();
     else if (next === "drill") renderDrillHUD();
   }
@@ -190,48 +194,65 @@ SZ.UI = (function () {
     }, 440);
   }
 
-  function openWorkbenchModal() {
+  function openBlueprintScreen() {
     const m = E.getMeta();
-    const cards = D.META_UPGRADES.map((u) => {
+    // Auto-focus the first affordable upgrade if any, else keep selection
+    const affordable = D.META_UPGRADES.find((u) => {
       const lv = E.getMetaLv(u.id);
-      const maxed = lv >= u.maxLv;
-      const cost = u.baseCost + lv * u.stepCost;
-      const ok = !maxed && m.cores >= cost;
-      let pips = "";
-      for (let i = 0; i < u.maxLv; i++) pips += `<span class="bench-pip ${i < lv ? "lit" : ""}"></span>`;
-      return `
-        <div class="bench-plate ${maxed ? "maxed" : ""}">
-          <strong>${u.name}</strong>
-          <div class="bench-pips">${pips}</div>
-          <span>${u.desc}</span>
-          <button class="plate-btn sm ${maxed ? "green" : ""}" data-meta="${u.id}" ${ok ? "" : "disabled"}>
-            ${maxed ? "ACQUIS" : `${cost} ◆`}
-          </button>
-        </div>
-      `;
-    }).join("");
+      return lv < u.maxLv && m.cores >= u.baseCost + lv * u.stepCost;
+    });
+    if (affordable) selectedBpId = affordable.id;
+    setScreen("blueprint");
+  }
 
-    const ascBtns = D.ASCENSIONS.map((a) => {
+  function renderBlueprintHUD() {
+    const m = E.getMeta();
+    $("bp-cores").textContent = `◆ ${m.cores} CAROTTES`;
+
+    // Pressure ascension strip
+    $("bp-asc-row").innerHTML = D.ASCENSIONS.map((a) => {
       const open = a.lv <= m.maxAscension;
       const act = m.selectedAscension === a.lv;
-      return `<button class="plate-btn sm ${act ? "" : "steel"}" data-asc="${a.lv}" ${open ? "" : "disabled"}>${a.name}</button>`;
+      return `<button class="bp-asc-btn ${act ? "active" : ""}" data-bp-asc="${a.lv}" ${open ? "" : "disabled"} title="${a.desc}">${a.name}${open ? "" : " 🔒"}</button>`;
     }).join("");
-    const curAsc = D.ASCENSIONS[(m.selectedAscension || 1) - 1];
-
-    openModal(`ÉTABLI POLAIRE · ${m.cores} ◆ CAROTTES`, `
-      <div class="section-bar">PRESSION GÉOLOGIQUE</div>
-      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;">${ascBtns}</div>
-      <div class="bp-desc" style="margin-top:-2px;">${curAsc.desc}</div>
-      <div class="section-bar" style="margin-top:4px;">PLANS PERMANENTS DE LA BASE</div>
-      <div class="bench-grid">${cards}</div>
-    `);
-
-    $("modal-body").querySelectorAll("[data-meta]").forEach((btn) => {
-      btn.onclick = () => { E.buyMetaUpgrade(btn.dataset.meta); openWorkbenchModal(); renderHangarHUD(); };
+    $("bp-asc-row").querySelectorAll("[data-bp-asc]").forEach((btn) => {
+      btn.onclick = () => {
+        const lv = parseInt(btn.dataset.bpAsc, 10);
+        E.selectAscension(lv);
+        showToast(`Pression P${lv} : ${D.ASCENSIONS[lv - 1].desc}`, "green");
+        renderBlueprintHUD();
+      };
     });
-    $("modal-body").querySelectorAll("[data-asc]").forEach((btn) => {
-      btn.onclick = () => { E.selectAscension(parseInt(btn.dataset.asc, 10)); openWorkbenchModal(); renderHangarHUD(); };
-    });
+
+    // Selected blueprint upgrade details plate
+    const u = D.META_UPGRADES.find((x) => x.id === selectedBpId) || D.META_UPGRADES[0];
+    const lv = E.getMetaLv(u.id);
+    const maxed = lv >= u.maxLv;
+    const cost = u.baseCost + lv * u.stepCost;
+    const canBuy = !maxed && m.cores >= cost;
+
+    $("bpi-name").textContent = u.name.toUpperCase();
+    $("bpi-lv").textContent = maxed ? "NIVEAU MAX" : `NIV ${lv} / ${u.maxLv}`;
+    $("bpi-desc").textContent = u.desc;
+
+    let pips = "";
+    for (let i = 0; i < u.maxLv; i++) {
+      pips += `<span class="bpi-pip ${i < lv ? (maxed ? "maxed" : "lit") : ""}"></span>`;
+    }
+    $("bpi-pips").innerHTML = pips;
+
+    const buyBtn = $("btn-bp-buy");
+    buyBtn.disabled = !canBuy;
+    buyBtn.className = "plate-btn " + (maxed ? "steel" : canBuy ? "green" : "");
+    buyBtn.textContent = maxed ? "ACQUIS ✓" : `INSTALLER (${cost} ◆)`;
+  }
+
+  function buySelectedBlueprint() {
+    if (!selectedBpId) return;
+    if (E.buyMetaUpgrade(selectedBpId)) {
+      R.triggerFX({ type: "bpUpgrade", upgradeId: selectedBpId });
+      renderBlueprintHUD();
+    }
   }
 
   // ========================================================================
@@ -433,7 +454,19 @@ SZ.UI = (function () {
       else if (hit.kind === "hangarNextRig") stepChassis(+1);
       else if (hit.kind === "hangarUnlockRig") triggerLaunchOrUnlock();
       else if (hit.kind === "hangarPressure") cyclePressure();
-      else if (hit.kind === "hangarBench") { SZ.Audio.click(1.05); openWorkbenchModal(); }
+      else if (hit.kind === "hangarBench") { SZ.Audio.click(1.05); openBlueprintScreen(); }
+      return;
+    }
+
+    if (screen === "blueprint") {
+      if (!hit || hit.kind !== "bpNode") return;
+      if (selectedBpId === hit.upgradeId) {
+        buySelectedBlueprint();
+      } else {
+        selectedBpId = hit.upgradeId;
+        SZ.Audio.click(1.1);
+        renderBlueprintHUD();
+      }
       return;
     }
 
@@ -492,6 +525,40 @@ SZ.UI = (function () {
   // ========================================================================
   // ILLUSTRATED BLUEPRINT MODALS (Draft, Workshop, Events, Relics, Crew, Rig)
   // ========================================================================
+  function sceneBannerHtml(imgKey, kicker, title, tall = false) {
+    return `
+      <div class="scene-banner ${tall ? "tall" : ""}">
+        <img src="${imgKey}.jpg" alt="${title}" />
+        <div class="scene-banner-grad">
+          <div class="scene-banner-kicker">${kicker}</div>
+          <div class="scene-banner-title">${title}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function openBossIntroModal() {
+    const run = E.getRun();
+    if (!run || !run.sector || !run.sector.isBoss) return;
+    const st = E.getStratum();
+    const b = st.boss;
+    const patHtml = b.pattern.map((p, idx) => `
+      <div class="forecast-row">
+        <strong class="amber">CYCLE ${idx + 1} · ${p.name}</strong>
+        <span style="font-size:10px;color:#c7d0d6;text-align:right;">${p.desc}</span>
+      </div>
+    `).join("");
+
+    openModal(`ALERTE SISMIQUE · ${st.short}`, `
+      ${sceneBannerHtml(b.img || ("boss_" + run.stratum), `VERROU GÉOLOGIQUE · ${run.sector.targetDepth} m`, b.name, true)}
+      <div class="story-panel">${b.desc}</div>
+      <div class="section-bar">SÉQUENCE D'ATTAQUES DU BOSS</div>
+      ${patHtml}
+      <button class="plate-btn red" id="btn-boss-engage">ENGAGER LE FORAGE</button>
+    `, { hideClose: true });
+    $("btn-boss-engage").onclick = () => { SZ.Audio.drill(); closeModal(); };
+  }
+
   function draftThumbHtml(c, run) {
     if (c.kind === "deck") {
       const def = D.DECKS[c.deckId];
@@ -534,7 +601,9 @@ SZ.UI = (function () {
       </button>
     `).join("");
 
+    const draftBanner = draft.isBoss ? sceneBannerHtml("boss_" + run.stratum, "BARRIÈRE PERCÉE", draft.title) : (draft.title.includes("42 Fer") || draft.title.includes("53 Fer")) ? sceneBannerHtml("ev_vein", "FILON EXTRAIT", draft.title) : "";
     openModal(draft.title, `
+      ${draftBanner}
       <div class="bp-desc">Sélectionnez un plan ou une relique à intégrer à la foreuse :</div>
       ${cardsHtml}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
@@ -641,6 +710,7 @@ SZ.UI = (function () {
     }
 
     openModal(`ATELIER SOUTERRAIN · ${run.scrap} FER`, `
+      ${sceneBannerHtml("ev_workshop", "HALTE TECHNIQUE", "ATELIER DE RÉAGENCEMENT")}
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
         <span class="green" style="font-family:var(--mono);font-size:11px;font-weight:800;">COQUE ${run.hull}/${run.maxHull}</span>
         <button class="plate-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>SOUDER +30 COQUE (18 F)</button>
@@ -700,6 +770,7 @@ SZ.UI = (function () {
   function openEventModal(ev) {
     const run = E.getRun();
     openModal(ev.title, `
+      ${sceneBannerHtml(ev.img || "ev_camp", "RENCONTRE SOUTERRAINE", ev.title)}
       <div class="story-panel">${ev.text}</div>
       ${ev.choices.map((c, idx) => {
         const ok = !c.costScrap || run.scrap >= c.costScrap;
@@ -775,6 +846,7 @@ SZ.UI = (function () {
       : `La pression des profondeurs a eu raison de la coque à ${Math.round(run.totalDepth)} m. Vos capsules de carottes sont néanmoins remontées au Hangar Polaire pour renforcer votre prochaine descente.`;
 
     openModal(title, `
+      ${sceneBannerHtml(victory ? "end_victory" : "end_defeat", victory ? "PERCÉE TOTALE" : "CAPSULES REMONTEES", victory ? "STRATE ZÉRO ATTEINTE" : "FIN D'EXPÉDITION", true)}
       <div class="story-panel">${text}</div>
       <div class="stats-2col">
         <div class="stat-tile"><small>PROFONDEUR</small><strong>${Math.round(run.totalDepth)} m</strong></div>
@@ -906,6 +978,7 @@ SZ.UI = (function () {
     const preview = (screen === "drill" && run && run.status === "drill") ? E.simulateTurn(false) : null;
     R.drawFrame($("world-canvas"), screen, {
       previewChassisId: currentPreviewChassis().id,
+      selectedBpId,
       selectedMapNodeId,
       selectedDeckIdx,
       selectedCrewUid,
@@ -928,7 +1001,7 @@ SZ.UI = (function () {
     // Hangar controls
     $("btn-start-run").onclick = () => triggerLaunchOrUnlock();
     $("btn-hangar-pressure").onclick = () => cyclePressure();
-    $("btn-hangar-bench").onclick = () => { SZ.Audio.click(1.05); openWorkbenchModal(); };
+    $("btn-hangar-bench").onclick = () => { SZ.Audio.click(1.05); openBlueprintScreen(); };
     $("btn-base-sound").onclick = () => { SZ.Audio.toggle(); renderHangarHUD(); };
     $("btn-base-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
     $("btn-base-sys").onclick = () => openSystemModal();
@@ -938,6 +1011,10 @@ SZ.UI = (function () {
       setScreen(run.status === "drill" ? "drill" : "map");
     };
     $("btn-abandon-run").onclick = () => { E.abandonRun(); renderHangarHUD(); };
+
+    // Blueprint controls
+    $("btn-bp-back").onclick = () => { SZ.Audio.click(0.95); setScreen("base"); };
+    $("btn-bp-buy").onclick = () => buySelectedBlueprint();
 
     // Map controls
     $("btn-map-rig").onclick = () => openRigQuickModal();
@@ -986,10 +1063,15 @@ SZ.UI = (function () {
     E.onEvent((ev, data) => {
       if (ev === "metaChanged") {
         if (screen === "base") renderHangarHUD();
+        else if (screen === "blueprint") renderBlueprintHUD();
       } else if (ev === "runStarted" || ev === "showMap") {
         setScreen("map");
       } else if (ev === "enterDrill") {
         setScreen("drill");
+        const rNow = E.getRun();
+        if (rNow && rNow.sector && rNow.sector.isBoss && rNow.sector.turn === 1) {
+          openBossIntroModal();
+        }
       } else if (ev === "stateChanged") {
         if (screen === "drill") renderDrillHUD();
         else if (screen === "map") renderMapHUD();

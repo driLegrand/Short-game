@@ -72,14 +72,14 @@ SZ.Data = {
   // 8 PERMANENT SURFACE BASE META-UPGRADES
   // ========================================================================
   META_UPGRADES: [
-    { id: "meta_hull", name: "Rivets d'Acier", maxLv: 4, baseCost: 12, stepCost: 10, desc: "+10 Coque max au départ par niveau." },
-    { id: "meta_scrap", name: "Caisse à Outils", maxLv: 4, baseCost: 10, stepCost: 9, desc: "+15 Ferraille de départ par niveau." },
-    { id: "meta_steam", name: "Vanne Principale", maxLv: 2, baseCost: 28, stepCost: 34, desc: "+1 Vapeur max au départ par niveau." },
-    { id: "meta_reroll", name: "Archives de Plans", maxLv: 3, baseCost: 14, stepCost: 12, desc: "+1 relance gratuite de draft par descente." },
-    { id: "meta_morale", name: "Rations Chaudes", maxLv: 3, baseCost: 12, stepCost: 11, desc: "+8% Moral initial et fatigue -10%." },
-    { id: "meta_relic", name: "Relique de Surface", maxLv: 1, baseCost: 30, stepCost: 0, desc: "Démarre chaque descente avec +1 relique aléatoire bonus." },
-    { id: "meta_cores", name: "Carottier Calibré", maxLv: 3, baseCost: 16, stepCost: 14, desc: "+20% Carottes récoltées par niveau." },
-    { id: "meta_heal", name: "Chantier de Strate", maxLv: 3, baseCost: 14, stepCost: 12, desc: "+12 Coque réparée entre chaque strate." }
+    { id: "meta_morale", short: "RATIONS",   bpSide: "L", bpRow: 0, ax: 0.36, ay: 0.20, name: "Rations Chaudes",    maxLv: 3, baseCost: 12, stepCost: 11, desc: "+8% Moral initial et fatigue -10%." },
+    { id: "meta_reroll", short: "ARCHIVES",  bpSide: "R", bpRow: 0, ax: 0.64, ay: 0.22, name: "Archives de Plans",  maxLv: 3, baseCost: 14, stepCost: 12, desc: "+1 relance gratuite de draft par descente." },
+    { id: "meta_hull",   short: "RIVETS",    bpSide: "L", bpRow: 1, ax: 0.35, ay: 0.40, name: "Rivets d'Acier",     maxLv: 4, baseCost: 12, stepCost: 10, desc: "+10 Coque max au départ par niveau." },
+    { id: "meta_scrap",  short: "OUTILS",    bpSide: "R", bpRow: 1, ax: 0.65, ay: 0.42, name: "Caisse à Outils",    maxLv: 4, baseCost: 10, stepCost: 9,  desc: "+15 Ferraille de départ par niveau." },
+    { id: "meta_steam",  short: "VANNE",     bpSide: "L", bpRow: 2, ax: 0.36, ay: 0.60, name: "Vanne Principale",   maxLv: 2, baseCost: 28, stepCost: 34, desc: "+1 Vapeur max au départ par niveau." },
+    { id: "meta_heal",   short: "CHANTIER",  bpSide: "R", bpRow: 2, ax: 0.64, ay: 0.60, name: "Chantier de Strate", maxLv: 3, baseCost: 14, stepCost: 12, desc: "+12 Coque réparée entre chaque strate." },
+    { id: "meta_relic",  short: "RELIQUE",   bpSide: "L", bpRow: 3, ax: 0.38, ay: 0.77, name: "Relique de Surface", maxLv: 1, baseCost: 30, stepCost: 0,  desc: "Démarre chaque descente avec +1 relique aléatoire bonus." },
+    { id: "meta_cores",  short: "CAROTTIER", bpSide: "R", bpRow: 3, ax: 0.56, ay: 0.85, name: "Carottier Calibré",  maxLv: 3, baseCost: 16, stepCost: 14, desc: "+20% Carottes récoltées par niveau." }
   ],
 
   // ========================================================================
@@ -283,6 +283,7 @@ SZ.Data = {
         { id: "crevasse",   name: "Crevasse",       kind: "hull",  desc: "22 dég. Coque · -8% Moral", val: 22, morale: -8, targets: [3, 4] }
       ],
       boss: {
+        img: "boss_1",
         name: "LE MUR DE GLACE BLEUE",
         depth: 185,
         desc: "Glace comprimée millénaire : alterne Roche Dure (-35% forage), vagues de gel et brèches d'eau.",
@@ -304,6 +305,7 @@ SZ.Data = {
         { id: "cold_seep",  name: "Infiltration",  kind: "water", desc: "+2 Eau Pont 2 · -20°C", val: 14, water: 2, tempDelta: -20, targets: [1, 2] }
       ],
       boss: {
+        img: "boss_2",
         name: "LA NAPPE ABYSSALE",
         depth: 225,
         desc: "Aquifère sous pression : inonde vos étages supérieurs et frappe la coque par coups de bélier.",
@@ -325,6 +327,7 @@ SZ.Data = {
         { id: "sulfur",     name: "Poche Soufre",  kind: "heat", desc: "+20°C global · -10% Moral", val: 20, morale: -10, targets: [0, 1, 2, 3, 4] }
       ],
       boss: {
+        img: "boss_3",
         name: "LA CHAMBRE MAGMATIQUE",
         depth: 265,
         desc: "Inversion thermique brutale : la chaleur monte depuis le fond du puits.",
@@ -346,6 +349,7 @@ SZ.Data = {
         { id: "obsidian",   name: "Obsidienne",     kind: "hard",  desc: "34 dég. Coque · -35% forage", val: 34, hardRock: true, targets: [4] }
       ],
       boss: {
+        img: "boss_4",
         name: "LE VERROU DE STRATE ZÉRO",
         depth: 330,
         desc: "La couche ultime sous le continent : combine Roche Dure, voies d'eau, chaleur et séismes.",
@@ -364,6 +368,7 @@ SZ.Data = {
   EVENTS: [
     {
       id: "ev_cache",
+      img: "ev_camp",
       title: "CACHE D'EXPÉDITION ENSEVELIE",
       text: "Le sonar révèle le châssis écrasé d'une ancienne foreuse abandonnée dans une alcôve latérale. Ses caissons de pièces détachées sont encore scellés.",
       choices: [
@@ -374,6 +379,7 @@ SZ.Data = {
     },
     {
       id: "ev_survivor",
+      img: "ev_camp",
       title: "SIGNAL DE BALISE SOUTERRAINE",
       text: "Dans une poche d'air gelée, un spécialiste isolé d'une précédente équipe d'exploration fait signe derrière une vitre givrée.",
       choices: [
@@ -383,6 +389,7 @@ SZ.Data = {
     },
     {
       id: "ev_forge",
+      img: "ev_vein",
       title: "VEINE DE CUIVRE NATIF",
       text: "Un filon de cuivre pur affleure le long de la paroi. Idéal pour recâbler un pont ou renforcer la coque.",
       choices: [
@@ -393,6 +400,7 @@ SZ.Data = {
     },
     {
       id: "ev_geyser",
+      img: "ev_rest",
       title: "POCHE DE VAPEUR NATURELLE",
       text: "Une cheminée géothermique souffle une vapeur sèche et régulière dans le puits.",
       choices: [
@@ -402,6 +410,7 @@ SZ.Data = {
     },
     {
       id: "ev_relic_altar",
+      img: "ev_camp",
       title: "PROTOTYPE OUBLIÉ",
       text: "Un module expérimental non répertorié repose sur un traîneau de forage intact. Sa mécanique peut transformer toute votre foreuse.",
       choices: [
@@ -411,6 +420,7 @@ SZ.Data = {
     },
     {
       id: "ev_rest",
+      img: "ev_rest",
       title: "CAVITÉ STABLE",
       text: "La roche forme une voûte calme et sèche, à l'abri des secousses. L'occasion de souffler ou de perfectionner un pont.",
       choices: [
