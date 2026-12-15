@@ -195,6 +195,7 @@ SZ.Engine = (function () {
       pendingDraft: null,
       pendingEvent: null,
       pendingShop: null,
+      seenEvents: [],
       status: "map",
       stats: { turns: 0, sectors: 0, bosses: 0, threatsBlocked: 0 }
     };
@@ -220,6 +221,7 @@ SZ.Engine = (function () {
       if (raw) {
         const p = JSON.parse(raw);
         if (p && p.version === 1 && p.decks && p.decks.length === 5) {
+          if (!Array.isArray(p.seenEvents)) p.seenEvents = [];
           run = p;
           return true;
         }
@@ -443,6 +445,20 @@ SZ.Engine = (function () {
     dk.steam = next;
     run.steamLeft -= delta;
     SZ.Audio.valve(delta > 0);
+    emit("fx", { type: "steamChange", deckIdx, up: delta > 0 });
+    emit("stateChanged");
+    return true;
+  }
+
+  function clearAllSteam() {
+    if (!run || run.status !== "drill") return false;
+    let refunded = 0;
+    run.decks.forEach((dk) => {
+      if (dk.steam > 0) { refunded += dk.steam; dk.steam = 0; }
+    });
+    if (refunded <= 0) return false;
+    run.steamLeft = Math.min(run.steamMax, run.steamLeft + refunded);
+    SZ.Audio.valve(false);
     emit("stateChanged");
     return true;
   }
@@ -472,6 +488,7 @@ SZ.Engine = (function () {
 
     if (hasRelic("live_steam")) {
       run.sector.drilled += 40;
+      run.totalDepth += 40;
       toast("Vapeur Vive : purge redirigée (+40 m de forage !)", "green");
       emit("fx", { type: "drillBurst", amount: 40 });
       checkSectorComplete();
@@ -591,9 +608,12 @@ SZ.Engine = (function () {
     if (hasRelic("riveted_plates")) armorGain += 4;
     if (hasRelic("babbage_valve") && run.steamLeft > 0) armorGain += run.steamLeft * 10;
     if (hasRelic("aux_tank") && run.steamLeft > 0) nextTurnSteam += Math.min(2, run.steamLeft);
+    if (hasRelic("steam_manifold") && run.steamLeft === 0 && run.steamMax > 0) nextTurnSteam += 1;
     if (hasRelic("obsidian_core")) { drillGain += 20; temps[4] += 10; }
+    if (hasRelic("drill_overdrive") && run.sector.drilled >= run.sector.targetDepth * 0.6) drillGain += 18;
 
-    const moraleMult = run.morale >= 75 ? 1.15 : run.morale <= 30 ? 0.80 : 1.0;
+    let moraleMult = run.morale >= 75 ? 1.15 : run.morale <= 30 ? 0.80 : 1.0;
+    if (hasRelic("morale_drum") && run.morale >= 60) moraleMult *= 1.10;
 
     // 1. EVALUATE ALL 5 DECKS (Recording per-deck output chips for live UI clarity!)
     run.decks.forEach((dk, i) => {
@@ -605,6 +625,15 @@ SZ.Engine = (function () {
       const isFlooded = waters[i] >= 2 && !hasRelic("diving_bell") && !isBallastAirlock && !hasAmphib;
 
       if (waters[i] > 0 && hasRelic("diving_bell")) temps[i] -= 14;
+      if (waters[i] > 0 && hasRelic("copper_pipes")) {
+        temps[i] -= waters[i] * 8;
+        scrapGain += waters[i] * 3;
+        rep.chips.push(`+${waters[i] * 3}F CUIVRE`);
+      }
+      if (hasRelic("cryo_core") && temps[i] <= 10) {
+        armorGain += 6;
+        rep.chips.push("+6B CRYO");
+      }
       if (hasRelic("bilge_siphon") && i === 4 && waters[i] > 0) {
         waters[i] = Math.max(0, waters[i] - 1);
         armorGain += 5;
@@ -627,6 +656,10 @@ SZ.Engine = (function () {
       if (hasRelic("parallel_bus") && dk.lv === 2) mult *= 1.20;
       if (stimActive && effCrew.length > 0) mult *= 1.30;
 
+      // Adjacent Mentor trait boosts specialists on this deck
+      const hasAdjMentor = effCrew.length > 0 && run.crew.some((o) => o.trait === "mentor" && Math.abs(o.deckIdx - i) === 1);
+      if (hasAdjMentor) mult *= 1.15;
+
       // Specialist bonuses on this deck
       let crewRoleMatch = false;
       let dDrill = 0, dArmor = 0, dHeal = 0, dScrap = 0, dCore = 0, dMorale = 0, dNextSt = 0, dSonar = 0;
@@ -643,12 +676,22 @@ SZ.Engine = (function () {
 
         // Focused role & trait contributions (only when active or in matching deck!)
         if (c.trait === "amphib" && waters[i] > 0) { waters[i] = Math.max(0, waters[i] - 1); rep.chips.push("-1💧"); }
+        if (c.trait === "hydrotech" && !c._projected && waters[i] > 0) {
+          waters[i] = Math.max(0, waters[i] - 1);
+          dDrill += 6;
+          rep.chips.push("HYDRO -1💧");
+        }
+        if (c.trait === "alchemist" && !c._projected && temps[i] >= 45) {
+          temps[i] -= 15;
+          dArmor += 8;
+        }
         if (stPips > 0 || dk.id === "quarters" || dk.id === "boiler" || dk.id === "greenhouse") {
           if (c.trait === "breaker" && stPips > 0) dDrill += 8;
           if (c.trait === "shielded" && stPips > 0) dArmor += 4;
           if (c.trait === "scrapper" && !c._projected && stPips > 0) dScrap += 6;
           if (c.trait === "coolhead" && !c._projected && stPips > 0) dMorale += 4;
           if (c.trait === "catalyst" && stPips >= 2) { temps[i] += 10; dDrill += 10; }
+          if (c.trait === "salvager" && !c._projected && stPips >= 2) { dCore += 2; dScrap += 4; }
         }
 
         if (c.role === "driller") dDrill += (dk.id === "drive" || dk.id === "turbine") ? 14 : 8;
@@ -893,7 +936,7 @@ SZ.Engine = (function () {
       if (th.hardRock && !hardCountered) hardRockPenaltyActive = true;
 
       let dmg = 0;
-      if (th.kind === "hull" || th.kind === "hard" || th.kind === "water" || (th.kind === "heat" && th.tempDelta)) {
+      if (th.kind === "hull" || th.kind === "hard" || th.kind === "water" || ((th.kind === "heat" || th.kind === "ice") && th.tempDelta)) {
         dmg = Math.round((th.val || 0) * rem);
         if (th.kind === "hard" && hasDiamondDrill) dmg = Math.round(dmg * 0.5);
         if (th.kind === "water" && hasAirlock) dmg = Math.round(dmg * 0.55);
@@ -904,13 +947,13 @@ SZ.Engine = (function () {
       let effTemp = 0, effWater = 0;
       if (rem > 0.05) {
         if (th.kind === "ice") {
-          effTemp = -Math.round((th.val || 22) * rem * (hasRelic("thermal_guard") ? 0.5 : 1.0));
+          const coldBase = th.tempDelta ? Math.abs(th.tempDelta) : (th.val || 22);
+          effTemp = -Math.round(coldBase * rem * (hasRelic("thermal_guard") ? 0.5 : 1.0));
           th.targets.forEach((ti) => { temps[ti] += effTemp; });
         } else if (th.kind === "heat") {
           effTemp = Math.round((th.tempDelta || th.val || 24) * rem * cryoHeatResist);
           th.targets.forEach((ti) => { temps[ti] += effTemp; });
-        }
-        if (th.tempDelta && th.kind !== "heat") {
+        } else if (th.tempDelta) {
           effTemp = Math.round(th.tempDelta * rem);
           th.targets.forEach((ti) => { temps[ti] += effTemp; });
         }
@@ -924,7 +967,7 @@ SZ.Engine = (function () {
       // Concise per-deck threat tag (readable directly on canvas left wall!)
       let shortTag = "";
       if (mitRatio >= 0.99) shortTag = "✓ 0";
-      else if (th.kind === "ice") shortTag = `${effTemp}°`;
+      else if (th.kind === "ice" && !dmg) shortTag = `${effTemp}°`;
       else if (th.kind === "heat" && !dmg) shortTag = `+${effTemp}°`;
       else if (th.kind === "water") shortTag = `+${effWater}💧`;
       else if (th.kind === "hard") shortTag = `-${dmg}♥`;
@@ -943,6 +986,10 @@ SZ.Engine = (function () {
     }
     if (hasRelic("echo_engine") && mitigatedCount > 0) {
       drillGain += mitigatedCount * 20;
+    }
+    if (hasRelic("echo_capacitor") && mitigatedCount > 0) {
+      hullHeal += mitigatedCount * 4;
+      scrapGain += mitigatedCount * 5;
     }
 
     // Turbine speed check (after final drillGain)
@@ -1071,12 +1118,15 @@ SZ.Engine = (function () {
 
       SZ.Audio.drill();
       if (netHullDmg > 0) setTimeout(() => SZ.Audio.thud(), 260);
+      else if (blocked > 0) setTimeout(() => SZ.Audio.shield(), 220);
+      if (overheatDmg > 0) setTimeout(() => SZ.Audio.alarm(), 360);
       emit("fx", { type: "turnResolve", drillGain, netHullDmg, blocked, temps, waters });
 
       if (run.hull <= 0) {
         run.status = "defeat";
         bankRunCores(false);
         saveRun();
+        setTimeout(() => SZ.Audio.defeat(), 300);
         emit("runEnded", { victory: false });
       } else if (!checkSectorComplete()) {
         run.sector.turn += 1;
@@ -1113,19 +1163,22 @@ SZ.Engine = (function () {
 
     run.scrap += scrapR;
     run.coresEarned += coreR;
-    SZ.Audio.chime();
+    if (hasRelic("morale_drum")) run.morale = Math.min(100, run.morale + 6);
 
     if (sec.isBoss && run.stratum >= 4) {
       run.status = "victory";
       bankRunCores(true);
       saveRun();
+      SZ.Audio.victory();
       emit("runEnded", { victory: true });
       return true;
     }
 
+    SZ.Audio.chime();
     run.pendingDraft = {
       title: sec.isBoss ? `BOSS VAINCU · STRATE ${run.stratum}` : `SECTEUR PERCÉ (+${scrapR} Fer, +${coreR} ◆)`,
       isBoss: sec.isBoss,
+      nodeType: sec.nodeType,
       choices: generateDraftChoices(sec.nodeType)
     };
     run.status = "map";
@@ -1276,7 +1329,7 @@ SZ.Engine = (function () {
     const shopRelics = shuffle(relicPool).slice(0, 2).map((r) => ({ id: r.id, price: 32, bought: false }));
     const deckPool = Object.values(D.DECKS).filter((d) => !run.decks.some((x) => x.id === d.id));
     const shopDeck = deckPool.length ? { id: pickRand(deckPool).id, price: 26, bought: false } : null;
-    run.pendingShop = { relics: shopRelics, deck: shopDeck };
+    run.pendingShop = { relics: shopRelics, deck: shopDeck, rested: false };
     emit("openWorkshop", run.pendingShop);
   }
 
@@ -1298,6 +1351,19 @@ SZ.Engine = (function () {
     run.scrap -= 18;
     run.hull = Math.min(run.maxHull, run.hull + 30);
     SZ.Audio.chime();
+    saveRun();
+    emit("stateChanged");
+    return true;
+  }
+
+  function shopRestCrew() {
+    if (!run || !run.pendingShop || run.pendingShop.rested || run.scrap < 14) return false;
+    run.scrap -= 14;
+    run.pendingShop.rested = true;
+    run.morale = Math.min(100, run.morale + 12);
+    run.crew.forEach((c) => { c.fatigue = Math.max(0, c.fatigue - 40); });
+    SZ.Audio.chime();
+    toast("Pause chaude : -40% fatigue globale & +12% Moral !", "green");
     saveRun();
     emit("stateChanged");
     return true;
@@ -1333,9 +1399,11 @@ SZ.Engine = (function () {
     if (!run || !run.pendingShop || !run.pendingShop.deck) return false;
     const item = run.pendingShop.deck;
     if (item.bought || run.scrap < item.price) return false;
+    const oldTemp = run.decks[slotIdx] ? run.decks[slotIdx].temp : 20;
     run.scrap -= item.price;
     item.bought = true;
     run.decks[slotIdx] = makeDeck(item.id);
+    run.decks[slotIdx].temp = oldTemp;
     SZ.Audio.chime();
     toast(`Nouveau pont installé à l'étage ${slotIdx + 1} !`, "green");
     saveRun();
@@ -1350,7 +1418,15 @@ SZ.Engine = (function () {
   }
 
   function openCampEventNode() {
-    run.pendingEvent = pickRand(D.EVENTS);
+    if (!Array.isArray(run.seenEvents)) run.seenEvents = [];
+    let pool = D.EVENTS.filter((e) => !run.seenEvents.includes(e.id));
+    if (!pool.length) {
+      run.seenEvents = [];
+      pool = D.EVENTS;
+    }
+    const ev = pickRand(pool);
+    run.seenEvents.push(ev.id);
+    run.pendingEvent = ev;
     emit("openEvent", run.pendingEvent);
   }
 
@@ -1368,19 +1444,56 @@ SZ.Engine = (function () {
     if (ef.cores) run.coresEarned += ef.cores;
     if (ef.morale) run.morale = Math.max(0, Math.min(100, run.morale + ef.morale));
     if (ef.bonusSteam) run.bonusSteamNextTurn += ef.bonusSteam;
+    if (ef.reroll) {
+      run.rerolls += ef.reroll;
+      toast(`+${ef.reroll} relance gratuite de draft !`, "green");
+    }
+    if (ef.coolAll) {
+      run.decks.forEach((dk) => { dk.temp = Math.max(-20, dk.temp - ef.coolAll); });
+    }
     if (ef.fatigue) run.crew.forEach((c) => { c.fatigue = Math.max(0, Math.min(100, c.fatigue + ef.fatigue)); });
     if (ef.relic) {
       const pool = D.RELICS.filter((r) => !run.relics.includes(r.id));
       if (pool.length) { const r = pickRand(pool); run.relics.push(r.id); toast(`Relique : ${r.name} !`, "green"); }
+      else { run.scrap += 35; toast("Toutes les reliques déjà acquises (+35 Ferraille).", "green"); }
     }
-    if (ef.recruit && run.crew.length < 6) {
-      const m = makeCrewMember(pickRand(Object.keys(D.ROLES)), 0, run.crew.map((c) => c.name));
-      run.crew.push(m);
-      toast(`${m.name} (${D.ROLES[m.role].name}) recruté !`, "green");
+    if (ef.recruit) {
+      if (run.crew.length < 6) {
+        const m = makeCrewMember(pickRand(Object.keys(D.ROLES)), 0, run.crew.map((c) => c.name));
+        run.crew.push(m);
+        toast(`${m.name} (${D.ROLES[m.role].name}) recruté !`, "green");
+      } else {
+        const unp = run.crew.filter((c) => c.rank < 2);
+        if (unp.length) {
+          const m = pickRand(unp); m.rank = 2; m.fatigue = 0;
+          toast(`Équipage complet : ${m.name} promu Rang II !`, "green");
+        } else {
+          run.scrap += 30;
+          toast("Équipage complet et vétéran (+30 Ferraille) !", "green");
+        }
+      }
     }
     if (ef.promote) {
       const unp = run.crew.filter((c) => c.rank < 2);
       if (unp.length) { const m = pickRand(unp); m.rank = 2; m.fatigue = 0; toast(`${m.name} promu Rang II !`, "green"); }
+      else {
+        run.scrap += 25;
+        run.crew.forEach((c) => { c.fatigue = Math.max(0, c.fatigue - 30); });
+        toast("Tous déjà Rang II (+25 Ferraille & -30% fatigue) !", "green");
+      }
+    }
+    if (ef.randomUpgrade) {
+      const lv1 = run.decks.map((d, i) => ({ d, i })).filter((x) => x.d.lv === 1);
+      if (lv1.length) {
+        const pick = pickRand(lv1);
+        const br = Math.random() < 0.5 ? "A" : "B";
+        pick.d.lv = 2; pick.d.branch = br;
+        const def = D.DECKS[pick.d.id];
+        toast(`${def.short} spécialisé → ${(br === "A" ? def.branchA : def.branchB).name} !`, "green");
+      } else {
+        run.scrap += 45;
+        toast("Tous les ponts sont déjà Niv.2 (+45 Ferraille) !", "green");
+      }
     }
 
     run.pendingEvent = null;
@@ -1388,14 +1501,20 @@ SZ.Engine = (function () {
 
     if (ef.relicDraft) {
       const pool = shuffle(D.RELICS.filter((r) => !run.relics.includes(r.id))).slice(0, 3);
-      run.pendingDraft = {
-        title: "PROTOTYPE EXPÉRIMENTAL",
-        isBoss: false,
-        choices: pool.map((r) => ({ kind: "relic", relicId: r.id, title: r.name, tag: `RELIQUE · ${r.tag}`, desc: r.desc }))
-      };
-      saveRun();
-      emit("openDraft", run.pendingDraft);
-      return true;
+      if (pool.length) {
+        run.pendingDraft = {
+          title: "PROTOTYPE EXPÉRIMENTAL",
+          isBoss: false,
+          nodeType: "camp",
+          choices: pool.map((r) => ({ kind: "relic", relicId: r.id, title: r.name, tag: `RELIQUE · ${r.tag}`, desc: r.desc }))
+        };
+        saveRun();
+        emit("openDraft", run.pendingDraft);
+        return true;
+      }
+      run.scrap += 45;
+      run.coresEarned += 10;
+      toast("Toutes les reliques acquises (+45 Ferraille, +10 ◆) !", "green");
     }
 
     saveRun();
@@ -1411,6 +1530,7 @@ SZ.Engine = (function () {
       const obj = JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
       if (!obj || !obj.meta) return false;
       meta = obj.meta; run = obj.run || null;
+      if (run && !Array.isArray(run.seenEvents)) run.seenEvents = [];
       saveMeta(); saveRun();
       emit("metaChanged");
       return true;
@@ -1429,10 +1549,10 @@ SZ.Engine = (function () {
     getMetaLv, buyMetaUpgrade, unlockChassis, selectChassis, selectAscension,
     hasRelic, getChassis, getAscension, getStratum, getOverheatLimit,
     startNewRun, abandonRun, enterMapNode, findMapNode,
-    setDeckSteam, moveCrew, ventDeck,
+    setDeckSteam, clearAllSteam, moveCrew, ventDeck,
     simulateTurn, executeTurn,
     rerollDraft, applyDraftChoice, skipDraft,
-    swapDeckOrder, shopRepairHull, shopUpgradeDeck, shopBuyRelic, shopBuyDeck, closeWorkshop,
+    swapDeckOrder, shopRepairHull, shopRestCrew, shopUpgradeDeck, shopBuyRelic, shopBuyDeck, closeWorkshop,
     resolveCampEvent,
     exportSave, importSave, hardResetAll,
     onEvent

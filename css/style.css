@@ -392,29 +392,20 @@ html, body {
 .bp-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bp-thumb.portrait img { object-fit: contain; padding: 2px; }
 .bp-thumb.emblem {
-  font-family: var(--mono); font-size: 16px; font-weight: 900; color: var(--amber);
+  font-family: var(--mono); font-size: 18px; font-weight: 900; color: var(--amber);
   background: radial-gradient(circle, rgba(207,136,52,0.22) 0%, #090d11 75%);
 }
+.bp-thumb.emblem.tag-armor { color: #8ad6f0; background: radial-gradient(circle, rgba(116,194,222,0.24) 0%, #090d11 75%); }
+.bp-thumb.emblem.tag-heat  { color: #f6a256; background: radial-gradient(circle, rgba(232,120,52,0.26) 0%, #090d11 75%); }
+.bp-thumb.emblem.tag-hydro { color: #74d4ee; background: radial-gradient(circle, rgba(56,162,196,0.26) 0%, #090d11 75%); }
+.bp-thumb.emblem.tag-sonar { color: #8be09c; background: radial-gradient(circle, rgba(105,201,124,0.24) 0%, #090d11 75%); }
+.bp-thumb.emblem.tag-crew  { color: #e29ad7; background: radial-gradient(circle, rgba(212,137,200,0.24) 0%, #090d11 75%); }
+.bp-thumb.emblem.tag-drill { color: #f5c66c; background: radial-gradient(circle, rgba(240,182,90,0.26) 0%, #090d11 75%); }
 .bp-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .bp-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .bp-top strong { font-family: var(--mono); font-size: 11px; color: var(--amber); }
 .bp-desc { font-size: 11.5px; color: #c4cdd3; line-height: 1.35; }
 .bp-syn { font-family: var(--mono); font-size: 9.5px; color: var(--green); }
-
-/* Workbench Permanent Blueprints Grid */
-.bench-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.bench-plate {
-  padding: 8px; border-radius: 3px;
-  background: #0d1318; border: 1px solid #2d3944; border-top: 2px solid var(--steel-edge);
-  display: flex; flex-direction: column; gap: 4px;
-}
-.bench-plate.maxed { border-top-color: var(--green); }
-.bench-plate strong { font-family: var(--mono); font-size: 10px; color: var(--cream); }
-.bench-plate span { font-size: 10.5px; color: var(--muted); line-height: 1.3; flex: 1; }
-.bench-pips { display: flex; gap: 3px; margin: 2px 0; }
-.bench-pip { flex: 1; height: 4px; background: #1c252d; }
-.bench-pip.lit { background: var(--amber); }
-.bench-plate.maxed .bench-pip.lit { background: var(--green); }
 
 .rig-order-row {
   display: flex; align-items: center; gap: 8px;
@@ -537,3 +528,138 @@ html, body {
   font-family: var(--mono); font-size: 13.5px; font-weight: 900; color: var(--cream);
   text-shadow: 0 2px 8px rgba(0,0,0,0.95);
 }
+
+/* ==========================================================================
+   v6: SECTOR PROGRESS BAR, CODEX TABS, WORKSHOP SYNERGIES & DESKTOP HOVER
+   ========================================================================== */
+.depth-bar-track {
+  position: relative; width: 100%; height: 4px; margin-bottom: 4px;
+  border-radius: 2px; overflow: hidden;
+  background: rgba(12, 18, 24, 0.92);
+  border: 1px solid rgba(66, 82, 95, 0.55);
+  pointer-events: auto;
+}
+.depth-bar-preview {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 0%;
+  background: rgba(240, 182, 90, 0.45);
+  transition: width 0.2s ease;
+}
+.depth-bar-fill {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 0%;
+  background: linear-gradient(90deg, var(--copper) 0%, var(--amber) 60%, var(--green) 100%);
+  transition: width 0.25s ease;
+}
+
+.stat-gauge.clickable { cursor: pointer; }
+.stat-gauge.clickable:hover { border-color: var(--copper); }
+
+.modal-tabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 2px;
+}
+.modal-tab {
+  padding: 6px 4px; border-radius: 3px;
+  border: 1px solid var(--steel-edge); background: #0b1015;
+  color: var(--muted); font-family: var(--mono); font-size: 10px; font-weight: 800;
+  cursor: pointer; text-align: center;
+}
+.modal-tab.active {
+  border-color: var(--copper); color: var(--amber);
+  background: rgba(207, 136, 52, 0.18);
+}
+
+.ws-actions-bar {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+}
+.ws-syn-row {
+  font-family: var(--mono); font-size: 9px; color: var(--green); margin-top: 2px;
+}
+
+@media (hover: hover) {
+  .steel-btn:hover:not(:disabled),
+  .plate-btn:hover:not(:disabled),
+  .bp-card:hover:not(:disabled),
+  .crew-chip:hover,
+  .modal-tab:hover {
+    filter: brightness(1.12);
+  }
+}
+
+/* ==========================================================================
+   v6.1: FLUID GPU UI ANIMATIONS (Modals, Deck Sheet, Toasts, Controls, HUD)
+   ========================================================================== */
+@keyframes szFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes szModalPop {
+  from { opacity: 0; transform: translateY(14px) scale(0.965); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes szSheetUp {
+  from { opacity: 0; transform: translateY(18px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes szToastIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes szHudDrop {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes szHudRise {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes szLeverGlow {
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(255,220,160,0.22), 0 3px 10px rgba(0,0,0,0.65), 0 0 0 rgba(240,182,90,0); }
+  50%      { box-shadow: inset 0 1px 0 rgba(255,220,160,0.34), 0 3px 12px rgba(0,0,0,0.72), 0 0 14px rgba(240,182,90,0.26); }
+}
+
+.modal-backdrop:not(.hidden) { animation: szFadeIn 0.18s ease-out both; }
+.modal-backdrop:not(.hidden) .modal-plate { animation: szModalPop 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.deck-sheet:not(.hidden) { animation: szSheetUp 0.20s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.toast-msg { animation: szToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.hangar-top:not(.hidden),
+.bp-hud-top:not(.hidden),
+.map-hud-top:not(.hidden),
+.hud-top:not(.hidden) { animation: szHudDrop 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.hangar-bottom:not(.hidden),
+.bp-hud-bottom:not(.hidden),
+.map-hud-bottom:not(.hidden),
+.hud-bottom:not(.hidden) { animation: szHudRise 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.steel-btn,
+.plate-btn,
+.bp-card,
+.crew-chip,
+.modal-tab,
+.bp-asc-btn,
+.stat-gauge,
+.threat-plate {
+  transition: transform 0.12s ease, filter 0.16s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.2s ease, opacity 0.18s ease;
+}
+
+.s-pip,
+.bpi-pip {
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.s-pip.lit { transform: scale(1.06); }
+.fat-fill { transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease; }
+
+.launch-lever:not(:disabled),
+.drill-lever:not(:disabled) {
+  animation: szLeverGlow 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   STRATE ZÉRO — Procedural Mechanical, Steam & Drill Web Audio Synthesizer
+   STRATE ZÉRO v6 — Procedural Mechanical, Steam, Combat & Event Web Audio
    ========================================================================== */
 window.SZ = window.SZ || {};
 
@@ -53,7 +53,6 @@ SZ.Audio = (function () {
     if (!c) return;
     const t = c.currentTime;
     const dur = 0.55;
-    // Low sawtooth mechanical rumble
     const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
     o.type = "sawtooth";
     o.frequency.setValueAtTime(58, t);
@@ -65,7 +64,6 @@ SZ.Audio = (function () {
     o.connect(f); f.connect(g); g.connect(c.destination);
     o.start(t); o.stop(t + dur + 0.02);
 
-    // Filtered white-noise steam/grit burst
     const bufSize = Math.floor(c.sampleRate * dur);
     const buf = c.createBuffer(1, bufSize, c.sampleRate);
     const data = buf.getChannelData(0);
@@ -112,6 +110,41 @@ SZ.Audio = (function () {
     o.start(t); o.stop(t + 0.26);
   }
 
+  // Metallic armor deflection clang
+  function shield() {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    [520, 785].forEach((freq, idx) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = idx === 0 ? "triangle" : "sine";
+      o.frequency.setValueAtTime(freq, t);
+      o.frequency.exponentialRampToValueAtTime(freq * 0.72, t + 0.16);
+      g.gain.setValueAtTime(idx === 0 ? 0.065 : 0.04, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+      o.connect(g); g.connect(c.destination);
+      o.start(t); o.stop(t + 0.2);
+    });
+  }
+
+  // Short overheat industrial warning pulse
+  function alarm() {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    [0, 0.12].forEach((off) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(640, t + off);
+      o.frequency.setValueAtTime(480, t + off + 0.05);
+      const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1400;
+      g.gain.setValueAtTime(0.045, t + off);
+      g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.095);
+      o.connect(f); f.connect(g); g.connect(c.destination);
+      o.start(t + off); o.stop(t + off + 0.1);
+    });
+  }
+
   function chime() {
     const c = ensure();
     if (!c) return;
@@ -128,9 +161,41 @@ SZ.Audio = (function () {
     });
   }
 
+  function victory() {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    [261.63, 329.63, 392.0, 523.25, 659.25].forEach((freq, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(freq, t + i * 0.09);
+      g.gain.setValueAtTime(0.001, t + i * 0.09);
+      g.gain.linearRampToValueAtTime(0.075, t + i * 0.09 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.09 + 0.55);
+      o.connect(g); g.connect(c.destination);
+      o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.6);
+    });
+  }
+
+  function defeat() {
+    const c = ensure();
+    if (!c) return;
+    const t = c.currentTime;
+    [220, 185, 146.8, 110].forEach((freq, i) => {
+      const o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(freq, t + i * 0.14);
+      f.type = "lowpass"; f.frequency.value = 420;
+      g.gain.setValueAtTime(0.065, t + i * 0.14);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + i * 0.14 + 0.42);
+      o.connect(f); f.connect(g); g.connect(c.destination);
+      o.start(t + i * 0.14); o.stop(t + i * 0.14 + 0.45);
+    });
+  }
+
   return {
     isEnabled: () => enabled,
     toggle() { enabled = !enabled; if (enabled) click(); return enabled; },
-    click, valve, drill, hiss, thud, chime
+    click, valve, drill, hiss, thud, shield, alarm, chime, victory, defeat
   };
 })();

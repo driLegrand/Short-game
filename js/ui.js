@@ -17,8 +17,25 @@ SZ.UI = (function () {
   let selectedCrewUid = null;
   let launching = false;
   let lastFrame = 0;
+  let cachedPreview = null;
 
   const $ = (id) => document.getElementById(id);
+
+  function invalidatePreview() {
+    cachedPreview = null;
+  }
+
+  function getTurnPreview() {
+    const run = E.getRun();
+    if (!run || run.status !== "drill" || !run.sector) return null;
+    if (!cachedPreview) cachedPreview = E.simulateTurn(false);
+    return cachedPreview;
+  }
+
+  function relicEmblemHtml(relic) {
+    const st = (relic && D.RELIC_TAG_STYLE[relic.tag]) || { icon: "◈", cls: "" };
+    return `<div class="bp-thumb emblem ${st.cls}">${st.icon}</div>`;
+  }
 
   // ========================================================================
   // VIEWPORT HEIGHT LOCK (Fixes Firefox Android dynamic toolbar cutoff)
@@ -98,6 +115,7 @@ SZ.UI = (function () {
     previewChassisIdx = (previewChassisIdx + delta + D.CHASSIS.length) % D.CHASSIS.length;
     const ch = currentPreviewChassis();
     const m = E.getMeta();
+    R.triggerFX({ type: "hangarSwitch", dir: delta });
     if (m.unlockedChassis[ch.id]) {
       E.selectChassis(ch.id);
     } else {
@@ -294,7 +312,7 @@ SZ.UI = (function () {
       $("mtp-title").textContent = selNode.type === "boss" ? `BOSS · ${st.boss.name}` : ni.title;
       $("mtp-sub").textContent = selNode.type === "boss" ? `${st.boss.desc} (${st.boss.depth} m)` : ni.sub;
       enterBtn.classList.toggle("hidden", !isAvail);
-      enterBtn.textContent = selNode.type === "workshop" ? "ENTRENIR" : selNode.type === "camp" ? "EXPLORER" : "DESCENDRE";
+      enterBtn.textContent = selNode.type === "workshop" ? "ENTRER" : selNode.type === "camp" ? "EXPLORER" : "DESCENDRE";
     } else {
       $("mtp-title").textContent = st.name;
       $("mtp-sub").textContent = "Touchez une cavité éclairée en ambre pour inspecter ou descendre.";
@@ -313,7 +331,8 @@ SZ.UI = (function () {
   function renderDrillHUD() {
     const run = E.getRun();
     if (!run || !run.sector) return;
-    const prev = E.simulateTurn(false);
+    invalidatePreview();
+    const prev = getTurnPreview();
     const st = E.getStratum();
 
     $("hud-stratum").textContent = st.short;
@@ -322,6 +341,12 @@ SZ.UI = (function () {
     $("hud-relic-count").textContent = run.relics.length;
     $("hud-crew-count").textContent = run.crew.length;
     $("btn-sound").classList.toggle("on", SZ.Audio.isEnabled());
+
+    // Live sector depth progress bar (current drilled + projected turn gain)
+    const pctNow = Math.min(100, Math.round((run.sector.drilled / Math.max(1, run.sector.targetDepth)) * 100));
+    const pctNext = Math.min(100, Math.round(((run.sector.drilled + prev.drillGain) / Math.max(1, run.sector.targetDepth)) * 100));
+    $("depth-bar-fill").style.width = pctNow + "%";
+    $("depth-bar-preview").style.width = pctNext + "%";
 
     const hEl = $("val-hull");
     hEl.textContent = `${run.hull}/${run.maxHull}`;
@@ -355,7 +380,7 @@ SZ.UI = (function () {
     $("drill-btn-sub").textContent = `+${prev.drillGain} m · ${hullTxt}${prev.overheatDmg > 0 ? " (SURCHAUFFE !)" : ""}`;
     $("drill-btn-sub").style.color = prev.netHullDmg > 0 ? "#f8b4aa" : "#c8eed0";
 
-    const hotDeckIdx = run.decks.findIndex((d) => d.temp >= 55);
+    const hotDeckIdx = run.decks.findIndex((d) => d.temp >= 45);
     $("btn-vent-all").disabled = run.ventedThisTurn || hotDeckIdx === -1;
     $("btn-vent-all").classList.toggle("red", !run.ventedThisTurn && run.decks.some((d) => d.temp >= E.getOverheatLimit() - 10));
 
@@ -364,9 +389,10 @@ SZ.UI = (function () {
       const dkName = D.DECKS[run.decks[c.deckIdx].id].short;
       const sel = selectedCrewUid === c.uid;
       const fatCls = c.fatigue >= 80 ? "crit" : c.fatigue >= 50 ? "warn" : "";
+      const restedTxt = c.restedBoost > 0 ? ` <span class='green'>+${Math.round(c.restedBoost * 100)}%</span>` : "";
       return `
         <button class="crew-chip ${sel ? "selected" : ""} ${c.fatigue >= 80 ? "tired" : ""}" data-crew="${c.uid}">
-          <div class="crew-chip-top">${rDef.short}${c.rank >= 2 ? "★" : ""}${c.restedBoost > 0 ? " <span class='green'>+25%</span>" : ""}</div>
+          <div class="crew-chip-top">${rDef.short}${c.rank >= 2 ? "★" : ""}${restedTxt}</div>
           <div class="crew-chip-deck">P${c.deckIdx + 1}·${dkName}</div>
           <div class="fat-track"><div class="fat-fill ${fatCls}" style="width:${Math.max(8, 100 - c.fatigue)}%"></div></div>
         </button>
@@ -412,7 +438,7 @@ SZ.UI = (function () {
     for (let p = 0; p < def.maxSteam; p++) pipsHtml += `<span class="s-pip ${p < dk.steam ? "lit" : ""}"></span>`;
     const canVent = !run.ventedThisTurn && dk.temp >= 45;
 
-    const prev = E.simulateTurn(false);
+    const prev = getTurnPreview();
     const rep = prev && prev.deckReports ? prev.deckReports[idx] : null;
     const liveStr = rep && rep.chips.length ? rep.chips.join(" · ") : "Aucune action active (ajoutez de la Vapeur ou un spécialiste)";
     $("ds-body").innerHTML = `
@@ -432,7 +458,7 @@ SZ.UI = (function () {
           <button class="steel-btn icon on" id="ds-st-p" ${dk.steam < def.maxSteam && run.steamLeft > 0 ? "" : "disabled"}>+</button>
         </div>
       </div>
-      ${canVent ? `<button class="plate-btn ice sm" id="ds-vent">PURGER (-35°C${E.hasRelic("live_steam") ? " · +42 m !" : ""})</button>` : ""}
+      ${canVent ? `<button class="plate-btn ice sm" id="ds-vent">PURGER (-35°C${E.hasRelic("live_steam") ? " · +40 m !" : ""})</button>` : ""}
     `;
 
     $("ds-st-m").onclick = () => E.setDeckSteam(idx, -1);
@@ -528,7 +554,7 @@ SZ.UI = (function () {
   function sceneBannerHtml(imgKey, kicker, title, tall = false) {
     return `
       <div class="scene-banner ${tall ? "tall" : ""}">
-        <img src="${imgKey}.jpg" alt="${title}" />
+        <img src="${D.assetUrl(imgKey)}" alt="${title}" />
         <div class="scene-banner-grad">
           <div class="scene-banner-kicker">${kicker}</div>
           <div class="scene-banner-title">${title}</div>
@@ -562,24 +588,24 @@ SZ.UI = (function () {
   function draftThumbHtml(c, run) {
     if (c.kind === "deck") {
       const def = D.DECKS[c.deckId];
-      return `<div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>`;
+      return `<div class="bp-thumb"><img src="${D.assetUrl(def.img)}" alt="${def.short}" /></div>`;
     }
     if (c.kind === "upgrade") {
       const dk = run.decks[c.deckIdx];
       const def = D.DECKS[dk.id];
-      return `<div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>`;
+      return `<div class="bp-thumb"><img src="${D.assetUrl(def.img)}" alt="${def.short}" /></div>`;
     }
     if (c.kind === "recruit") {
       const rDef = D.ROLES[c.roleId];
-      return `<div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>`;
+      return `<div class="bp-thumb portrait"><img src="${D.assetUrl(rDef.img)}" alt="${rDef.name}" /></div>`;
     }
     if (c.kind === "promote") {
       const m = run.crew.find((x) => x.uid === c.crewUid);
       const rDef = m ? D.ROLES[m.role] : D.ROLES.driller;
-      return `<div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>`;
+      return `<div class="bp-thumb portrait"><img src="${D.assetUrl(rDef.img)}" alt="${rDef.name}" /></div>`;
     }
-    // Relic geometric stamp
-    return `<div class="bp-thumb emblem">◈</div>`;
+    const rel = D.RELICS.find((x) => x.id === c.relicId);
+    return relicEmblemHtml(rel);
   }
 
   function openDraftModal(draft) {
@@ -601,7 +627,13 @@ SZ.UI = (function () {
       </button>
     `).join("");
 
-    const draftBanner = draft.isBoss ? sceneBannerHtml("boss_" + run.stratum, "BARRIÈRE PERCÉE", draft.title) : (draft.title.includes("42 Fer") || draft.title.includes("53 Fer")) ? sceneBannerHtml("ev_vein", "FILON EXTRAIT", draft.title) : "";
+    const draftBanner = draft.isBoss
+      ? sceneBannerHtml("boss_" + run.stratum, "BARRIÈRE PERCÉE", draft.title)
+      : draft.nodeType === "rich"
+        ? sceneBannerHtml("ev_vein", "FILON EXTRAIT", draft.title)
+        : draft.nodeType === "hazard"
+          ? sceneBannerHtml("ev_camp", "FAILLE FRANCHIE", draft.title)
+          : "";
     openModal(draft.title, `
       ${draftBanner}
       <div class="bp-desc">Sélectionnez un plan ou une relique à intégrer à la foreuse :</div>
@@ -626,7 +658,7 @@ SZ.UI = (function () {
       const def = D.DECKS[dk.id];
       return `
         <button class="bp-card deck" data-slot="${idx}">
-          <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+          <div class="bp-thumb"><img src="${D.assetUrl(def.img)}" alt="${def.short}" /></div>
           <div class="bp-info">
             <div class="bp-top"><strong>ÉTAGE ${idx + 1} · ${def.name}</strong><span class="brass-tag">NIV ${dk.lv}</span></div>
             <div class="bp-desc">Remplacer par <strong>${newDef.name}</strong>.</div>
@@ -655,18 +687,41 @@ SZ.UI = (function () {
     };
   }
 
+  function workshopSynergyHint(decks, idx) {
+    const dk = decks[idx];
+    const notes = [];
+    if (dk.id === "boiler" && idx > 0) notes.push(`▲ Booste ${D.DECKS[decks[idx - 1].id].short}`);
+    if (dk.id === "overcharge" && idx < 4) notes.push(`▼ Amplifie ${D.DECKS[decks[idx + 1].id].short}`);
+    if (dk.id === "relay") {
+      const adj = [idx - 1, idx + 1].filter((k) => k >= 0 && k <= 4).map((k) => D.DECKS[decks[k].id].short);
+      if (adj.length) notes.push(`⇅ Relais → ${adj.join(" & ")}`);
+    }
+    if (dk.id === "workshop") {
+      const match = [idx - 1, idx + 1].some((k) => k >= 0 && k <= 4 && (decks[k].id === "drive" || decks[k].id === "airlock"));
+      if (match) notes.push("⇅ +4B synergie active");
+    }
+    if (dk.id === "greenhouse" && idx < 4 && decks[idx + 1].id === "boiler") notes.push("▲ Chauffée par Chaudière");
+    if (dk.id === "cryo") {
+      const hotAdj = [idx - 1, idx + 1].some((k) => k >= 0 && k <= 4 && (decks[k].id === "boiler" || decks[k].id === "overcharge" || decks[k].id === "drive"));
+      if (hotAdj) notes.push("⇅ Capte chaleur voisine → B");
+    }
+    return notes.join(" · ");
+  }
+
   function openWorkshopModal(shop) {
     const run = E.getRun();
     if (!run || !shop) return;
 
     const orderHtml = run.decks.map((dk, idx) => {
       const def = D.DECKS[dk.id];
+      const synTxt = workshopSynergyHint(run.decks, idx);
       return `
         <div class="rig-order-row">
-          <img class="rig-order-thumb" src="${def.img}.jpg" alt="${def.short}" />
+          <img class="rig-order-thumb" src="${D.assetUrl(def.img)}" alt="${def.short}" />
           <div class="rig-order-info">
             <strong>${idx + 1}. ${def.name} ${dk.lv === 2 ? `(${dk.branch})` : ""}</strong>
             <span>${dk.lv === 1 ? "Spécialisable Niv.2 (30 Fer)" : "Niveau Max"}</span>
+            ${synTxt ? `<div class="ws-syn-row">${synTxt}</div>` : ""}
           </div>
           <div class="rig-order-btns">
             <button class="steel-btn icon sm" data-up="${idx}" ${idx === 0 ? "disabled" : ""}>▲</button>
@@ -679,10 +734,11 @@ SZ.UI = (function () {
 
     const relicsHtml = shop.relics.map((item, idx) => {
       const r = D.RELICS.find((x) => x.id === item.id);
+      const st = (r && D.RELIC_TAG_STYLE[r.tag]) || { icon: "◈" };
       return `
         <div class="rig-order-row">
           <div class="rig-order-info">
-            <strong class="amber">${r.name} · ${r.tag}</strong>
+            <strong class="amber">${st.icon} ${r.name} · ${r.tag}</strong>
             <span>${r.desc}</span>
           </div>
           <button class="plate-btn sm ${item.bought ? "green" : ""}" data-buy-r="${idx}" ${item.bought || run.scrap < item.price ? "disabled" : ""}>
@@ -697,7 +753,7 @@ SZ.UI = (function () {
       const d = D.DECKS[shop.deck.id];
       deckHtml = `
         <div class="rig-order-row">
-          <img class="rig-order-thumb" src="${d.img}.jpg" alt="${d.short}" />
+          <img class="rig-order-thumb" src="${D.assetUrl(d.img)}" alt="${d.short}" />
           <div class="rig-order-info">
             <strong class="ice">Plan : ${d.name}</strong>
             <span>${d.desc}</span>
@@ -711,9 +767,13 @@ SZ.UI = (function () {
 
     openModal(`ATELIER SOUTERRAIN · ${run.scrap} FER`, `
       ${sceneBannerHtml("ev_workshop", "HALTE TECHNIQUE", "ATELIER DE RÉAGENCEMENT")}
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span class="green" style="font-family:var(--mono);font-size:11px;font-weight:800;">COQUE ${run.hull}/${run.maxHull}</span>
-        <button class="plate-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>SOUDER +30 COQUE (18 F)</button>
+      <div class="ws-actions-bar">
+        <button class="plate-btn green sm" id="btn-shop-heal" ${run.scrap >= 18 && run.hull < run.maxHull ? "" : "disabled"}>SOUDER +30♥ (18 F)</button>
+        <button class="plate-btn ice sm" id="btn-shop-rest" ${!shop.rested && run.scrap >= 14 ? "" : "disabled"}>${shop.rested ? "ÉQUIPAGE REPOSÉ ✓" : "PAUSE -40% FAT (14 F)"}</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:10px;color:var(--muted);">
+        <span class="green">COQUE ${run.hull}/${run.maxHull}</span>
+        <span>MORAL ${run.morale}%</span>
       </div>
       <div class="section-bar">ORDRE VERTICAL DES PONTS (GRATUIT)</div>
       ${orderHtml}
@@ -724,6 +784,7 @@ SZ.UI = (function () {
     `, { hideClose: true });
 
     $("btn-shop-heal").onclick = () => { E.shopRepairHull(); openWorkshopModal(shop); };
+    $("btn-shop-rest").onclick = () => { E.shopRestCrew(); openWorkshopModal(shop); };
     $("modal-body").querySelectorAll("[data-up]").forEach((b) => {
       b.onclick = () => { const i = parseInt(b.dataset.up, 10); E.swapDeckOrder(i, i - 1); openWorkshopModal(shop); };
     });
@@ -747,14 +808,14 @@ SZ.UI = (function () {
     openModal(`SPÉCIALISATION : ${def.name.toUpperCase()}`, `
       <div class="bp-desc">Choisissez la branche Niv.2 définitive (30 Ferraille) :</div>
       <button class="bp-card upgrade" id="br-a">
-        <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+        <div class="bp-thumb"><img src="${D.assetUrl(def.img)}" alt="${def.short}" /></div>
         <div class="bp-info">
           <div class="bp-top"><strong>BRANCHE A · ${def.branchA.name}</strong></div>
           <div class="bp-desc">${def.branchA.desc}</div>
         </div>
       </button>
       <button class="bp-card deck" id="br-b">
-        <div class="bp-thumb"><img src="${def.img}.jpg" alt="${def.short}" /></div>
+        <div class="bp-thumb"><img src="${D.assetUrl(def.img)}" alt="${def.short}" /></div>
         <div class="bp-info">
           <div class="bp-top"><strong>BRANCHE B · ${def.branchB.name}</strong></div>
           <div class="bp-desc">${def.branchB.desc}</div>
@@ -794,7 +855,8 @@ SZ.UI = (function () {
     if (!run) return;
     openModal(`RELIQUES ACTIVES (${run.relics.length})`, run.relics.map((rid) => {
       const r = D.RELICS.find((x) => x.id === rid);
-      return `<div class="bp-card" style="cursor:default;"><div class="bp-thumb emblem">◈</div><div class="bp-info"><div class="bp-top"><strong>${r.name}</strong><span class="brass-tag">${r.tag}</span></div><div class="bp-desc">${r.desc}</div></div></div>`;
+      if (!r) return "";
+      return `<div class="bp-card" style="cursor:default;">${relicEmblemHtml(r)}<div class="bp-info"><div class="bp-top"><strong>${r.name}</strong><span class="brass-tag">${r.tag}</span></div><div class="bp-desc">${r.desc}</div></div></div>`;
     }).join(""));
   }
 
@@ -806,7 +868,7 @@ SZ.UI = (function () {
       const tDef = D.TRAITS.find((t) => t.id === c.trait);
       return `
         <div class="bp-card crew" style="cursor:default;">
-          <div class="bp-thumb portrait"><img src="${rDef.img}.png" alt="${rDef.name}" /></div>
+          <div class="bp-thumb portrait"><img src="${D.assetUrl(rDef.img)}" alt="${rDef.name}" /></div>
           <div class="bp-info">
             <div class="bp-top"><strong>${c.name} · ${rDef.name} ${c.rank >= 2 ? "★" : ""}</strong><span class="brass-tag">FAT ${c.fatigue}%</span></div>
             <div class="bp-desc">${rDef.bonus}</div>
@@ -823,10 +885,15 @@ SZ.UI = (function () {
     const rows = run.decks.map((dk, i) => {
       const def = D.DECKS[dk.id];
       const br = dk.lv === 2 ? (dk.branch === "A" ? def.branchA.name : def.branchB.name) : "Niv.1";
+      const synTxt = workshopSynergyHint(run.decks, i);
       return `
         <div class="rig-order-row">
-          <img class="rig-order-thumb" src="${def.img}.jpg" alt="${def.short}" />
-          <div class="rig-order-info"><strong>${i + 1}. ${def.name} (${br})</strong><span>${def.desc}</span></div>
+          <img class="rig-order-thumb" src="${D.assetUrl(def.img)}" alt="${def.short}" />
+          <div class="rig-order-info">
+            <strong>${i + 1}. ${def.name} (${br})</strong>
+            <span>${def.desc}</span>
+            ${synTxt ? `<div class="ws-syn-row">${synTxt}</div>` : ""}
+          </div>
         </div>
       `;
     }).join("");
@@ -846,13 +913,13 @@ SZ.UI = (function () {
       : `La pression des profondeurs a eu raison de la coque à ${Math.round(run.totalDepth)} m. Vos capsules de carottes sont néanmoins remontées au Hangar Polaire pour renforcer votre prochaine descente.`;
 
     openModal(title, `
-      ${sceneBannerHtml(victory ? "end_victory" : "end_defeat", victory ? "PERCÉE TOTALE" : "CAPSULES REMONTEES", victory ? "STRATE ZÉRO ATTEINTE" : "FIN D'EXPÉDITION", true)}
+      ${sceneBannerHtml(victory ? "end_victory" : "end_defeat", victory ? "PERCÉE TOTALE" : "CAPSULES REMONTÉES", victory ? "STRATE ZÉRO ATTEINTE" : "FIN D'EXPÉDITION", true)}
       <div class="story-panel">${text}</div>
       <div class="stats-2col">
         <div class="stat-tile"><small>PROFONDEUR</small><strong>${Math.round(run.totalDepth)} m</strong></div>
         <div class="stat-tile"><small>CAROTTES GAGNÉES</small><strong class="green">+${run.finalCoresBanked || 0} ◆</strong></div>
-        <div class="stat-tile"><small>SECTEURS PERCÉS</small><strong>${run.stats.sectors}</strong></div>
-        <div class="stat-tile"><small>RELIQUES</small><strong>${run.relics.length}</strong></div>
+        <div class="stat-tile"><small>SECTEURS · TOURS</small><strong>${run.stats.sectors} · ${run.stats.turns}T</strong></div>
+        <div class="stat-tile"><small>RELIQUES · CONTRES</small><strong>${run.relics.length} · ${run.stats.threatsBlocked}</strong></div>
       </div>
       <button class="plate-btn green" id="btn-sum-base">RETOUR AU HANGAR POLAIRE</button>
     `, { hideClose: true });
@@ -863,11 +930,10 @@ SZ.UI = (function () {
     };
   }
 
-
   function openForecastModal() {
     const run = E.getRun();
     if (!run || !run.sector) return;
-    const prev = E.simulateTurn(false);
+    const prev = getTurnPreview();
     const limit = E.getOverheatLimit();
 
     const threatsHtml = prev.threatOutcomes.map((o) => `
@@ -907,25 +973,66 @@ SZ.UI = (function () {
     `);
   }
 
-  function openGuideModal() {
-    openModal("GUIDE TACTIQUE · STRATE ZÉRO", `
-      <div class="guide-rule">
-        <strong>1. PHYSIQUE VERTICALE ENTRE LES 5 PONTS</strong>
-        <span>• <strong>La chaleur monte (▲) :</strong> un pont chaud chauffe le pont au-dessus. Mettez Chaudière ou Foreuse en bas pour réchauffer le rig (et booster le pont juste au-dessus de la Chaudière de +20% !).<br>• <strong>L'eau coule vers le bas (▼) :</strong> 1💧 réduit de -35%, 2💧 inonde et coupe le pont. Placez <strong>Pompes</strong> ou <strong>Sas</strong> en dessous pour la capter.<br>• <strong>Les badges sur les poutres</strong> entre étages montrent en direct chaque transfert actif.</span>
+  function openGuideModal(activeTab = "guide") {
+    const deckList = Object.values(D.DECKS);
+    const tabsHtml = `
+      <div class="modal-tabs">
+        <button class="modal-tab ${activeTab === "guide" ? "active" : ""}" data-gtab="guide">GUIDE</button>
+        <button class="modal-tab ${activeTab === "decks" ? "active" : ""}" data-gtab="decks">PONTS (${deckList.length})</button>
+        <button class="modal-tab ${activeTab === "relics" ? "active" : ""}" data-gtab="relics">RELIQUES (${D.RELICS.length})</button>
       </div>
-      <div class="guide-rule">
-        <strong>2. CONTRER CHAQUE MENACE (PAS JUSTE LA FOREUSE !)</strong>
-        <span>• <strong>Roche Dure (-35% forage) :</strong> contrée par le <strong>Sonar</strong>, la <strong>Foreuse chaude (≥45°C)</strong> ou <strong>Foreuse Diamant</strong>.<br>• <strong>Chocs Coque (-♥) :</strong> le <strong>Blindage (B)</strong> est <em>temporaire pour le tour</em> et absorbe les coups avant la Coque (Atelier, Cryo sur pont chaud, Pompes, Sas).<br>• <strong>Surchauffe (≥85°C) :</strong> -10♥ et -8% Moral → utilisez <strong>PURGE</strong> ou <strong>Échangeur Cryo</strong> (qui transforme la chaleur en Blindage !).</span>
-      </div>
-      <div class="guide-rule">
-        <strong>3. ÉQUIPAGE, FATIGUE &amp; MORAL</strong>
-        <span>• Un spécialiste sur un pont actif gagne <strong>+22% fatigue/tour</strong> (à ≥80%, efficacité -40%).<br>• Faites-le passer 1 tour au <strong>Dortoir</strong> : il perd -50% fatigue ET gagne <strong>REPOSÉ (+25% au tour suivant)</strong>.<br>• Moral ≥75% = <strong>+15% global</strong> ; Moral ≤30% = <strong>-20% global</strong>.</span>
-      </div>
-      <div class="guide-rule">
-        <strong>4. LÉGENDE DES SYMBOLES SUR LES PONTS</strong>
-        <span><strong>+m</strong> Forage · <strong>B</strong> Blindage du tour · <strong>♥</strong> Coque · <strong>V</strong> Vapeur · <strong>F</strong> Ferraille · <strong>◆</strong> Carottes · <strong>💧</strong> Eau · <strong>22°→38°</strong> Température actuelle → fin de tour.</span>
-      </div>
-    `);
+    `;
+
+    let bodyHtml = "";
+    if (activeTab === "guide") {
+      bodyHtml = `
+        <div class="guide-rule">
+          <strong>1. PHYSIQUE VERTICALE ENTRE LES 5 PONTS</strong>
+          <span>• <strong>La chaleur monte (▲) :</strong> un pont chaud chauffe le pont au-dessus. Mettez Chaudière ou Foreuse en bas pour réchauffer le rig (et booster le pont juste au-dessus de la Chaudière de +20% !).<br>• <strong>L'eau coule vers le bas (▼) :</strong> 1💧 réduit de -35%, 2💧 inonde et coupe le pont. Placez <strong>Pompes</strong> ou <strong>Sas</strong> en dessous pour la capter.<br>• <strong>Les badges sur les poutres</strong> entre étages montrent en direct chaque transfert actif.</span>
+        </div>
+        <div class="guide-rule">
+          <strong>2. CONTRER CHAQUE MENACE (PAS JUSTE LA FOREUSE !)</strong>
+          <span>• <strong>Roche Dure (-35% forage) :</strong> contrée par le <strong>Sonar</strong>, la <strong>Foreuse chaude (≥45°C)</strong> ou <strong>Foreuse Diamant</strong>.<br>• <strong>Chocs Coque (-♥) :</strong> le <strong>Blindage (B)</strong> est <em>temporaire pour le tour</em> et absorbe les coups avant la Coque (Atelier, Cryo sur pont chaud, Pompes, Sas).<br>• <strong>Surchauffe (≥85°C) :</strong> -10♥ et -8% Moral → utilisez <strong>PURGE</strong> ou <strong>Échangeur Cryo</strong> (qui transforme la chaleur en Blindage !).</span>
+        </div>
+        <div class="guide-rule">
+          <strong>3. ÉQUIPAGE, FATIGUE &amp; MORAL</strong>
+          <span>• Un spécialiste sur un pont actif gagne <strong>+22% fatigue/tour</strong> (à ≥80%, efficacité -40%). Touchez un spécialiste pour voir ses ponts <strong>★ MÉTIER</strong>.<br>• Faites-le passer 1 tour au <strong>Dortoir</strong> : il perd -50% fatigue ET gagne <strong>REPOSÉ (+25% au tour suivant)</strong>.<br>• Moral ≥75% = <strong>+15% global</strong> ; Moral ≤30% = <strong>-20% global</strong>.</span>
+        </div>
+        <div class="guide-rule">
+          <strong>4. LÉGENDE &amp; RACCOURCIS</strong>
+          <span><strong>+m</strong> Forage · <strong>B</strong> Blindage · <strong>♥</strong> Coque · <strong>V</strong> Vapeur (touchez <strong>VAP</strong> pour réinitialiser) · <strong>F</strong> Ferraille · <strong>◆</strong> Carottes · <strong>💧</strong> Eau · <strong>Échap</strong> ferme un panneau.</span>
+        </div>
+      `;
+    } else if (activeTab === "decks") {
+      bodyHtml = deckList.map((d) => `
+        <div class="bp-card deck" style="cursor:default;">
+          <div class="bp-thumb"><img src="${D.assetUrl(d.img)}" alt="${d.short}" /></div>
+          <div class="bp-info">
+            <div class="bp-top"><strong>${d.name}</strong><span class="brass-tag">${d.archetype.toUpperCase()}</span></div>
+            <div class="bp-desc">${d.desc}</div>
+            <div class="bp-syn">A: ${d.branchA.name} · B: ${d.branchB.name}</div>
+          </div>
+        </div>
+      `).join("");
+    } else {
+      bodyHtml = D.RELICS.map((r) => `
+        <div class="bp-card" style="cursor:default;">
+          ${relicEmblemHtml(r)}
+          <div class="bp-info">
+            <div class="bp-top"><strong>${r.name}</strong><span class="brass-tag">${r.tag}</span></div>
+            <div class="bp-desc">${r.desc}</div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    openModal("MANUEL & ARCHIVES · STRATE ZÉRO", tabsHtml + bodyHtml);
+    $("modal-body").querySelectorAll("[data-gtab]").forEach((btn) => {
+      btn.onclick = () => {
+        SZ.Audio.click(1.05);
+        openGuideModal(btn.dataset.gtab);
+      };
+    });
   }
 
   function openSystemModal() {
@@ -974,8 +1081,7 @@ SZ.UI = (function () {
     const dt = Math.min(0.1, (ts - lastFrame) / 1000);
     lastFrame = ts;
 
-    const run = E.getRun();
-    const preview = (screen === "drill" && run && run.status === "drill") ? E.simulateTurn(false) : null;
+    const preview = screen === "drill" ? getTurnPreview() : null;
     R.drawFrame($("world-canvas"), screen, {
       previewChassisId: currentPreviewChassis().id,
       selectedBpId,
@@ -1003,7 +1109,7 @@ SZ.UI = (function () {
     $("btn-hangar-pressure").onclick = () => cyclePressure();
     $("btn-hangar-bench").onclick = () => { SZ.Audio.click(1.05); openBlueprintScreen(); };
     $("btn-base-sound").onclick = () => { SZ.Audio.toggle(); renderHangarHUD(); };
-    $("btn-base-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
+    $("btn-base-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal("guide"); };
     $("btn-base-sys").onclick = () => openSystemModal();
     $("btn-resume-run").onclick = () => {
       const run = E.getRun();
@@ -1019,7 +1125,7 @@ SZ.UI = (function () {
     // Map controls
     $("btn-map-rig").onclick = () => openRigQuickModal();
     $("btn-map-relics").onclick = () => openRelicsModal();
-    $("btn-map-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
+    $("btn-map-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal("guide"); };
     $("btn-map-sys").onclick = () => openSystemModal();
     $("btn-map-enter").onclick = () => {
       if (selectedMapNodeId) E.enterMapNode(selectedMapNodeId);
@@ -1029,8 +1135,11 @@ SZ.UI = (function () {
     $("btn-relics").onclick = () => openRelicsModal();
     $("btn-crew-info").onclick = () => openCrewModal();
     $("btn-sound").onclick = () => { SZ.Audio.toggle(); renderDrillHUD(); };
-    $("btn-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal(); };
+    $("btn-help").onclick = () => { SZ.Audio.click(1.05); openGuideModal("guide"); };
     $("threat-strip").onclick = () => { SZ.Audio.click(1.05); openForecastModal(); };
+    $("pill-steam").onclick = () => {
+      if (E.clearAllSteam()) showToast("Répartition de Vapeur réinitialisée.", "");
+    };
     $("btn-sys").onclick = () => openSystemModal();
     $("ds-close").onclick = () => closeDeckSheet();
     $("modal-close").onclick = () => closeModal();
@@ -1060,7 +1169,28 @@ SZ.UI = (function () {
 
     $("world-canvas").addEventListener("click", handleCanvasTap);
 
+    // Keyboard ergonomics for desktop players
+    window.addEventListener("keydown", (e) => {
+      if (e.target && (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT")) return;
+      if (e.key === "Escape") {
+        if (!$("modal-backdrop").classList.contains("hidden") && !$("modal-close").classList.contains("hidden")) {
+          closeModal();
+        } else if (selectedDeckIdx !== null) {
+          closeDeckSheet();
+        } else if (selectedCrewUid) {
+          selectedCrewUid = null;
+          renderDrillHUD();
+        } else if (screen === "blueprint") {
+          setScreen("base");
+        }
+      } else if (screen === "base" && $("modal-backdrop").classList.contains("hidden")) {
+        if (e.key === "ArrowLeft") stepChassis(-1);
+        else if (e.key === "ArrowRight") stepChassis(+1);
+      }
+    });
+
     E.onEvent((ev, data) => {
+      invalidatePreview();
       if (ev === "metaChanged") {
         if (screen === "base") renderHangarHUD();
         else if (screen === "blueprint") renderBlueprintHUD();
