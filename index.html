@@ -8,16 +8,16 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>STRATE ZÉRO</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='28' fill='%230b1015'/%3E%3Crect x='54' y='24' width='84' height='92' rx='8' fill='%23232c33' stroke='%23d9933b' stroke-width='5'/%3E%3Cpolygon points='54,116 138,116 96,174' fill='%235a6870' stroke='%23d9933b' stroke-width='4'/%3E%3Cline x1='54' y1='56' x2='138' y2='56' stroke='%23d9933b' stroke-width='3'/%3E%3Cline x1='54' y1='86' x2='138' y2='86' stroke='%23d9933b' stroke-width='3'/%3E%3C/svg%3E" />
-  <link rel="manifest" href="manifest.json?v=sz9" />
-  <link rel="stylesheet" href="css/style.css?v=sz9" />
+  <link rel="manifest" href="manifest.json?v=sz11" />
+  <link rel="stylesheet" href="css/style.css?v=sz11" />
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 100% FULLSCREEN INTERACTIVE 2D CANVAS (Hangar Polaire / Coupe Géologique / Forage 2D) -->
+    <!-- 100% FULLSCREEN INTERACTIVE 2D CANVAS (Hangar / Carte / Foreuse 2D) -->
     <canvas id="world-canvas" class="world-canvas"></canvas>
 
     <!-- ================================================================
-         OVERLAY 1: HANGAR POLAIRE (Diegetic Menu HUD over Live Hangar Canvas)
+         OVERLAY 1: HANGAR POLAIRE (Menu Principal)
          ================================================================ -->
     <header id="hud-hangar-top" class="hangar-top">
       <div class="hangar-brand-row">
@@ -50,6 +50,12 @@
         </div>
       </div>
 
+      <button id="hangar-keepsake-row" class="keepsake-bar hidden" type="button">
+        <span class="ks-lbl">SOUVENIR DE DÉPART</span>
+        <strong class="ks-val" id="val-hangar-ks">AUCUN</strong>
+        <span class="ks-act">CHOISIR ▸</span>
+      </button>
+
       <div class="chassis-plaque" id="chassis-plaque">
         <div class="plaque-head">
           <span class="plaque-name" id="plaque-name">L'ENCLUME</span>
@@ -77,13 +83,13 @@
     </footer>
 
     <!-- ================================================================
-         OVERLAY 1B: TABLE À DESSIN BLUEPRINT (Permanent Meta-Upgrades)
+         OVERLAY 1B: TABLE À DESSIN BLUEPRINT (Hades Mechanic Unlocks)
          ================================================================ -->
     <header id="hud-bp-top" class="bp-hud-top hidden">
       <div class="hud-r1">
         <div class="hud-left-meta">
           <button class="steel-btn" id="btn-bp-back">◀ HANGAR</button>
-          <span class="stratum-plate">PLANS · BASE POLAIRE</span>
+          <span class="stratum-plate">ÉTABLI · DÉBLOCAGES</span>
         </div>
         <div class="hud-right-btns">
           <span class="gauge-chip amber" id="bp-cores">◆ 0</span>
@@ -95,19 +101,19 @@
     <footer id="hud-bp-bottom" class="bp-hud-bottom hidden">
       <div class="bp-inspect-plate" id="bp-inspect-plate">
         <div class="bpi-head">
-          <strong class="plaque-name" id="bpi-name">RIVETS D'ACIER</strong>
-          <span class="brass-tag" id="bpi-lv">NIV 0 / 4</span>
+          <strong class="plaque-name" id="bpi-name">VANNE DE PURGE</strong>
+          <span class="brass-tag" id="bpi-lv">NIV 0 / 1</span>
         </div>
-        <div class="bpi-desc" id="bpi-desc">Touchez un nœud sur le plan bleu pour inspecter et installer une amélioration permanente.</div>
+        <div class="bpi-desc" id="bpi-desc">Touchez un nœud sur le plan bleu pour inspecter et débloquer une mécanique permanente.</div>
         <div class="bpi-actions">
           <div class="bpi-pips" id="bpi-pips"></div>
-          <button class="plate-btn green" id="btn-bp-buy">INSTALLER</button>
+          <button class="plate-btn green" id="btn-bp-buy">DÉBLOQUER</button>
         </div>
       </div>
     </footer>
 
     <!-- ================================================================
-         OVERLAY 2: COUPE GÉOLOGIQUE (Diegetic Map HUD over Carved Tunnels Canvas)
+         OVERLAY 2: COUPE GÉOLOGIQUE MAP HUD
          ================================================================ -->
     <header id="hud-map-top" class="map-hud-top hidden">
       <div class="hud-r1">
@@ -117,6 +123,7 @@
           <span class="turn-readout" id="map-asc">P1</span>
         </div>
         <div class="hud-right-btns">
+          <button class="steel-btn" id="btn-map-deck" title="Voir votre Deck">🃏<span id="map-deck-count">10</span></button>
           <button class="steel-btn" id="btn-map-rig">RIG</button>
           <button class="steel-btn" id="btn-map-relics">◈<span id="map-relic-count">0</span></button>
           <button class="steel-btn icon" id="btn-map-help">?</button>
@@ -130,49 +137,47 @@
       <div class="map-target-plate" id="map-target-plate">
         <div class="mtp-info">
           <strong id="mtp-title">SONDE GÉOLOGIQUE</strong>
-          <span id="mtp-sub">Touchez une cavité éclairée par le sonar pour tracer la descente.</span>
+          <span id="mtp-sub">Touchez une cavité éclairée en ambre pour inspecter ou descendre.</span>
         </div>
         <button class="plate-btn green hidden" id="btn-map-enter">DESCENDRE</button>
       </div>
     </footer>
 
     <!-- ================================================================
-         OVERLAY 3: DRILLING HUD (100% Portrait Cutaway, Crystal-Clear Preview)
+         OVERLAY 3: DRILLING DECKBUILDER HUD
          ================================================================ -->
     <header id="hud-top" class="hud-top hidden">
       <div class="hud-r1">
         <div class="hud-left-meta">
           <span class="stratum-plate" id="hud-stratum">STRATE I</span>
-          <span class="depth-readout" id="hud-depth">0 / 120 m</span>
+          <span class="depth-readout" id="hud-depth">0 / 42 m</span>
           <span class="turn-readout" id="hud-turn">T1</span>
         </div>
         <div class="hud-right-btns">
+          <button class="steel-btn" id="btn-deck-view" title="Deck complet">🃏<span id="hud-deck-count">10</span></button>
           <button class="steel-btn" id="btn-relics" title="Reliques">◈<span id="hud-relic-count">0</span></button>
-          <button class="steel-btn" id="btn-crew-info" title="Équipage">♦<span id="hud-crew-count">4</span></button>
-          <button class="steel-btn icon" id="btn-help" title="Guide des mécaniques">?</button>
+          <button class="steel-btn" id="btn-crew-info" title="Équipage &amp; Ponts">♦<span id="hud-crew-count">4</span></button>
+          <button class="steel-btn icon" id="btn-help" title="Guide">?</button>
           <button class="steel-btn icon" id="btn-sound" title="Audio">♪</button>
           <button class="steel-btn icon" id="btn-sys" title="Système">⚙</button>
         </div>
       </div>
 
-      <div class="depth-bar-track" aria-label="Progression du secteur">
-        <div class="depth-bar-preview" id="depth-bar-preview"></div>
+      <div class="depth-bar-track" aria-label="Progression de perçage">
         <div class="depth-bar-fill" id="depth-bar-fill"></div>
+        <div class="depth-ms-mark" id="depth-ms-0" style="left:50%;"></div>
+        <div class="depth-ms-mark boss hidden" id="depth-ms-1" style="left:66%;"></div>
       </div>
 
       <div class="hud-r2">
-        <div class="stat-gauge" id="pill-hull" title="Coque actuelle (+Blindage temporaire de ce tour)">
+        <div class="stat-gauge" id="pill-hull" title="Coque actuelle (+Bouclier ce tour)">
           <span class="sg-lbl">COQUE</span>
-          <strong class="sg-val green" id="val-hull">105/105</strong>
-          <span class="sg-arm hidden" id="val-armor">+0B</span>
+          <strong class="sg-val green" id="val-hull">26/26</strong>
+          <span class="sg-arm hidden" id="val-armor">+0🛡</span>
         </div>
-        <div class="stat-gauge clickable" id="pill-steam" role="button" tabindex="0" title="Vapeur disponible (cliquez pour réinitialiser la répartition)">
-          <span class="sg-lbl">VAP</span>
-          <strong class="sg-val amber" id="val-steam">4/4</strong>
-        </div>
-        <div class="stat-gauge">
-          <span class="sg-lbl">MOR</span>
-          <strong class="sg-val" id="val-morale">70%</strong>
+        <div class="stat-gauge" title="Multiplicateur de forage actif">
+          <span class="sg-lbl">MULT</span>
+          <strong class="sg-val" id="val-mult">×1</strong>
         </div>
         <div class="stat-gauge">
           <span class="sg-lbl">FER</span>
@@ -184,12 +189,11 @@
         </div>
       </div>
 
-      <!-- Clickable Telegraphed Threat & Turn Forecast Strip -->
       <div class="threat-plate clickable" id="threat-strip" role="button" tabindex="0">
         <div class="threat-head">
           <span class="led red" id="threat-led"></span>
-          <span class="threat-sector" id="threat-sector">SECTEUR</span>
-          <span class="threat-preview" id="threat-preview">FORAGE +0 m</span>
+          <span class="threat-sector" id="threat-sector">GALERIE</span>
+          <span class="threat-preview" id="threat-preview">Poche : 21 m</span>
           <span class="threat-more">DÉTAIL ▸</span>
         </div>
         <div class="threat-chips" id="threat-chips"></div>
@@ -212,17 +216,20 @@
       <div class="deck-sheet-body" id="ds-body"></div>
     </div>
 
-    <!-- Fixed Bottom Tactical Dock (Crew + FORER Lever) -->
+    <!-- Fixed Bottom Deckbuilder Hand Dock -->
     <footer id="hud-bottom" class="hud-bottom hidden">
-      <div class="crew-dock" id="crew-dock"></div>
-      <div class="action-dock">
-        <button class="plate-btn steel dock-aux" id="btn-vent-all">PURGE</button>
-        <button class="plate-btn drill-lever" id="btn-drill">
-          <span class="lever-main">FORER · FIN DU TOUR</span>
-          <span class="lever-sub" id="drill-btn-sub">+30 m · COQUE OK</span>
-        </button>
-        <button class="plate-btn steel dock-aux" id="btn-view-map">RIG</button>
+      <div class="hand-toolbar">
+        <div class="hand-tools-left">
+          <div class="steam-orb" id="orb-steam" title="Vapeur disponible ce tour">⚡ 3/3</div>
+          <button class="steel-btn sm" id="btn-pile-draw" title="Pioche / Défausse">P:<span id="val-draw">6</span> · D:<span id="val-disc">0</span></button>
+          <button class="plate-btn ice sm hidden" id="btn-purge" title="Purger 1 pont 🔥 CHAUD (1×/tour)">PURGE 🔥</button>
+        </div>
+        <div class="hand-tools-right">
+          <span class="move-pill" id="pill-moves" title="Touchez un spécialiste puis un pont pour le déplacer">♦ 1 MVT</span>
+          <button class="plate-btn sm end-turn-btn" id="btn-end-turn">FIN DU TOUR ▶</button>
+        </div>
       </div>
+      <div class="card-hand" id="card-hand"></div>
     </footer>
 
     <!-- ================================================================
@@ -239,10 +246,10 @@
     </div>
   </div>
 
-  <script src="js/audio.js?v=sz9"></script>
-  <script src="js/data.js?v=sz9"></script>
-  <script src="js/engine.js?v=sz9"></script>
-  <script src="js/render.js?v=sz9"></script>
-  <script src="js/ui.js?v=sz9"></script>
+  <script src="js/audio.js?v=sz11"></script>
+  <script src="js/data.js?v=sz11"></script>
+  <script src="js/engine.js?v=sz11"></script>
+  <script src="js/render.js?v=sz11"></script>
+  <script src="js/ui.js?v=sz11"></script>
 </body>
 </html>

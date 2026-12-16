@@ -93,7 +93,7 @@ SZ.Data = {
   },
 
   // ========================================================================
-  // 3 ASYMMETRIC DRILL CHASSIS
+  // 3 ASYMMETRIC DRILL CHASSIS (Deck, Decks & Passive Identity)
   // ========================================================================
   CHASSIS: [
     {
@@ -102,501 +102,490 @@ SZ.Data = {
       name: "L'ENCLUME",
       tag: "BLINDAGE & RÉPARATION",
       unlockCost: 0,
-      maxHull: 105,
-      baseSteam: 4,
-      overheatLimit: 85,
+      maxHull: 26,
+      baseSteam: 3,
+      handSize: 4,
       draftChoices: 3,
-      startDecks: ["quarters", "workshop", "boiler", "pump", "drive"],
+      startDecks: ["infirmary", "workshop", "boiler", "pump", "drive"],
       startRelic: "riveted_plates",
       startCrew: ["driller", "stoker", "mechanic", "medic"],
-      desc: "Châssis blindé équilibré : +3 Blindage/tour, commence avec Atelier, Pompes et Plaques Rivetées."
+      startDeck: [
+        "strike_drill", "strike_drill", "strike_drill", "strike_drill",
+        "rivet_shield", "rivet_shield", "rivet_shield",
+        "stoke_heat", "vent_burst", "steam_rush"
+      ],
+      desc: "Châssis blindé robuste : +2 🛡 Bouclier passif par tour, commence avec Atelier, Pompes et Plaques Rivetées."
     },
     {
       id: "salamander",
       rigImg: "rig_salamander",
       name: "LA SALAMANDRE",
-      tag: "SURCHARGE THERMIQUE",
-      unlockCost: 28,
-      maxHull: 90,
-      baseSteam: 4,
-      overheatLimit: 105,
+      tag: "COMBOS THERMIQUES 🔥",
+      unlockCost: 22,
+      maxHull: 24,
+      baseSteam: 3,
+      handSize: 4,
       draftChoices: 3,
-      startDecks: ["quarters", "boiler", "overcharge", "cryo", "drive"],
+      startDecks: ["infirmary", "boiler", "overcharge", "cryo", "drive"],
       startRelic: "live_steam",
       startCrew: ["driller", "stoker", "stoker", "mechanic"],
-      desc: "Seuil de surchauffe à 105°C. Commence avec Chambre Surcharge, Cryo et Vapeur Vive."
+      startDeck: [
+        "strike_drill", "strike_drill", "strike_drill",
+        "rivet_shield", "rivet_shield",
+        "stoke_heat", "stoke_heat", "vent_burst", "vent_burst", "thermal_spike"
+      ],
+      desc: "La 1re carte jouée quand un pont est 🔥 CHAUD pioche +1 carte. Commence avec Surcharge, Cryo et Vapeur Vive."
     },
     {
       id: "astrolabe",
       rigImg: "rig_astrolabe",
       name: "L'ASTROLABE",
-      tag: "SONAR & ÉCONOMIE",
-      unlockCost: 45,
-      maxHull: 95,
-      baseSteam: 4,
-      overheatLimit: 85,
+      tag: "SONAR & CADENCE",
+      unlockCost: 36,
+      maxHull: 24,
+      baseSteam: 3,
+      handSize: 4,
       draftChoices: 4,
       startDecks: ["sonar", "extractor", "boiler", "pump", "drive"],
       startRelic: "echo_engine",
       startCrew: ["driller", "geologist", "mechanic", "medic"],
-      desc: "4 choix par draft. Commence avec Sonar, Extracteur de Veine et Moteur à Écho."
+      startDeck: [
+        "strike_drill", "strike_drill", "strike_drill",
+        "rivet_shield", "rivet_shield",
+        "stoke_heat", "sonar_ping", "steam_rush", "shift_crew", "core_extract"
+      ],
+      desc: "4 choix par Draft et +1 carte piochée au Tour 1. Commence avec Sonar, Extracteur et Moteur à Écho."
     }
   ],
 
   // ========================================================================
-  // 5 PRESSURE / ASCENSION LEVELS
+  // 5 HADES-STYLE PRESSURE PACTS (Unlocked after first victory)
   // ========================================================================
   ASCENSIONS: [
-    { lv: 1, name: "P1", desc: "Pression standard (idéal pour apprendre les synergies).", threatMult: 1.0, depthMult: 1.0, coreBonus: 1.0 },
-    { lv: 2, name: "P2", desc: "Menaces +15%, +25% Carottes remontées.", threatMult: 1.15, depthMult: 1.06, coreBonus: 1.25 },
-    { lv: 3, name: "P3", desc: "Menaces +30%, roche +12%, +50% Carottes.", threatMult: 1.30, depthMult: 1.12, coreBonus: 1.50 },
-    { lv: 4, name: "P4", desc: "Menaces +45%, fatigue +20%, +80% Carottes.", threatMult: 1.45, depthMult: 1.18, coreBonus: 1.80 },
-    { lv: 5, name: "P5", desc: "Abîme Extrême : menaces +65%, boss renforcés, ×2.2 Carottes.", threatMult: 1.65, depthMult: 1.25, coreBonus: 2.20 }
+    { lv: 1, name: "P1", desc: "Pression standard : descente idéale pour maîtriser les réactions.", depthMult: 1.0, dmgAdd: 0, pressureTurn: 5, startFreeze: 0, bossDmgAdd: 0, coreBonus: 1.0 },
+    { lv: 2, name: "P2", desc: "Froid Polaire : 1 pont démarre ❄️ GELÉ au Tour 1 · +25% Carottes.", depthMult: 1.0, dmgAdd: 0, pressureTurn: 5, startFreeze: 1, bossDmgAdd: 0, coreBonus: 1.25 },
+    { lv: 3, name: "P3", desc: "Pression Précoce : le puits serre dès le Tour 4 · +50% Carottes.", depthMult: 1.05, dmgAdd: 0, pressureTurn: 4, startFreeze: 1, bossDmgAdd: 0, coreBonus: 1.50 },
+    { lv: 4, name: "P4", desc: "Strates Compactes : couches +20% plus profondes & menaces +1♥ · +80% Carottes.", depthMult: 1.20, dmgAdd: 1, pressureTurn: 4, startFreeze: 1, bossDmgAdd: 0, coreBonus: 1.80 },
+    { lv: 5, name: "P5", desc: "Abîme Extrême : tous les pactes + Boss +2♥ · ×2.2 Carottes.", depthMult: 1.25, dmgAdd: 1, pressureTurn: 4, startFreeze: 1, bossDmgAdd: 2, coreBonus: 2.20 }
   ],
 
   // ========================================================================
-  // 8 PERMANENT SURFACE BASE META-UPGRADES
+  // 8 PERMANENT HADES-STYLE HANGAR MECHANIC UNLOCKS
   // ========================================================================
   META_UPGRADES: [
-    { id: "meta_morale", short: "RATIONS",   bpSide: "L", bpRow: 0, ax: 0.36, ay: 0.20, name: "Rations Chaudes",    maxLv: 3, baseCost: 12, stepCost: 11, desc: "+8% Moral initial et fatigue -10%." },
-    { id: "meta_reroll", short: "ARCHIVES",  bpSide: "R", bpRow: 0, ax: 0.64, ay: 0.22, name: "Archives de Plans",  maxLv: 3, baseCost: 14, stepCost: 12, desc: "+1 relance gratuite de draft par descente." },
-    { id: "meta_hull",   short: "RIVETS",    bpSide: "L", bpRow: 1, ax: 0.35, ay: 0.40, name: "Rivets d'Acier",     maxLv: 4, baseCost: 12, stepCost: 10, desc: "+10 Coque max au départ par niveau." },
-    { id: "meta_scrap",  short: "OUTILS",    bpSide: "R", bpRow: 1, ax: 0.65, ay: 0.42, name: "Caisse à Outils",    maxLv: 4, baseCost: 10, stepCost: 9,  desc: "+15 Ferraille de départ par niveau." },
-    { id: "meta_steam",  short: "VANNE",     bpSide: "L", bpRow: 2, ax: 0.36, ay: 0.60, name: "Vanne Principale",   maxLv: 2, baseCost: 28, stepCost: 34, desc: "+1 Vapeur max au départ par niveau." },
-    { id: "meta_heal",   short: "CHANTIER",  bpSide: "R", bpRow: 2, ax: 0.64, ay: 0.60, name: "Chantier de Strate", maxLv: 3, baseCost: 14, stepCost: 12, desc: "+12 Coque réparée entre chaque strate." },
-    { id: "meta_relic",  short: "RELIQUE",   bpSide: "L", bpRow: 3, ax: 0.38, ay: 0.77, name: "Relique de Surface", maxLv: 1, baseCost: 30, stepCost: 0,  desc: "Démarre chaque descente avec +1 relique aléatoire bonus." },
-    { id: "meta_cores",  short: "CAROTTIER", bpSide: "R", bpRow: 3, ax: 0.56, ay: 0.85, name: "Carottier Calibré",  maxLv: 3, baseCost: 16, stepCost: 14, desc: "+20% Carottes récoltées par niveau." }
+    { id: "meta_purge",     short: "PURGE",    bpSide: "L", bpRow: 0, ax: 0.36, ay: 0.20, name: "Vanne de Purge",       maxLv: 1, baseCost: 8,  stepCost: 0,  desc: "Débloque le bouton PURGE en combat (1×/tour gratuit sur un pont 🔥 CHAUD → +1 Vapeur & +3 🛡)." },
+    { id: "meta_archive",   short: "ARCHIVES", bpSide: "R", bpRow: 0, ax: 0.64, ay: 0.22, name: "Atelier d'Épuration",  maxLv: 1, baseCost: 12, stepCost: 0,  desc: "Débloque 1 Relance gratuite par Draft et permet de retirer une carte à l'Atelier." },
+    { id: "meta_hold",      short: "RÉSERVE",  bpSide: "L", bpRow: 1, ax: 0.35, ay: 0.40, name: "Poche de Réserve",     maxLv: 1, baseCost: 16, stepCost: 0,  desc: "Permet d'épingler 📌 1 carte en main pour la conserver au tour suivant." },
+    { id: "meta_keepsake",  short: "SOUVENIR", bpSide: "R", bpRow: 1, ax: 0.65, ay: 0.42, name: "Coffre de Surface",    maxLv: 1, baseCost: 20, stepCost: 0,  desc: "Permet d'équiper 1 Relique découverte comme Souvenir de départ dans le Hangar." },
+    { id: "meta_crew_move", short: "ORDRES",   bpSide: "L", bpRow: 2, ax: 0.36, ay: 0.60, name: "Coordination Double",  maxLv: 1, baseCost: 22, stepCost: 0,  desc: "Passe de 1 à 2 déplacements gratuits de spécialistes par tour." },
+    { id: "meta_hull",      short: "RIVETS",   bpSide: "R", bpRow: 2, ax: 0.64, ay: 0.60, name: "Coque Renforcée",      maxLv: 3, baseCost: 12, stepCost: 12, desc: "+4 Coque maximale au départ de chaque descente par niveau." },
+    { id: "meta_draw",      short: "AMORCE",   bpSide: "L", bpRow: 3, ax: 0.38, ay: 0.77, name: "Poussée Initiale",     maxLv: 1, baseCost: 24, stepCost: 0,  desc: "Pioche +1 carte supplémentaire au Tour 1 de chaque secteur." },
+    { id: "meta_cores",     short: "CAROTTES", bpSide: "R", bpRow: 3, ax: 0.56, ay: 0.85, name: "Carottier Calibré",    maxLv: 3, baseCost: 14, stepCost: 14, desc: "+25% Carottes ◆ récoltées à la fin de chaque expédition par niveau." }
   ],
 
   // ========================================================================
-  // 14 DISTINCT DECKS WITH EXPLICIT VERTICAL SYNERGIES & A/B BRANCHES
+  // 10 PASSIVE-ENGINE DECKS (1 Line Each · Single Lv2 Upgrade · Binary States)
   // ========================================================================
   DECKS: {
     drive: {
       id: "drive", name: "Transmission Foreuse", short: "FOREUSE", img: "deck_drive",
-      archetype: "Forage", preferredRole: "driller", maxSteam: 3, baseHeat: 10,
-      synHint: "▲ Sa chaleur monte vers le pont au-dessus · +20% forage si ≥ 45°C",
-      desc: "+13 m forage/Vapeur (+14 m si Foreur). Chauffe de +10°C/Vapeur. À ≥ 45°C : +20% forage (ramollit la roche).",
-      branchA: { name: "Foreuse Diamant", desc: "+17 m/Vapeur et ignore totalement les malus de Roche Dure (-50% dégâts Roche Dure)." },
-      branchB: { name: "Foreuse Thermique", desc: "+15 m/Vapeur et +18 m bonus si ce pont est ≥ 50°C." }
+      archetype: "Forage", preferredRole: "driller",
+      shortTag: "FORAGE +2m", shortTagLv2: "FORAGE +4m · BRISE 🪨",
+      desc: "Ajoute +2 m à chaque coup de forage (×2 si 🔥 CHAUDE).",
+      lv2Desc: "+4 m par forage et perce automatiquement la Roche Dure."
     },
     boiler: {
       id: "boiler", name: "Chaudière Vapeur", short: "CHAUDIÈRE", img: "deck_boiler",
-      archetype: "Thermique", preferredRole: "stoker", maxSteam: 2, baseHeat: 12,
-      synHint: "▲ Booste le pont juste AU-DESSUS (+20% & +6°C)",
-      desc: "Passif : +1 Vapeur/tour & +10°C, et booste +20% le pont juste AU-DESSUS. Avec Vapeur : +14°C et +1 Vapeur au tour suivant.",
-      branchA: { name: "Foyer Double", desc: "Passif +2 Vapeur/tour, +16°C et booste +30% le pont au-dessus." },
-      branchB: { name: "Collecteur Montant", desc: "Chauffe (+14°C) et booste (+25%) les 2 ponts au-dessus." }
-    },
-    pump: {
-      id: "pump", name: "Pompes de Cale", short: "POMPES", img: "deck_pump",
-      archetype: "Hydro", preferredRole: "mechanic", maxSteam: 2, baseHeat: 0,
-      synHint: "▼ Placez SOUS les ponts humides : chaque eau drainée → +5 Blindage & +4 m",
-      desc: "Draine 2 Eau/Vapeur (ce pont + voisins). Chaque Eau drainée donne +5 Blindage & +4 m forage (+1 Eau si Mécanicien).",
-      branchA: { name: "Condenseur Hydro", desc: "Chaque Eau drainée donne EN PLUS +1 Vapeur au tour suivant !" },
-      branchB: { name: "Pompe Haute Pression", desc: "Draine toute la foreuse et donne +10 Blindage par Eau drainée." }
-    },
-    quarters: {
-      id: "quarters", name: "Dortoir d'Équipage", short: "DORTOIR", img: "deck_quarters",
-      archetype: "Équipage", preferredRole: "medic", maxSteam: 2, baseHeat: 2,
-      synHint: "Spécialiste ici : -50% fatigue & REPOSÉ (+25% effet au tour suivant)",
-      desc: "Spécialiste ici : récupère -50% fatigue, +5 Moral et gagne REPOSÉ (+25% au tour suivant). Vapeur : -15% fatigue globale & +5 Moral.",
-      branchA: { name: "Carré Chauffé", desc: "Si 15–65°C : -65% fatigue, +10 Moral et REPOSÉ passe à +40% !" },
-      branchB: { name: "Quart de Relève", desc: "Avec 1+ Vapeur : +1 Vapeur au tour suivant si un spécialiste se repose ici." }
+      archetype: "Thermique", preferredRole: "stoker",
+      shortTag: "▲ CHAUFFE T2", shortTagLv2: "▲ CHAUFFE · 1V T1",
+      desc: "En fin de tour, rend 🔥 CHAUD le pont juste au-dessus si possible.",
+      lv2Desc: "+1 Vapeur bonus au Tour 1 de chaque secteur et chauffe le pont au-dessus en fin de tour."
     },
     workshop: {
       id: "workshop", name: "Atelier de Coque", short: "ATELIER", img: "deck_workshop",
-      archetype: "Blindage", preferredRole: "mechanic", maxSteam: 2, baseHeat: 4,
-      synHint: "⇅ +4 Blindage bonus si adjacent à Foreuse ou Sas",
-      desc: "+10 Blindage (ce tour) & +5 Coque par Vapeur (+40% si Mécanicien). +4 Blindage si adjacent à Foreuse ou Sas.",
-      branchA: { name: "Blindage Réactif", desc: "+16 Blindage/Vapeur ; chaque attaque bloquée donne +12 m de forage !" },
-      branchB: { name: "Recyclage Ferraille", desc: "+10 Coque & +10 Ferraille par Vapeur." }
+      archetype: "Blindage", preferredRole: "mechanic",
+      shortTag: "+2🛡 / CARTE", shortTagLv2: "+4🛡 / CARTE",
+      desc: "Chaque carte Bouclier jouée gagne +2 🛡 bonus (×2 si 🔥 CHAUD).",
+      lv2Desc: "Chaque carte Bouclier jouée gagne +4 🛡 bonus."
+    },
+    pump: {
+      id: "pump", name: "Pompes de Cale", short: "POMPES", img: "deck_pump",
+      archetype: "Hydro", preferredRole: "mechanic",
+      shortTag: "💧→ +4🛡 +5m", shortTagLv2: "💧→ +1V +6🛡 +6m",
+      desc: "Assèche en fin de tour ce pont ou un voisin : chaque 💧 drainée donne +4 🛡 et +5 m.",
+      lv2Desc: "Draine toute eau voisine et donne en plus +1 Vapeur au tour suivant."
+    },
+    infirmary: {
+      id: "infirmary", name: "Carré & Infirmerie", short: "INFIRMERIE", img: "deck_infirmary",
+      archetype: "Équipage", preferredRole: "medic",
+      shortTag: "0 DÉG. → +2♥", shortTagLv2: "0 DÉG. → +4♥ +2🛡",
+      desc: "Si vous subissez 0 dégât de Coque ce tour, soigne +2 ♥ en fin de tour.",
+      lv2Desc: "Si 0 dégât subi : soigne +4 ♥ et confère +2 🛡 au tour suivant."
     },
     sonar: {
       id: "sonar", name: "Pont Sonar", short: "SONAR", img: "deck_sonar",
-      archetype: "Sonar", preferredRole: "geologist", maxSteam: 2, baseHeat: 2,
-      synHint: "Contre Roche Dure & Menaces : 1 Vapeur = -55% sur TOUTES les menaces (+8 Fer)",
-      desc: "1 Vapeur réduit TOUTES les menaces de 55% (100% avec 2 Vapeur ou Géologue), annule Roche Dure et donne +8 Ferraille.",
-      branchA: { name: "Contre-Phase Totale", desc: "1 seule Vapeur annule 100% de toutes les menaces + +10 m de forage !" },
-      branchB: { name: "Sonde de Filon", desc: "Réduit les menaces de 70%/Vap. ET rapporte +16 Ferraille & +3 Carottes." }
-    },
-    cryo: {
-      id: "cryo", name: "Échangeur Cryo", short: "CRYO", img: "deck_cryo",
-      archetype: "Thermique", preferredRole: "stoker", maxSteam: 2, baseHeat: -14,
-      synHint: "⇅ Placez près d'un pont chaud : convertit la chaleur refroidie en Blindage !",
-      desc: "Refroidit ce pont et ses 2 voisins (-16°C/Vapeur). Convertit la chaleur aspirée (>25°C) en Blindage (+4B / 10°C) !",
-      branchA: { name: "Siphon Thermique", desc: "Aspire -22°C aux voisins → +6 Blindage & +4 m par 10°C refroidis !" },
-      branchB: { name: "Bouclier Givre", desc: "-22°C global et réduit de 55% toutes les menaces thermiques." }
-    },
-    greenhouse: {
-      id: "greenhouse", name: "Serre Thermique", short: "SERRE", img: "deck_greenhouse",
-      archetype: "Équipage", preferredRole: "medic", maxSteam: 2, baseHeat: 0,
-      synHint: "Placez au-dessus de la Chaudière : idéale entre 20°C et 70°C",
-      desc: "Si 20–70°C : +7 Moral, -15% fatigue globale & +4 Coque (+6 Moral & +4 Coque par Vapeur).",
-      branchA: { name: "Cultures Vivaces", desc: "Si 20–75°C : +12 Moral, -25% fatigue globale & +10 Coque." },
-      branchB: { name: "Biocarburant", desc: "Si 30–75°C : +1 Vapeur au tour suivant (+2 avec Vapeur) & +8 Moral." }
+      archetype: "Sonar", preferredRole: "geologist",
+      shortTag: "1re CARTE: +1🃏 -🪨", shortTagLv2: "1re: +1🃏 -🪨 -2♥",
+      desc: "Votre 1re carte jouée chaque tour pioche +1 carte et casse la Roche Dure.",
+      lv2Desc: "Réduit aussi de -2 ♥ toute attaque entrante tant que le Sonar est actif."
     },
     overcharge: {
       id: "overcharge", name: "Chambre Surcharge", short: "SURCHARGE", img: "deck_overcharge",
-      archetype: "Thermique", preferredRole: "stoker", maxSteam: 2, baseHeat: 14,
-      synHint: "▼ À ≥ 50°C : amplifie ×1.75 le pont juste EN DESSOUS !",
-      desc: "Passif +10°C. Si ≥ 50°C : amplifie ×1.75 le pont juste EN DESSOUS ! Avec Vapeur : +12°C & +10 m.",
-      branchA: { name: "Couplage Descendant", desc: "Si ≥ 45°C : amplifie ×2.2 le pont juste en dessous !" },
-      branchB: { name: "Arc Double", desc: "Si ≥ 45°C : amplifie ×1.75 les ponts AU-DESSUS et EN DESSOUS." }
+      archetype: "Thermique", preferredRole: "stoker",
+      shortTag: "SI 🔥 → +1× MULT", shortTagLv2: "SI 🔥 → +2× MULT",
+      desc: "Tant que ce pont est 🔥 CHAUD, ajoute +1× au Multiplicateur de forage !",
+      lv2Desc: "Tant qu'il est 🔥 CHAUD, ajoute +2× au Multiplicateur de forage !"
     },
-    airlock: {
-      id: "airlock", name: "Sas de Pression", short: "SAS", img: "deck_airlock",
-      archetype: "Hydro", preferredRole: "mechanic", maxSteam: 2, baseHeat: 0,
-      synHint: "Bloque l'écoulement d'eau vers le bas et réduit -45% les dégâts d'eau",
-      desc: "Passif : empêche l'eau de couler sous ce pont et -45% dégâts d'eau. Vapeur : +12 Blindage & +6 m.",
-      branchA: { name: "Chambre Ballast", desc: "L'eau ici ne bloque jamais le pont et donne +12 Blindage par Eau !" },
-      branchB: { name: "Éjection d'Urgence", desc: "Avec 1+ Vapeur : vide toute l'eau du rig en +24 m (+8 m/Eau) de poussée !" }
+    cryo: {
+      id: "cryo", name: "Échangeur Cryo", short: "CRYO", img: "deck_cryo",
+      archetype: "Thermique", preferredRole: "stoker",
+      shortTag: "PURGE → +4🛡 +1×", shortTagLv2: "ANTI-SURCHAUFFE",
+      desc: "Chaque Purge ou carte qui éteint un feu ajoute +4 🛡 et +1× Multiplicateur.",
+      lv2Desc: "Même effet, ET empêche toute Surchauffe sur le rig (convertie en +6 🛡)."
     },
     turbine: {
       id: "turbine", name: "Turbine Cinétique", short: "TURBINE", img: "deck_turbine",
-      archetype: "Forage", preferredRole: "driller", maxSteam: 2, baseHeat: 6,
-      synHint: "Récompense la vitesse (≥ 35 m) et les ponts chauds (≥ 50°C)",
-      desc: "+11 m/Vapeur (+4 m par pont ≥ 50°C). Si forage total ≥ 35 m ce tour : +1 Vapeur au tour suivant !",
-      branchA: { name: "Volant d'Inertie", desc: "Si forage ≥ 40 m ce tour : +2 Vapeur au tour suivant !" },
-      branchB: { name: "Dynamo Thermique", desc: "+1 Vapeur au tour suivant par pont ≥ 55°C (max +3)." }
+      archetype: "Forage", preferredRole: "driller",
+      shortTag: "≥18m → +1⚡ +1🃏", shortTagLv2: "≥12m → +1⚡ +1🃏 +1×",
+      desc: "Dès que vous forez ≥ 18 m dans le tour (1×/tour) : +1 Vapeur & +1 Carte !",
+      lv2Desc: "Seuil abaissé à 12 m et ajoute en plus +1× Multiplicateur."
     },
     extractor: {
       id: "extractor", name: "Extracteur de Veine", short: "EXTRACTEUR", img: "deck_extractor",
-      archetype: "Économie", preferredRole: "geologist", maxSteam: 2, baseHeat: 5,
-      synHint: "Génère Ferraille & Carottes pour acheter Reliques et Niv.2 à l'Atelier",
-      desc: "+12 Ferraille, +2 Carottes & +7 m forage par Vapeur (+45% si Géologue).",
-      branchA: { name: "Concasseur Lourd", desc: "+18 Ferraille & +14 m forage par Vapeur." },
-      branchB: { name: "Carottier Profond", desc: "+5 Carottes & +14 Ferraille par Vapeur." }
-    },
-    infirmary: {
-      id: "infirmary", name: "Infirmerie", short: "INFIRMERIE", img: "deck_infirmary",
-      archetype: "Équipage", preferredRole: "medic", maxSteam: 2, baseHeat: 2,
-      synHint: "Soigne la fatigue de TOUT l'équipage sans quitter son poste",
-      desc: "-30% fatigue sur TOUT l'équipage & +7 Moral par Vapeur (+6 Coque si Médecin).",
-      branchA: { name: "Stimulants de Quart", desc: "-40% fatigue globale ET tous les spécialistes +30% effet ce tour !" },
-      branchB: { name: "Caisson Hyperbare", desc: "+12 Coque, +12 Moral et -30% fatigue globale par Vapeur." }
-    },
-    relay: {
-      id: "relay", name: "Relais de Commande", short: "RELAIS", img: "deck_sonar",
-      archetype: "Équipage", preferredRole: "geologist", maxSteam: 2, baseHeat: 2,
-      synHint: "⇅ Placez au centre : projette son spécialiste & +15% aux 2 ponts voisins",
-      desc: "Projette le spécialiste ici sur les ponts AU-DESSUS et EN DESSOUS (+15% efficacité aux 2 voisins) !",
-      branchA: { name: "Interphone Central", desc: "Projette le spécialiste + +30% d'efficacité aux 2 ponts voisins & +6 Moral." },
-      branchB: { name: "Séquenceur Vapeur", desc: "Chaque Vapeur ici compte comme +1 Vapeur gratuite AU-DESSUS et EN DESSOUS !" }
+      archetype: "Économie", preferredRole: "geologist",
+      shortTag: "FORAGE → +2 FER", shortTagLv2: "FORAGE → +4F · +1◆",
+      desc: "Chaque carte Forage rapporte +2 Ferraille (×2 si 🔥 CHAUD).",
+      lv2Desc: "+4 Ferraille par carte Forage et +1 Carotte ◆ en fin de secteur."
     }
   },
 
   // ========================================================================
-  // 36 RULE-BREAKING ENGINEERING RELICS
-  // ========================================================================
-  RELICS: [
-    { id: "riveted_plates",  name: "Plaques Rivetées",      tag: "BLINDAGE",  desc: "+4 Blindage au début de chaque tour." },
-    { id: "inverted_rivets", name: "Rivetage Inversé",      tag: "THERMIQUE", desc: "La chaleur DESCEND vers le pont inférieur au lieu de monter !" },
-    { id: "diving_bell",     name: "Cloche à Plongeur",     tag: "HYDRO",     desc: "Les ponts inondés restent actifs à 100% et refroidissent de -14°C/tour." },
-    { id: "live_steam",      name: "Vapeur Vive",           tag: "THERMIQUE", desc: "Purger un pont chaud (≥45°C) ajoute +40 m de forage immédiat !" },
-    { id: "babbage_valve",   name: "Soupape de Babbage",    tag: "BLINDAGE",  desc: "Chaque Vapeur non dépensée en fin de tour devient +10 Blindage." },
-    { id: "echo_engine",     name: "Moteur à Écho",         tag: "SONAR",     desc: "Chaque menace réduite/annulée au Sonar ajoute +20 m de forage." },
-    { id: "shift_coffee",    name: "Café de Quart",         tag: "ÉQUIPAGE",  desc: "Déplacer un spécialiste lui donne +35% d'efficacité pour ce tour." },
-    { id: "tempered_steel",  name: "Acier Trempé",          tag: "BLINDAGE",  desc: "Réduit tous les dégâts de Coque finaux de -4 (minimum 0)." },
-    { id: "copper_coils",    name: "Bobines de Cuivre",     tag: "THERMIQUE", desc: "Les ponts ≥ 55°C gagnent +25% d'efficacité globale." },
-    { id: "pressure_cap",    name: "Condensateur Pression", tag: "HYDRO",     desc: "Chaque niveau d'eau présent sur la foreuse ajoute +9 m de forage." },
-    { id: "mag_compass",     name: "Boussole Magnétique",   tag: "SONAR",     desc: "+25% Ferraille et +2 Carottes sur chaque secteur complété." },
-    { id: "bilge_siphon",    name: "Siphon de Cale",        tag: "HYDRO",     desc: "Le pont tout en bas draine automatiquement 1 Eau par tour (+5 Blindage)." },
-    { id: "tungsten_bit",    name: "Mèche en Tungstène",    tag: "FORAGE",    desc: "+12 m de forage fixe à chaque tour où la Foreuse tourne." },
-    { id: "thermal_guard",   name: "Garde-Fou Thermique",   tag: "THERMIQUE", desc: "Repousse le seuil de surchauffe de +15°C et -50% dégâts de gel." },
-    { id: "bronze_flywheel", name: "Volant de Bronze",      tag: "FORAGE",    desc: "Au tour 1 de chaque secteur, commencez avec +2 Vapeur bonus." },
-    { id: "motherlode",      name: "Filon Mère",            tag: "FORAGE",    desc: "Les secteurs de Filon Riche et Boss rapportent +35 Ferraille." },
-    { id: "twin_nozzle",     name: "Double Tuyère",         tag: "THERMIQUE", desc: "La Chaudière génère +1 Vapeur supplémentaire si un Chauffeur y est." },
-    { id: "watertight",      name: "Cloison Étanche",       tag: "HYDRO",     desc: "L'eau ne coule plus vers les ponts inférieurs en fin de tour." },
-    { id: "shift_clock",     name: "Horloge de Quart",      tag: "ÉQUIPAGE",  desc: "Tous les spécialistes accumulent -35% de fatigue." },
-    { id: "brine_injector",  name: "Injecteur de Saumure",  tag: "HYDRO",     desc: "Empêche le gel (< 0°C) sur tout pont contenant au moins 1 Eau." },
-    { id: "miner_lantern",   name: "Lanterne de Mineur",    tag: "ÉQUIPAGE",  desc: "Tant que le Moral ≥ 75%, +1 Vapeur max à chaque tour !" },
-    { id: "seismic_dampers", name: "Amortisseurs Sismiques",tag: "BLINDAGE",  desc: "Divise par 2 les dégâts de Coque des Séismes et Boss." },
-    { id: "golden_blower",   name: "Soufflerie Dorée",      tag: "THERMIQUE", desc: "La convection verticale de chaleur passe de 40% à 65%." },
-    { id: "aux_generator",   name: "Générateur Secours",    tag: "BLINDAGE",  desc: "Si votre Coque est sous 55%, +2 Vapeur bonus à chaque tour." },
-    { id: "polar_serum",     name: "Sérum Polaire",         tag: "ÉQUIPAGE",  desc: "Au début de chaque secteur, -30% fatigue sur tout l'équipage." },
-    { id: "jackhammer",      name: "Marteau-Piqueur",       tag: "FORAGE",    desc: "La 3e Vapeur mise dans la Foreuse ajoute +22 m bonus !" },
-    { id: "deep_listen",     name: "Écoute Profonde",       tag: "SONAR",     desc: "Affaiblit automatiquement toutes les menaces de 20%." },
-    { id: "aux_tank",        name: "Réservoir Auxiliaire",  tag: "FORAGE",    desc: "Conserve jusqu'à 2 Vapeurs non dépensées pour le tour suivant." },
-    { id: "parallel_bus",    name: "Câblage Parallèle",     tag: "SONAR",     desc: "Les ponts de niveau 2 gagnent +20% d'efficacité supplémentaire." },
-    { id: "obsidian_core",   name: "Cœur d'Obsidienne",     tag: "THERMIQUE", desc: "+20 m de forage par tour, mais la foreuse chauffe de +10°C en bas." },
-    { id: "steam_manifold",  name: "Collecteur Rapide",     tag: "FORAGE",    desc: "+1 Vapeur au tour suivant si vous dépensez toute votre Vapeur ce tour." },
-    { id: "cryo_core",       name: "Noyau Cryogénique",     tag: "BLINDAGE",  desc: "Chaque pont froid (≤ 10°C) génère +6 Blindage par tour." },
-    { id: "copper_pipes",    name: "Tuyauterie Cuivre",     tag: "HYDRO",     desc: "Chaque Eau sur un pont refroidit de -8°C et rapporte +3 Ferraille/tour." },
-    { id: "drill_overdrive", name: "Pignon de Force",       tag: "FORAGE",    desc: "Quand le secteur dépasse 60% de forage, +18 m de poussée finale par tour." },
-    { id: "morale_drum",     name: "Tambour de Quart",      tag: "ÉQUIPAGE",  desc: "+6% Moral après chaque secteur percé et +10% efficacité dès 60% Moral." },
-    { id: "echo_capacitor",  name: "Condensateur Écho",     tag: "SONAR",     desc: "Chaque menace réduite/annulée au Sonar répare +4 Coque et +5 Ferraille." }
-  ],
-
-  // ========================================================================
-  // 5 SPECIALIST CLASSES & 16 COMBINABLE TRAITS
+  // 5 SPECIALIST CLASSES (1 Signature Power Each · No Traits or Fatigue)
   // ========================================================================
   ROLES: {
-    driller:   { id: "driller",   name: "Foreur",     short: "FOR", img: "crew_driller",   bonus: "+8 m forage (+14 m en Foreuse/Turbine)" },
-    stoker:    { id: "stoker",    name: "Chauffeur",  short: "CHF", img: "crew_stoker",    bonus: "+12°C (ou -12°C en Cryo) & +25% en Chaudière/Surcharge" },
-    mechanic:  { id: "mechanic",  name: "Mécanicien", short: "MÉC", img: "crew_mechanic",  bonus: "+5 Blindage (+5 Coque en Atelier, +1 Eau en Pompes)" },
-    geologist: { id: "geologist", name: "Géologue",   short: "GÉO", img: "crew_geologist", bonus: "+45% Sonar (100% avec 1 Vap. !) & +8 Ferraille" },
-    medic:     { id: "medic",     name: "Médecin",    short: "MÉD", img: "crew_medic",     bonus: "-15% fatigue sur le pont & +6 Moral (Dortoir/Infirm./Serre)" }
+    driller:   { id: "driller",   name: "Foreur",     short: "FOR", img: "crew_driller",   bonus: "Re-déclenche la 1re carte Forage du tour (ou +3 m ailleurs)" },
+    stoker:    { id: "stoker",    name: "Chauffeur",  short: "CHF", img: "crew_stoker",    bonus: "Arrivée : chauffe 🔥 (ou vaporise 💧 / dégèle ❄️)" },
+    mechanic:  { id: "mechanic",  name: "Mécanicien", short: "MÉC", img: "crew_mechanic",  bonus: "+3 🛡 Parade en fin de tour si son pont est ciblé (+1 🛡 sinon)" },
+    geologist: { id: "geologist", name: "Géologue",   short: "GÉO", img: "crew_geologist", bonus: "Casse Roche Dure · +6 Ferraille par secteur" },
+    medic:     { id: "medic",     name: "Médecin",    short: "MÉD", img: "crew_medic",     bonus: "Immunise son pont contre 💧 et ❄️ · +2 ♥ en fin de secteur" }
   },
-
-  TRAITS: [
-    { id: "pyro",      name: "Pyromane",     desc: "+40% efficacité si le pont est ≥ 50°C." },
-    { id: "amphib",    name: "Amphibie",     desc: "Travaille à 100% sous l'eau et draine 1 Eau." },
-    { id: "foreman",   name: "Contremaître", desc: "-12% fatigue sur les spécialistes des ponts voisins." },
-    { id: "coolhead",  name: "Tête Froide",  desc: "Immunisé au gel (<0°C) et +4 Moral en poste actif." },
-    { id: "tireless",  name: "Infatigable",  desc: "Accumule 45% de fatigue en moins." },
-    { id: "scrapper",  name: "Ferrailleur",  desc: "+6 Ferraille à chaque tour actif." },
-    { id: "breaker",   name: "Brise-Roche",  desc: "+8 m de forage sur n'importe quel pont actif." },
-    { id: "thrifty",   name: "Économe",      desc: "Le pont occupé agit comme avec +0.5 Vapeur bonus." },
-    { id: "shielded",  name: "Blindé",       desc: "+4 Blindage quand son pont reçoit de la Vapeur." },
-    { id: "veteran",   name: "Vétéran",      desc: "+25% efficacité partout." },
-    { id: "cryophile", name: "Cryophile",    desc: "+45% efficacité si le pont est ≤ 25°C." },
-    { id: "catalyst",  name: "Catalyseur",   desc: "+10°C et +10 m si le pont reçoit ≥ 2 Vapeur." },
-    { id: "alchemist", name: "Alchimiste",   desc: "Si le pont est ≥ 45°C : refroidit -15°C et gagne +8 Blindage." },
-    { id: "hydrotech", name: "Hydrologue",   desc: "Draine 1 Eau du pont et ajoute +6 m de forage si de l'eau est captée." },
-    { id: "mentor",    name: "Mentor",       desc: "+15% d'efficacité aux spécialistes des ponts directement voisins." },
-    { id: "salvager",  name: "Récupérateur", desc: "+2 Carottes et +4 Ferraille si son pont reçoit ≥ 2 Vapeur." }
-  ],
 
   CREW_NAMES: [
     "K. Moreau", "E. Lind", "S. Kovacs", "M. Vasseur", "T. Okafor",
     "A. Delacroix", "R. Solberg", "N. Chen", "H. Novak", "L. Mercier",
     "D. Sato", "V. Kowalski", "C. Dumont", "I. Petrov",
-    "J. Halvorsen", "O. Benali", "F. Castellano", "B. Lindqvist",
-    "Y. Takahashi", "P. Lefèvre", "G. Morales", "Z. Kolar",
-    "W. Andersen", "R. Darzi"
+    "J. Halvorsen", "O. Benali", "F. Castellano", "B. Lindqvist"
   ],
 
   // ========================================================================
-  // 4 GEOLOGICAL STRATA (24 Varied Threats + 4 Multi-Phase Bosses)
+  // 20 PUNCHY ACTION CARDS (Immediate Resolution · 1-Tap Friendly)
+  // ========================================================================
+  CARDS: {
+    strike_drill: {
+      id: "strike_drill", name: "Coup de Foret", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: false,
+      short: "FORAGE +6 m", desc: "Enfonce le foret de +6 m immédiatement."
+    },
+    rivet_shield: {
+      id: "rivet_shield", name: "Plaques d'Acier", cost: 1, type: "shield", rarity: "starter", minStratum: 1, draftable: false,
+      short: "+5 🛡 BOUCLIER", desc: "Ajoute +5 Bouclier temporaire pour ce tour."
+    },
+    stoke_heat: {
+      id: "stoke_heat", name: "Surchauffe", cost: 1, type: "heat", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
+      short: "🔥 CHAUFFE · 🃏 +1", desc: "Rend le pont ciblé 🔥 CHAUD (×2) — ou déclenche une Vaporisation sur 💧 — et pioche 1 carte."
+    },
+    vent_burst: {
+      id: "vent_burst", name: "Purge Explosive", cost: 0, type: "drill", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
+      short: "ÉTEINT 🔥 → +9m +3🛡", desc: "Éteint un pont 🔥 CHAUD (ciblé ou le plus bas) pour gagner +9 m forage et +3 Bouclier."
+    },
+    steam_rush: {
+      id: "steam_rush", name: "Poussée Vapeur", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true, exhaust: true,
+      short: "⚡ +1 · 🃏 +1 (ÉP.)", desc: "Gagne +1 Vapeur et pioche 1 carte. S'épuise pour ce secteur."
+    },
+    shift_crew: {
+      id: "shift_crew", name: "Relève d'Équipage", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true,
+      short: "+1 MVT ÉQ · 🃏 +1", desc: "Donne +1 déplacement d'équipage gratuit ce tour et pioche 1 carte."
+    },
+    sonar_ping: {
+      id: "sonar_ping", name: "Onde Sonar", cost: 1, type: "util", rarity: "starter", minStratum: 1, draftable: true,
+      short: "-🪨 · -3♥ MENACE · +4F", desc: "Casse Roche Dure, réduit l'attaque entrante de -3 ♥ et rapporte +4 Ferraille."
+    },
+    core_extract: {
+      id: "core_extract", name: "Carottage Éclair", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: true,
+      short: "FORAGE +4 m · +6 FER", desc: "Fore +4 m et récolte +6 Ferraille immédiatement."
+    },
+    heavy_bore: {
+      id: "heavy_bore", name: "Vrille Lourde", cost: 2, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "FORAGE +14 m (×2 🔥)", desc: "Puissante percée de +14 m (+28 m si la Foreuse est 🔥 CHAUDE)."
+    },
+    double_bore: {
+      id: "double_bore", name: "Double Foret", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "2× FORAGE +4 m", desc: "Déclenche 2 frappes successives de +4 m chacune (synergie Foreuse & Mult)."
+    },
+    thermal_spike: {
+      id: "thermal_spike", name: "Pointe Magma", cost: 1, type: "heat", rarity: "rare", minStratum: 1, draftable: true, targetable: true,
+      short: "🔥 +7m / PONT CHAUD", desc: "Enflamme la Foreuse (ou le pont ciblé) puis fore +7 m par pont 🔥 CHAUD."
+    },
+    overclock_mult: {
+      id: "overclock_mult", name: "Emballement", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
+      short: "+1× MULT · 🃏 +1", desc: "Ajoute +1× au Multiplicateur de forage pour ce tour et pioche 1 carte."
+    },
+    cryo_flash: {
+      id: "cryo_flash", name: "Flash Cryo", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true,
+      short: "TOUT 🔥 → +6🛡 +1×", desc: "Éteint tous les ponts 🔥 CHAUDS : chacun donne +6 Bouclier et +1× Mult."
+    },
+    shield_ram: {
+      id: "shield_ram", name: "Bélier Blindé", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "FORAGE = BOUCLIER", desc: "Fore autant de mètres que votre Bouclier actuel (+4 m minimum)."
+    },
+    bastion_wall: {
+      id: "bastion_wall", name: "Rempart d'Acier", cost: 2, type: "shield", rarity: "common", minStratum: 1, draftable: true,
+      short: "+11 🛡 · DÉGÈLE ❄️", desc: "Ajoute +11 Bouclier et dégèle tous les ponts ❄️ GELÉS."
+    },
+    hydro_flush: {
+      id: "hydro_flush", name: "Chasse d'Eau", cost: 1, type: "hydro", rarity: "common", minStratum: 2, draftable: true,
+      short: "VIDE 💧 → +5🛡 +6m", desc: "Retire toute l'eau 💧 du rig : chaque 💧 donne +5 Bouclier et +6 m."
+    },
+    steam_condense: {
+      id: "steam_condense", name: "Vaporisation", cost: 0, type: "hydro", rarity: "rare", minStratum: 2, draftable: true, targetable: true,
+      short: "💧+🔥 → ⚡+2 · +1×", desc: "Sur un pont 💧 INONDÉ : Vaporisation massive (+2 Vapeur & +1× Mult). Sinon chauffe 🔥 le pont ciblé."
+    },
+    chain_valve: {
+      id: "chain_valve", name: "Double Détente", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
+      short: "PROCH. CARTE ×2", desc: "La prochaine carte jouée ce tour se déclenche deux fois !"
+    },
+    quick_weld: {
+      id: "quick_weld", name: "Soudure Éclair", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true, targetable: true,
+      short: "+4 🛡 · +2♥ · NETTOIE", desc: "Donne +4 Bouclier, répare +2 ♥ Coque et retire ❄️/💧 du pont ciblé."
+    },
+    abyss_break: {
+      id: "abyss_break", name: "Percée Finale", cost: 2, type: "drill", rarity: "rare", minStratum: 2, draftable: true, exhaust: true,
+      short: "FORAGE +20m · -🪨 (ÉP.)", desc: "Fore +20 m, brise la Roche Dure pour le tour et s'épuise."
+    }
+  },
+
+  // ========================================================================
+  // 14 HIGH-IMPACT BALATRO-STYLE RELICS
+  // ========================================================================
+  RELICS: [
+    { id: "riveted_plates",    name: "Plaques Rivetées",      tag: "BLINDAGE",  minStratum: 1, desc: "+3 Bouclier automatique au début de chaque tour." },
+    { id: "double_piston",     name: "Double Piston",         tag: "FORAGE",    minStratum: 1, desc: "La 1re carte Forage jouée chaque tour se déclenche 2 fois !" },
+    { id: "live_steam",        name: "Vapeur Vive",           tag: "THERMIQUE", minStratum: 1, desc: "Purger ou éteindre un pont 🔥 CHAUD fore immédiatement +12 m." },
+    { id: "reactive_armor",    name: "Blindage Réactif",      tag: "BLINDAGE",  minStratum: 1, desc: "Si votre Bouclier bloque une attaque ennemie, vous forez +8 m gratuits !" },
+    { id: "condenser",         name: "Condenseur",            tag: "HYDRO",     minStratum: 2, desc: "Chaque Vaporisation (🔥+💧) donne en plus +1× Multiplicateur pour le tour." },
+    { id: "echo_engine",       name: "Moteur à Écho",         tag: "SONAR",     minStratum: 1, desc: "Toutes les 3 cartes jouées dans un même tour : gagnez +1 Vapeur !" },
+    { id: "thermal_core",      name: "Cœur Thermique",        tag: "THERMIQUE", minStratum: 1, desc: "Au Tour 1 de chaque secteur, le pont Foreuse démarre 🔥 CHAUD (×2) !" },
+    { id: "jackhammer",        name: "Marteau-Piqueur",       tag: "FORAGE",    minStratum: 1, desc: "La 2e carte Forage jouée dans le même tour ajoute +1× Multiplicateur !" },
+    { id: "cryo_capacitor",    name: "Parafoudre Cryo",       tag: "THERMIQUE", minStratum: 1, desc: "Une fois par secteur, annule une Surchauffe et la convertit en +8 Bouclier." },
+    { id: "copper_siphon",     name: "Siphon Cuivré",         tag: "HYDRO",     minStratum: 2, desc: "Au début de chaque tour, draine 1 pont 💧 en +6 🛡 et +5 Ferraille." },
+    { id: "commander_whistle", name: "Sifflet de Quart",      tag: "ÉQUIPAGE",  minStratum: 1, desc: "+1 déplacement gratuit d'équipage par tour." },
+    { id: "obsidian_bit",      name: "Trépan d'Obsidienne",   tag: "FORAGE",    minStratum: 1, desc: "+3 m plats sur chaque coup de forage (s'ajoute avant le Multiplicateur !)." },
+    { id: "field_kit",         name: "Trousse Polaire",       tag: "ÉQUIPAGE",  minStratum: 1, desc: "Répare +4 ♥ Coque à la fin de chaque secteur complété." },
+    { id: "seismic_prism",     name: "Prisme Sismique",       tag: "SONAR",     minStratum: 1, desc: "Percer une Poche ou un Verrou de Boss donne en plus +1× Multiplicateur ce tour !" }
+  ],
+
+  // ========================================================================
+  // 5 OPENING RUN BLESSINGS (Run Start Variety)
+  // ========================================================================
+  OPENING_BLESSINGS: [
+    { id: "rare_card",     title: "Archive Tactique",   tag: "CARTE RARE", desc: "Choisissez immédiatement 1 Carte Rare à intégrer dans votre deck." },
+    { id: "start_relic",   title: "Module Expérimental",tag: "RELIQUE",    desc: "Recevez immédiatement 1 Relique aléatoire supplémentaire." },
+    { id: "upgrade_drive", title: "Trépan Renforcé",    tag: "PONT NIV.2", desc: "La Transmission Foreuse démarre Niveau 2 (+4 m & perce Roche Dure) !" },
+    { id: "scrap_hull",    title: "Caisse & Renforts",  tag: "MATÉRIEL",   desc: "+35 Ferraille et +4 Coque maximale (+4 ♥ immédiat)." },
+    { id: "extra_crew",    title: "Spécialiste Détaché",tag: "ÉQUIPAGE",   desc: "Recrutez dès maintenant +1 Spécialiste supplémentaire dans la foreuse." }
+  ],
+
+  // ========================================================================
+  // 4 MID-SECTOR POCKETS (50% Depth Mid-Turn Burst!)
+  // ========================================================================
+  POCKETS: [
+    { id: "steam", kind: "steam", name: "Poche de Vapeur",   desc: "+1 Vapeur & +1 Carte en main tout de suite !" },
+    { id: "scrap", kind: "scrap", name: "Veine d'Or Natif",  desc: "+16 Ferraille immédiate." },
+    { id: "heat",  kind: "heat",  name: "Poche Thermique",   desc: "Chauffe 🔥 la Foreuse & +1× Multiplicateur !" },
+    { id: "geode", kind: "geode", name: "Géode Cristalline", desc: "+4 ♥ Coque & +6 🛡 Bouclier immédiat." }
+  ],
+
+  // ========================================================================
+  // 4 STRATA WITH STEP-BY-STEP MECHANIC ROLLOUT & 2-LOCK CYCLE BOSSES
   // ========================================================================
   STRATA: [
     {
       id: 1, name: "STRATE I · BANQUISE BASSE", short: "STRATE I", bg: "bg_s1",
-      ambientTemp: -18, depthRange: [0, 450], sectorDepth: 115,
-      themeColor: "#74c2de",
+      depthRange: [0, 450], sectorDepth: 42,
+      ruleHint: "Initiation : 🔥 CHAUD (×2, monte ▲) et ❄️ GELÉ.",
       threats: [
-        { id: "blue_ice",      name: "Glace Bleue",        kind: "hard",  desc: "18 dég. Coque · -35% forage (contre: Sonar/Chaleur)", val: 18, hardRock: true, targets: [4] },
-        { id: "frost_snap",    name: "Vague de Gel",       kind: "ice",   desc: "-26°C sur Ponts 1–2 (gel = -50% effet)", val: 26, targets: [0, 1] },
-        { id: "ice_seep",      name: "Poche d'Eau",        kind: "water", desc: "+2 Eau Pont 2 (coule ▼) · 14 dég. Coque", val: 14, water: 2, targets: [1] },
-        { id: "crevasse",      name: "Crevasse",           kind: "hull",  desc: "22 dég. Coque · -8% Moral", val: 22, morale: -8, targets: [3, 4] },
-        { id: "glacial_wind",  name: "Rafale Polaire",     kind: "ice",   desc: "-22°C sur Ponts 1–3 · -6% Moral", val: 22, morale: -6, targets: [0, 1, 2] },
-        { id: "brittle_shelf", name: "Banquise Instable",  kind: "water", desc: "+1 Eau Pont 1 · 16 dég. Coque", val: 16, water: 1, targets: [0, 4] }
+        { id: "crevasse",      name: "Crevasse",          kind: "hull", dmg: 5, stateApply: null,     hardRock: false, targets: [4],    desc: "5 dég. Coque sur la Foreuse" },
+        { id: "frost_snap",    name: "Vague de Gel",      kind: "ice",  dmg: 3, stateApply: "frozen", hardRock: false, targets: [0, 1], desc: "3 dég. · ❄️ Gèle le pont le plus haut" },
+        { id: "ice_crush",     name: "Éboulis Glaciaire", kind: "hull", dmg: 6, stateApply: null,     hardRock: false, targets: [3, 4], desc: "6 dég. Coque" },
+        { id: "glacial_wind",  name: "Rafale Polaire",    kind: "ice",  dmg: 4, stateApply: "frozen", hardRock: false, targets: [1, 2], desc: "4 dég. · ❄️ Gèle un pont" }
       ],
       boss: {
         img: "boss_1",
         name: "LE MUR DE GLACE BLEUE",
-        depth: 185,
-        desc: "Glace comprimée millénaire : alterne Roche Dure (-35% forage), vagues de gel et brèches d'eau.",
+        depth: 92,
+        desc: "Barrière glaciaire millénaire : gèle vos ponts et frappe la coque par à-coups.",
         pattern: [
-          { id: "b1_1", name: "Compression Glaciaire", kind: "hard",  desc: "26 dég. Coque · -35% forage · -16°C bas", val: 26, hardRock: true, tempDelta: -16, targets: [3, 4] },
-          { id: "b1_2", name: "Souffle Polaire",       kind: "ice",   desc: "-30°C sur Ponts 1–3 · +1 Eau Pont 1", val: 30, water: 1, targets: [0, 1, 2] },
-          { id: "b1_3", name: "Écrasement",            kind: "hull",  desc: "30 dég. Coque (contre: Atelier / Sonar)", val: 30, targets: [4] }
+          { id: "b1_1", name: "Souffle Polaire", kind: "ice",  dmg: 5, stateApply: "frozen", hardRock: false, targets: [0, 1], desc: "5 dég. · ❄️ Gèle Pont 1" },
+          { id: "b1_2", name: "Écrasement",      kind: "hull", dmg: 8, stateApply: null,     hardRock: false, targets: [4],    desc: "8 dég. Coque" },
+          { id: "b1_3", name: "Mur de Givre",    kind: "ice",  dmg: 6, stateApply: "frozen", hardRock: false, targets: [2, 3], desc: "6 dég. · ❄️ Gèle un pont" }
         ]
       }
     },
     {
       id: 2, name: "STRATE II · PERGÉLISOL FRACTURÉ", short: "STRATE II", bg: "bg_s2",
-      ambientTemp: -10, depthRange: [450, 950], sectorDepth: 140,
-      themeColor: "#58b0c9",
+      depthRange: [450, 950], sectorDepth: 72,
+      ruleHint: "Nouveautés : poches d'💧 EAU (descend ▼ · 🔥+💧 = +1⚡) & 🪨 ROCHE DURE.",
       threats: [
-        { id: "water_jet",       name: "Geyser Glacé",    kind: "water", desc: "+2 Eau Pont 1 (coule ▼) · 18 dég. Coque", val: 18, water: 2, targets: [0] },
-        { id: "pressure",        name: "Surpression",     kind: "water", desc: "+2 Eau Pont 3 · 22 dég. Coque", val: 22, water: 2, targets: [2] },
-        { id: "shale",           name: "Schiste Dur",     kind: "hard",  desc: "25 dég. Coque · -35% forage", val: 25, hardRock: true, targets: [4] },
-        { id: "cold_seep",       name: "Infiltration",    kind: "water", desc: "+2 Eau Pont 2 · -20°C", val: 14, water: 2, tempDelta: -20, targets: [1, 2] },
-        { id: "permafrost_lock", name: "Verrou de Gel",   kind: "ice",   desc: "-26°C Ponts 3–5 · +12% fatigue", val: 26, fatigue: 12, targets: [2, 3, 4] },
-        { id: "mudslide",        name: "Coulée de Boue",  kind: "water", desc: "+2 Eau Pont 4 · 16 dég. Coque · -6% Moral", val: 16, water: 2, morale: -6, targets: [3] }
+        { id: "shale",      name: "Schiste Dur",    kind: "hard",  dmg: 6, stateApply: null,      hardRock: true,  targets: [4],    desc: "6 dég. · 🪨 Roche Dure (forage ÷2)" },
+        { id: "water_jet",  name: "Geyser Glacé",   kind: "water", dmg: 5, stateApply: "flooded", hardRock: false, targets: [0, 1], desc: "5 dég. · 💧 Inonde en haut" },
+        { id: "pressure",   name: "Surpression",    kind: "hull",  dmg: 8, stateApply: null,      hardRock: false, targets: [3, 4], desc: "8 dég. Coque" },
+        { id: "cold_seep",  name: "Brèche Humide",  kind: "water", dmg: 4, stateApply: "flooded", hardRock: false, targets: [1, 2], desc: "4 dég. · 💧 Inonde un pont" }
       ],
       boss: {
         img: "boss_2",
         name: "LA NAPPE ABYSSALE",
-        depth: 225,
-        desc: "Aquifère sous pression : inonde vos étages supérieurs et frappe la coque par coups de bélier.",
+        depth: 148,
+        desc: "Aquifère sous pression : inonde vos ponts supérieurs et durcit la roche.",
         pattern: [
-          { id: "b2_1", name: "Geyser Supérieur", kind: "water", desc: "+3 Eau Pont 1 · 20 dég. Coque", val: 20, water: 3, targets: [0] },
-          { id: "b2_2", name: "Coup de Bélier",   kind: "hull",  desc: "32 dég. Coque · +1 Eau Pont 4", val: 32, water: 1, targets: [3, 4] },
-          { id: "b2_3", name: "Pression Totale",  kind: "water", desc: "+2 Eau Pont 2 · 26 dég. Coque", val: 26, water: 2, targets: [1, 2] }
+          { id: "b2_1", name: "Geyser Supérieur", kind: "water", dmg: 7,  stateApply: "flooded", hardRock: false, targets: [0, 1], desc: "7 dég. · 💧 Inonde Pont 1" },
+          { id: "b2_2", name: "Dalle de Schiste", kind: "hard",  dmg: 8,  stateApply: null,      hardRock: true,  targets: [4],    desc: "8 dég. · 🪨 Roche Dure" },
+          { id: "b2_3", name: "Coup de Bélier",   kind: "hull",  dmg: 10, stateApply: null,      hardRock: false, targets: [3, 4], desc: "10 dég. Coque" }
         ]
       }
     },
     {
       id: 3, name: "STRATE III · VEINES HYDROTHERMALES", short: "STRATE III", bg: "bg_s3",
-      ambientTemp: +24, depthRange: [950, 1550], sectorDepth: 165,
-      themeColor: "#e88a3c",
+      depthRange: [950, 1550], sectorDepth: 112,
+      ruleHint: "Nouveauté : poussées 🔥 MAGMA depuis le bas (attention aux Surchauffes !).",
       threats: [
-        { id: "magma_vent",     name: "Fumerolle",       kind: "heat",  desc: "+28°C sur Ponts 4–5 (monte ▲)", val: 28, targets: [3, 4] },
-        { id: "steam_blow",     name: "Geyser Brûlant",  kind: "heat",  desc: "+22°C bas · 22 dég. Coque", val: 22, tempDelta: 22, targets: [2, 3, 4] },
-        { id: "basalt",         name: "Basalte Noir",    kind: "hard",  desc: "28 dég. Coque · -35% forage", val: 28, hardRock: true, targets: [4] },
-        { id: "sulfur",         name: "Poche Soufre",    kind: "heat",  desc: "+20°C global · -10% Moral", val: 20, morale: -10, targets: [0, 1, 2, 3, 4] },
-        { id: "boiling_geyser", name: "Geyser Bouillant",kind: "water", desc: "+2 Eau Pont 2 · +18°C · 18 dég. Coque", val: 18, water: 2, tempDelta: 18, targets: [1, 2] },
-        { id: "ash_choke",      name: "Nuée Ardente",    kind: "heat",  desc: "+22°C Ponts 1–3 · +14% fatigue", val: 22, fatigue: 14, targets: [0, 1, 2] }
+        { id: "magma_vent",     name: "Fumerolle",        kind: "heat",  dmg: 7,  stateApply: "hot",     hardRock: false, targets: [3, 4], desc: "7 dég. · 🔥 Chauffe la Foreuse" },
+        { id: "basalt",         name: "Basalte Noir",     kind: "hard",  dmg: 9,  stateApply: null,      hardRock: true,  targets: [4],    desc: "9 dég. · 🪨 Roche Dure" },
+        { id: "boiling_geyser", name: "Geyser Bouillant", kind: "water", dmg: 7,  stateApply: "flooded", hardRock: false, targets: [1, 2], desc: "7 dég. · 💧 Inonde en haut" },
+        { id: "quake_s3",       name: "Faille Profonde",  kind: "hull",  dmg: 10, stateApply: null,      hardRock: false, targets: [2, 3], desc: "10 dég. Coque" }
       ],
       boss: {
         img: "boss_3",
         name: "LA CHAMBRE MAGMATIQUE",
-        depth: 265,
-        desc: "Inversion thermique brutale : la chaleur monte depuis le fond du puits.",
+        depth: 215,
+        desc: "Dôme volcanique : surchauffe votre foreuse par dessous et durcit le basalte.",
         pattern: [
-          { id: "b3_1", name: "Éruption Basse",   kind: "heat", desc: "+34°C Ponts 3–5 · 20 dég. Coque", val: 20, tempDelta: 34, targets: [2, 3, 4] },
-          { id: "b3_2", name: "Dalle Basaltique", kind: "hard", desc: "36 dég. Coque · -35% forage", val: 36, hardRock: true, targets: [4] },
-          { id: "b3_3", name: "Vague de Braise",  kind: "heat", desc: "+26°C global · 24 dég. Coque", val: 24, tempDelta: 26, targets: [0, 1, 2, 3, 4] }
+          { id: "b3_1", name: "Éruption Basse",   kind: "heat", dmg: 9,  stateApply: "hot",  hardRock: false, targets: [3, 4], desc: "9 dég. · 🔥 Chauffe bas" },
+          { id: "b3_2", name: "Dalle Basaltique", kind: "hard", dmg: 10, stateApply: null,   hardRock: true,  targets: [4],    desc: "10 dég. · 🪨 Roche Dure" },
+          { id: "b3_3", name: "Vague de Braise",  kind: "heat", dmg: 11, stateApply: "hot",  hardRock: false, targets: [2, 3], desc: "11 dég. · 🔥 Chauffe un pont" }
         ]
       }
     },
     {
       id: 4, name: "STRATE IV · L'ABÎME", short: "STRATE IV", bg: "bg_s4",
-      ambientTemp: +12, depthRange: [1550, 2200], sectorDepth: 190,
-      themeColor: "#7dd4c8",
+      depthRange: [1550, 2200], sectorDepth: 160,
+      ruleHint: "Examen final : toutes les mécaniques au maximum.",
       threats: [
-        { id: "quake",         name: "Séisme Profond",   kind: "hull",  desc: "32 dég. Coque · +15% fatigue", val: 32, fatigue: 15, targets: [2, 3, 4] },
-        { id: "abyss_leak",    name: "Brèche Noire",     kind: "water", desc: "+2 Eau Pont 2 · 26 dég. Coque", val: 26, water: 2, targets: [1, 2] },
-        { id: "thermal_inv",   name: "Inversion",        kind: "heat",  desc: "+28°C bas · 18 dég. Coque", val: 18, tempDelta: 28, targets: [3, 4] },
-        { id: "obsidian",      name: "Obsidienne",       kind: "hard",  desc: "34 dég. Coque · -35% forage", val: 34, hardRock: true, targets: [4] },
-        { id: "cryo_rift",     name: "Faille Abyssale",  kind: "ice",   desc: "-30°C Ponts 1–3 · 20 dég. Coque", val: 20, tempDelta: -30, targets: [0, 1, 2] },
-        { id: "abyssal_crush", name: "Pression Extrême", kind: "hull",  desc: "38 dég. Coque · -10% Moral", val: 38, morale: -10, targets: [3, 4] }
+        { id: "obsidian",      name: "Obsidienne",       kind: "hard",  dmg: 11, stateApply: null,      hardRock: true,  targets: [4],    desc: "11 dég. · 🪨 Roche Dure" },
+        { id: "abyss_leak",    name: "Brèche Noire",     kind: "water", dmg: 9,  stateApply: "flooded", hardRock: false, targets: [0, 1], desc: "9 dég. · 💧 Inonde en haut" },
+        { id: "thermal_inv",   name: "Inversion",        kind: "heat",  dmg: 10, stateApply: "hot",     hardRock: false, targets: [3, 4], desc: "10 dég. · 🔥 Chauffe le bas" },
+        { id: "abyssal_crush", name: "Pression Extrême", kind: "hull",  dmg: 13, stateApply: null,      hardRock: false, targets: [2, 3], desc: "13 dég. Coque" }
       ],
       boss: {
         img: "boss_4",
         name: "LE VERROU DE STRATE ZÉRO",
-        depth: 330,
-        desc: "La couche ultime sous le continent : combine Roche Dure, voies d'eau, chaleur et séismes.",
+        depth: 300,
+        desc: "Cœur cristallin ultime : combine brèches d'eau, poussées magma et ondes sismiques.",
         pattern: [
-          { id: "b4_1", name: "Faille Abyssale",   kind: "water", desc: "+3 Eau Pont 1 · 28 dég. Coque", val: 28, water: 3, targets: [0, 1] },
-          { id: "b4_2", name: "Poussée Tellurique",kind: "heat",  desc: "+32°C Ponts 3–5 · 30 dég. Coque", val: 30, tempDelta: 32, targets: [2, 3, 4] },
-          { id: "b4_3", name: "Onde Sismique",     kind: "hard",  desc: "40 dég. Coque · -35% forage · -10% Moral", val: 40, hardRock: true, morale: -10, targets: [0, 1, 2, 3, 4] }
+          { id: "b4_1", name: "Faille Abyssale",    kind: "water", dmg: 11, stateApply: "flooded", hardRock: false, targets: [0, 1], desc: "11 dég. · 💧 Inonde Pont 1" },
+          { id: "b4_2", name: "Poussée Tellurique", kind: "heat",  dmg: 12, stateApply: "hot",     hardRock: false, targets: [3, 4], desc: "12 dég. · 🔥 Chauffe bas" },
+          { id: "b4_3", name: "Onde Sismique",      kind: "hard",  dmg: 14, stateApply: null,      hardRock: true,  targets: [4],    desc: "14 dég. · 🪨 Roche Dure" }
         ]
       }
     }
   ],
 
   // ========================================================================
-  // 12 EXPEDITION CAMP EVENTS (No Repeats Per Run!)
+  // 8 EXPEDITION CAMP EVENTS (Risk / Reward Deckbuilder Choices)
   // ========================================================================
   EVENTS: [
     {
       id: "ev_cache",
       img: "ev_camp",
       title: "CACHE D'EXPÉDITION ENSEVELIE",
-      text: "Le sonar révèle le châssis écrasé d'une ancienne foreuse abandonnée dans une alcôve latérale. Ses caissons de pièces détachées sont encore scellés.",
+      text: "Le sonar repère le châssis broyé d'une ancienne foreuse dans une alcôve glacée. Ses caissons de pièces sont intacts.",
       choices: [
-        { label: "Démonter le noyau d'ingénierie", sub: "Gagnez 1 Relique aléatoire (-12 Coque par effort).", effect: { relic: 1, hull: -12 } },
-        { label: "Récupérer la ferraille proprement", sub: "+38 Ferraille & +5 Carottes.", effect: { scrap: 38, cores: 5 } },
-        { label: "Réchauffer les vivres de secours", sub: "+18% Moral & -35% fatigue globale.", effect: { morale: 18, fatigue: -35 } }
+        { label: "Démonter le noyau d'ingénierie", sub: "+1 Relique aléatoire (-4 ♥ Coque par effort).", effect: { relic: 1, hull: -4 } },
+        { label: "Récupérer les pièces de pont", sub: "+28 Ferraille & +4 Carottes.", effect: { scrap: 28, cores: 4 } },
+        { label: "Réparer le blindage au chalumeau", sub: "+6 ♥ Coque immédiate.", effect: { hull: 6 } }
       ]
     },
     {
       id: "ev_survivor",
       img: "ev_camp",
       title: "SIGNAL DE BALISE SOUTERRAINE",
-      text: "Dans une poche d'air gelée, un spécialiste isolé d'une précédente équipe d'exploration fait signe derrière une vitre givrée.",
+      text: "Dans une poche d'air pressurisée, un spécialiste égaré fait signe derrière le hublot givré.",
       choices: [
-        { label: "Ouvrir le sas et le recruter", sub: "+1 Spécialiste (ou promotion Rang II si 6/6) & +8% Moral.", effect: { recruit: 1, morale: 8 } },
-        { label: "Partager nos rations et récupérer ses relevés", sub: "+12 Carottes & +22 Ferraille.", effect: { cores: 12, scrap: 22 } }
+        { label: "Recruter le spécialiste", sub: "+1 Spécialiste à bord (max 5) ou +22 Ferraille.", effect: { recruit: 1 } },
+        { label: "Récupérer ses carnets de forage", sub: "+1 Carte Rare au choix.", effect: { rareCard: 1 } }
       ]
     },
     {
       id: "ev_forge",
       img: "ev_vein",
       title: "VEINE DE CUIVRE NATIF",
-      text: "Un filon de cuivre pur affleure le long de la paroi. Idéal pour recâbler un pont ou renforcer la coque.",
+      text: "Un filon de cuivre affleure le long du puits : de quoi renforcer la coque ou perfectionner vos machines.",
       choices: [
-        { label: "Promouvoir un spécialiste", sub: "Un spécialiste passe Rang II (+25% permanent).", effect: { promote: 1 } },
-        { label: "Souder des renforts de coque", sub: "+15 Coque max et +20 Coque immédiate.", effect: { maxHull: 15, hull: 20 } },
-        { label: "Extraire le filon", sub: "+45 Ferraille.", effect: { scrap: 45 } }
-      ]
-    },
-    {
-      id: "ev_geyser",
-      img: "ev_rest",
-      title: "POCHE DE VAPEUR NATURELLE",
-      text: "Une cheminée géothermique souffle une vapeur sèche et régulière dans le puits.",
-      choices: [
-        { label: "Capturer la pression dans les cuves", sub: "+2 Vapeur bonus au prochain secteur & +12% Moral.", effect: { bonusSteam: 2, morale: 12 } },
-        { label: "Laisser l'équipage se réchauffer", sub: "-45% fatigue sur tout l'équipage & +14 Coque.", effect: { fatigue: -45, hull: 14 } }
-      ]
-    },
-    {
-      id: "ev_relic_altar",
-      img: "ev_camp",
-      title: "PROTOTYPE OUBLIÉ",
-      text: "Un module expérimental non répertorié repose sur un traîneau de forage intact. Sa mécanique peut transformer toute votre foreuse.",
-      choices: [
-        { label: "Installer le prototype (Relique)", sub: "Choisissez parmi 3 Reliques (coûte 25 Ferraille).", costScrap: 25, effect: { relicDraft: 1 } },
-        { label: "Démanteler le traîneau", sub: "+35 Ferraille & +6 Carottes.", effect: { scrap: 35, cores: 6 } }
-      ]
-    },
-    {
-      id: "ev_rest",
-      img: "ev_rest",
-      title: "CAVITÉ STABLE",
-      text: "La roche forme une voûte calme et sèche, à l'abri des secousses. L'occasion de souffler ou de perfectionner un pont.",
-      choices: [
-        { label: "Grand repos & réparation", sub: "+28 Coque, +15% Moral, -45% fatigue globale.", effect: { hull: 28, morale: 15, fatigue: -45 } },
-        { label: "Session de formation d'équipage", sub: "Promouvoir 1 spécialiste (+25% permanent) & +8 Carottes.", effect: { promote: 1, cores: 8 } }
+        { label: "Renforcer la coque", sub: "+4 Coque maximale & +6 ♥ Coque immédiate.", effect: { maxHull: 4, hull: 6 } },
+        { label: "Rebobiner un pont au Niveau 2", sub: "Améliore un pont aléatoire au Niv.2 (-16 Ferraille).", costScrap: 16, effect: { randomUpgrade: 1 } },
+        { label: "Extraire le filon brut", sub: "+32 Ferraille.", effect: { scrap: 32 } }
       ]
     },
     {
       id: "ev_blackbox",
       img: "ev_camp",
       title: "BOÎTE NOIRE DE L'EXPÉDITION IV",
-      text: "Une balise en laiton émet encore en morse depuis une faille murée. Ses bandes perforées contiennent les relevés complets de la strate.",
+      text: "Une balise en laiton émet encore ses relevés mécaniques depuis un cul-de-sac scellé.",
       choices: [
-        { label: "Extraire le noyau de données", sub: "+16 Carottes & +20 Ferraille.", effect: { cores: 16, scrap: 20 } },
-        { label: "Récupérer le module expérimental", sub: "+1 Relique aléatoire (-10% Moral face au journal de bord).", effect: { relic: 1, morale: -10 } },
-        { label: "Archiver les schémas de forage", sub: "+1 relance gratuite de draft & +14% Moral.", effect: { reroll: 1, morale: 14 } }
+        { label: "Analyser les archives tactiques", sub: "Choisissez 1 Carte Rare pour votre deck.", effect: { rareCard: 1 } },
+        { label: "Épurer le journal de commandes", sub: "Retirez 1 carte de votre deck (+8 Ferraille).", effect: { removeCard: 1, scrap: 8 } },
+        { label: "Extraire le boîtier d'or", sub: "+10 Carottes ◆.", effect: { cores: 10 } }
       ]
     },
     {
       id: "ev_subglacial_lake",
       img: "ev_rest",
       title: "LAC SOUS-GLACIAIRE LUMINESCENT",
-      text: "La foreuse débouche sur une voûte immense où une mer souterraine luit doucement d'une clarté turquoise.",
+      text: "Une nappe calme reflète vos projecteurs dans une cavité silencieuse. L'air y est tiède et respirable.",
       choices: [
-        { label: "Remplir les condenseurs d'eau pure", sub: "+2 Vapeur au prochain secteur & -12°C sur tous les ponts.", effect: { bonusSteam: 2, coolAll: 12 } },
-        { label: "Accorder une veille silencieuse", sub: "+22% Moral & -40% fatigue globale.", effect: { morale: 22, fatigue: -40 } }
+        { label: "Purger et recharger les cuves", sub: "+8 ♥ Coque & retire tous les états ❄️/💧 du rig.", effect: { hull: 8 } },
+        { label: "Collecter les cristaux du rivage", sub: "+24 Ferraille & +6 Carottes ◆.", effect: { scrap: 24, cores: 6 } }
       ]
     },
     {
       id: "ev_abandoned_drill",
       img: "ev_workshop",
       title: "FOREUSE FANTÔME ENCASTRÉE",
-      text: "Une tête de forage de l'ancienne génération est figée dans la paroi, ses engrenages encore lubrifiés.",
+      text: "Une vieille tête de forage est figée dans la roche, ses vérins encore sous pression.",
       choices: [
-        { label: "Transférer ses pièces de précision", sub: "Spécialise un pont Niv.1 aléatoire en Niv.2 (coûte 20 Ferraille).", costScrap: 20, effect: { randomUpgrade: 1 } },
-        { label: "Récupérer ses plaques de tungstène", sub: "+12 Coque max & +16 Coque immédiate.", effect: { maxHull: 12, hull: 16 } },
-        { label: "Démonter la tête de carottage", sub: "+10 Carottes & +26 Ferraille.", effect: { cores: 10, scrap: 26 } }
+        { label: "Récupérer un prototype intact", sub: "Choisissez parmi 3 Reliques (coûte 20 Ferraille).", costScrap: 20, effect: { relicDraft: 1 } },
+        { label: "Récupérer les plaques en tungstène", sub: "+5 Coque max & +5 ♥ Coque.", effect: { maxHull: 5, hull: 5 } },
+        { label: "Démonter le carottier", sub: "+8 Carottes & +20 Ferraille.", effect: { cores: 8, scrap: 20 } }
       ]
     },
     {
       id: "ev_thermal_vein",
       img: "ev_vein",
       title: "CHEMINÉE DE QUARTZ DORÉ",
-      text: "Une veine minérale incandescente traverse la galerie. L'extraction à chaud promet une récolte massive au prix de la coque.",
+      text: "Une veine brûlante traverse la paroi : la récolte promet d'être exceptionnelle au prix de quelques avaries.",
       choices: [
-        { label: "Forage agressif du filon", sub: "+55 Ferraille & +8 Carottes (-14 Coque).", effect: { scrap: 55, cores: 8, hull: -14 } },
-        { label: "Extraction prudente en surface", sub: "+30 Ferraille & +4 Carottes.", effect: { scrap: 30, cores: 4 } },
-        { label: "Calibrer les capteurs sur la veine", sub: "+1 relance gratuite de draft & +10% Moral.", effect: { reroll: 1, morale: 10 } }
-      ]
-    },
-    {
-      id: "ev_field_clinic",
-      img: "ev_rest",
-      title: "MODULE MÉDICAL D'URGENCE",
-      text: "Un caisson de secours largué par la base polaire attend dans une niche pressurisée, prêt à être raccordé à votre coque.",
-      choices: [
-        { label: "Raccordement complet (18 Ferraille)", sub: "+35 Coque, -50% fatigue globale & +10% Moral.", costScrap: 18, effect: { hull: 35, fatigue: -50, morale: 10 } },
-        { label: "Prélever les trousses de terrain", sub: "+16 Coque & -25% fatigue globale (gratuit).", effect: { hull: 16, fatigue: -25 } }
+        { label: "Forage agressif du filon", sub: "+45 Ferraille & +6 Carottes (-5 ♥ Coque).", effect: { scrap: 45, cores: 6, hull: -5 } },
+        { label: "Prélèvement prudent", sub: "+24 Ferraille.", effect: { scrap: 24 } }
       ]
     },
     {
       id: "ev_cryo_vault",
       img: "ev_vein",
       title: "CAVEAU GÉOLOGIQUE SCELLÉ",
-      text: "Une porte blindée d'avant-poste polaire résiste sous la glace. Derrière, les capteurs détectent plusieurs prototypes intacts.",
+      text: "Une porte blindée d'avant-poste résiste sous la glace. Les capteurs détectent des prototypes derrière.",
       choices: [
-        { label: "Forcer le verrou au chalumeau", sub: "Choisissez parmi 3 Reliques (-15 Coque & +12% fatigue).", effect: { relicDraft: 1, hull: -15, fatigue: 12 } },
-        { label: "Scanner la chambre sans l'ouvrir", sub: "+14 Carottes & +18 Ferraille.", effect: { cores: 14, scrap: 18 } }
+        { label: "Forcer le verrou au chalumeau", sub: "Choisissez parmi 3 Reliques (-5 ♥ Coque).", effect: { relicDraft: 1, hull: -5 } },
+        { label: "Rechercher une carte rare intacte", sub: "Choisissez parmi 3 Cartes Rares.", effect: { rareCard: 1 } }
       ]
     }
   ]
 };
+

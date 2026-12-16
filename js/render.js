@@ -13,11 +13,76 @@ SZ.Render = (function () {
 
   const ASSET_ENTRIES = Object.entries(D.ASSET_PATHS);
   const ASSETS = {};
+  const CREW_MIPS = {};
+  let currentDpr = 1;
+
+  function buildHalfMip(img) {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (w < 8 || h < 8) return null;
+    const mw = Math.max(1, Math.floor(w / 2));
+    const mh = Math.max(1, Math.floor(h / 2));
+    const dst = document.createElement("canvas");
+    dst.width = mw;
+    dst.height = mh;
+    const dCtx = dst.getContext("2d");
+    try {
+      const src = document.createElement("canvas");
+      src.width = w;
+      src.height = h;
+      const sCtx = src.getContext("2d");
+      sCtx.drawImage(img, 0, 0);
+      const sData = sCtx.getImageData(0, 0, w, h).data;
+      const dImg = dCtx.createImageData(mw, mh);
+      const dData = dImg.data;
+      for (let y = 0; y < mh; y++) {
+        const sy = y * 2;
+        for (let x = 0; x < mw; x++) {
+          const sx = x * 2;
+          let r = 0, g = 0, b = 0, a = 0;
+          for (let dy = 0; dy < 2; dy++) {
+            const row = ((sy + dy) * w + sx) * 4;
+            for (let dx = 0; dx < 2; dx++) {
+              const idx = row + dx * 4;
+              const pa = sData[idx + 3];
+              if (pa > 0) {
+                r += sData[idx] * pa;
+                g += sData[idx + 1] * pa;
+                b += sData[idx + 2] * pa;
+                a += pa;
+              }
+            }
+          }
+          const out = (y * mw + x) * 4;
+          if (a > 0) {
+            dData[out]     = Math.round(r / a);
+            dData[out + 1] = Math.round(g / a);
+            dData[out + 2] = Math.round(b / a);
+            dData[out + 3] = Math.round(a * 0.25);
+          }
+        }
+      }
+      dCtx.putImageData(dImg, 0, 0);
+    } catch (e) {
+      dCtx.imageSmoothingEnabled = true;
+      if ("imageSmoothingQuality" in dCtx) dCtx.imageSmoothingQuality = "high";
+      dCtx.drawImage(img, 0, 0, mw, mh);
+    }
+    return dst;
+  }
 
   ASSET_ENTRIES.forEach(([key, src]) => {
     const img = new Image();
     img.decoding = "async";
-    img.onload = () => { if (img.naturalWidth > 0) ASSETS[key] = img; };
+    img.onload = () => {
+      if (img.naturalWidth > 0) {
+        ASSETS[key] = img;
+        if (key.startsWith("crew_")) {
+          const mip = buildHalfMip(img);
+          if (mip) CREW_MIPS[key] = mip;
+        }
+      }
+    };
     img.src = src;
   });
 
@@ -40,11 +105,11 @@ SZ.Render = (function () {
     fx_hazards:          { frames: 6, anchorY: 0.50 },
     fx_strata_props:     { frames: 6, anchorY: 0.50 },
     drill_auger:         { frames: 12, anchorX: 0.50, anchorY: 0.00 },
-    crew_driller_anim:   { frames: 4, anchorX: 0.50, anchorY: 0.99 },
-    crew_stoker_anim:    { frames: 4, anchorX: 0.38, anchorY: 0.99 },
-    crew_mechanic_anim:  { frames: 4, anchorX: 0.50, anchorY: 0.99 },
-    crew_geologist_anim: { frames: 4, anchorX: 0.50, anchorY: 0.99 },
-    crew_medic_anim:     { frames: 4, anchorX: 0.50, anchorY: 0.99 }
+    crew_driller_anim:   { frames: 8, anchorX: 0.48, anchorY: 0.983 },
+    crew_stoker_anim:    { frames: 8, anchorX: 0.42, anchorY: 0.983 },
+    crew_mechanic_anim:  { frames: 8, anchorX: 0.48, anchorY: 0.983 },
+    crew_geologist_anim: { frames: 8, anchorX: 0.48, anchorY: 0.983 },
+    crew_medic_anim:     { frames: 8, anchorX: 0.46, anchorY: 0.983 }
   };
 
   let animTime = 0;
@@ -64,6 +129,7 @@ SZ.Render = (function () {
   let hangarLaunchProg = 0;
   let hangarSlideX = 0;
   let hangarSlideVel = 0;
+  const hangarCrewReact = [0, 0, 0, 0];
   let lastHangarChassisId = null;
   let visPressureNeedle = 0;
   let mapRigVisPos = null;
@@ -82,12 +148,7 @@ SZ.Render = (function () {
   const waterSloshVel = [0, 0, 0, 0, 0];
   const waterSurge = [0, 0, 0, 0, 0];
   const visSteam = [0, 0, 0, 0, 0];
-  const visTemp = [20, 20, 20, 20, 20];
   const deckValveFlash = [0, 0, 0, 0, 0];
-
-  const crewVisPos = {};
-  const crewAnimPhase = {};
-  const crewLastFrame = {};
 
   function smoothstep(t) {
     const c = Math.max(0, Math.min(1, t));
@@ -241,104 +302,114 @@ SZ.Render = (function () {
     const run = SZ.Engine.getRun();
     const stratumIdx = run ? run.stratum : 1;
 
-    if (ev.type === "turnResolve") {
-      scrollVel = Math.min(580, 175 + (ev.drillGain || 0) * 6.8);
-      drillPulse = 1.05;
-      rigPlungeVel = 52; // Smooth hydraulic downward bite & spring rebound!
-      shakeDur = ev.netHullDmg > 0 ? 0.52 : 0.28;
-      shakeTime = shakeDur;
-      shakeMag = ev.netHullDmg > 0 ? 6.5 : 2.2;
+    if (ev.type === "cardDrill") {
+      const amt = ev.amount || 0;
+      scrollVel = Math.min(560, Math.max(scrollVel, 165 + amt * 7.5));
+      drillPulse = Math.max(drillPulse, 0.88);
+      rigPlungeVel = 46;
+      shakeDur = 0.24;
+      shakeTime = 0.24;
+      shakeMag = Math.min(4.8, 1.6 + amt * 0.08);
+      if (ev.deckIdx >= 0 && ev.deckIdx < 5) deckValveFlash[ev.deckIdx] = 1.0;
 
-      if (ev.blocked > 0) shieldFlash = 0.95;
-      if (ev.netHullDmg > 0) impactFlash = 0.78;
+      spawnFlipbook("fx_sparks", lastDrillTip.x, lastDrillTip.y - 6, 54, 14, { blend: "lighter", grow: 14 });
+      spawnFlipbook("fx_steam", lastDrillTip.x - 36, lastDrillTip.y - 26, 40, 11, { vx: -30, vy: -20, rot: -0.5, alpha: 0.72, grow: 22 });
+      spawnFlipbook("fx_steam", lastDrillTip.x + 36, lastDrillTip.y - 26, 40, 11, { vx: 30, vy: -20, rot: 0.5, alpha: 0.72, grow: 22 });
 
-      // Spark bursts & steam jets around the spinning drill head
-      spawnFlipbook("fx_sparks", lastDrillTip.x, lastDrillTip.y - 6, 58, 14, { blend: "lighter", grow: 14 });
-      spawnFlipbook("fx_sparks", lastDrillTip.x - 24, lastDrillTip.y - 18, 40, 16, { blend: "lighter", rot: -0.4 });
-      spawnFlipbook("fx_sparks", lastDrillTip.x + 24, lastDrillTip.y - 18, 40, 16, { blend: "lighter", rot: 0.4 });
-      spawnFlipbook("fx_steam", lastDrillTip.x - 42, lastDrillTip.y - 30, 46, 11, { vx: -34, vy: -22, rot: -0.6, alpha: 0.78, grow: 28 });
-      spawnFlipbook("fx_steam", lastDrillTip.x + 42, lastDrillTip.y - 30, 46, 11, { vx: 34, vy: -22, rot: 0.6, alpha: 0.78, grow: 28 });
-
-      // Stratum-matched rock/ice debris sprites flying outward with spin & gravity!
       const debrisFrame = stratumIdx <= 2 ? 0 : (stratumIdx === 3 ? 1 : 2);
-      for (let k = 0; k < 9; k++) {
+      for (let k = 0; k < 6; k++) {
         const side = k % 2 === 0 ? -1 : 1;
-        const fUse = k % 3 === 0 ? 2 : debrisFrame;
-        spawnSpriteDebris(
-          "fx_debris_dmg", fUse,
-          lastDrillTip.x + side * (8 + Math.random() * 24),
-          lastDrillTip.y - 6 - Math.random() * 14,
-          12 + Math.random() * 11,
-          side * (46 + Math.random() * 92),
-          -(60 + Math.random() * 105),
-          { g: 270, life: 0.65 + Math.random() * 0.35 }
-        );
+        spawnSpriteDebris("fx_debris_dmg", k % 3 === 0 ? 2 : debrisFrame,
+          lastDrillTip.x + side * (8 + Math.random() * 20), lastDrillTip.y - 6, 11 + Math.random() * 9,
+          side * (42 + Math.random() * 82), -(55 + Math.random() * 90), { g: 260, life: 0.58 });
       }
-
-      // Painted hazard impact bursts right at turn resolution (only when threats actually strike!)
-      if (lastActiveThreats.length > 0 && hasImg("fx_hazards")) {
-        const hFrameMap = { hard: 0, ice: 1, water: 2, heat: 3, hull: 4 };
-        lastActiveThreats.forEach((t) => {
-          const r = lastDeckRects[t.deckIdx];
-          if (!r || t.mit) return;
-          const hf = hFrameMap[t.kind] !== undefined ? hFrameMap[t.kind] : 4;
-          spawnSpriteDebris(
-            "fx_hazards", hf,
-            r.x - 10, r.y + r.h * 0.5,
-            34,
-            18, (Math.random() - 0.5) * 14,
-            { g: 0, life: 0.42, rot: 0, vrot: t.kind === "ice" ? 2.8 : 0.4, alpha: 0.92 }
-          );
-        });
+      const txt = (ev.mult || 1) > 1 ? `+${amt} m (×${ev.mult}!)` : `+${amt} m`;
+      spawnFloat(lastDrillTip.x, lastDrillTip.y - 26, txt, (ev.mult || 1) > 1 ? "#ffd578" : "#f0b65a");
+    } else if (ev.type === "cardShield") {
+      shieldFlash = Math.max(shieldFlash, 0.72);
+      if (ev.deckIdx >= 0 && ev.deckIdx < 5) deckValveFlash[ev.deckIdx] = 1.0;
+      spawnFloat(lastDrillTip.x, lastDrillTip.y - 44, `+${ev.amount} 🛡`, "#74c2de");
+    } else if (ev.type === "deckPing") {
+      if (ev.deckIdx >= 0 && ev.deckIdx < 5) deckValveFlash[ev.deckIdx] = 1.0;
+    } else if (ev.type === "enemyResolve") {
+      if (ev.blocked > 0) {
+        shieldFlash = 0.95;
+        spawnFloat(lastDrillTip.x, lastDrillTip.y - 52, `PARÉ (${ev.blocked}🛡)`, "#74c2de");
       }
-
-      // If hull took damage, burst sparks & electric crackle on bottom decks
-      if (ev.netHullDmg > 0 && lastDeckRects[4]) {
-        const r = lastDeckRects[4];
-        spawnFlipbook("fx_sparks", r.x + 28, r.y + r.h * 0.5, 48, 15, { blend: "lighter" });
-        spawnFlipbook("fx_electric", r.x + r.w * 0.55, r.y + r.h * 0.45, 54, 15, { blend: "lighter" });
+      if (ev.netDmg > 0) {
+        impactFlash = 0.82;
+        shakeDur = 0.48;
+        shakeTime = 0.48;
+        shakeMag = 6.2;
+        if (lastDeckRects[4]) {
+          const r = lastDeckRects[4];
+          spawnFlipbook("fx_sparks", r.x + 32, r.y + r.h * 0.5, 48, 15, { blend: "lighter" });
+          spawnFlipbook("fx_electric", r.x + r.w * 0.55, r.y + r.h * 0.45, 54, 15, { blend: "lighter" });
+        }
+        spawnFloat(lastDrillTip.x, lastDrillTip.y - 30, `-${ev.netDmg} ♥ COQUE`, "#df5442");
       }
-
-      if (ev.drillGain > 0) spawnFloat(lastDrillTip.x, lastDrillTip.y - 26, `+${ev.drillGain} m`, "#f0b65a");
-      if (ev.netHullDmg > 0) spawnFloat(lastDrillTip.x, lastDrillTip.y - 52, `-${ev.netHullDmg} COQUE`, "#df5442");
-      else if (ev.blocked > 0) spawnFloat(lastDrillTip.x, lastDrillTip.y - 52, `BOUCLIER (${ev.blocked}B)`, "#74c2de");
-    } else if (ev.type === "steamChange" && lastDeckRects[ev.deckIdx]) {
+    } else if ((ev.type === "vaporize" || ev.type === "thaw" || ev.type === "immune") && lastDeckRects[ev.deckIdx]) {
       const r = lastDeckRects[ev.deckIdx];
       deckValveFlash[ev.deckIdx] = 1.0;
-      spawnFlipbook("fx_steam", r.x + r.w - 34, r.y + r.h * 0.45, ev.up ? 34 : 26, 13, {
-        vx: ev.up ? -14 : 18,
-        vy: -18,
-        alpha: ev.up ? 0.72 : 0.52,
-        grow: 20
-      });
+      spawnFlipbook("fx_steam", r.x + r.w * 0.5, r.y + r.h * 0.5, 54, 12, { vy: -26, alpha: 0.9, grow: 26 });
+      if (ev.type === "vaporize") {
+        spawnFlipbook("fx_sparks", r.x + r.w * 0.5, r.y + r.h * 0.5, 38, 16, { blend: "lighter" });
+        spawnFloat(r.x + r.w * 0.5, r.y + 10, "VAPORISATION +1⚡", "#69c97c");
+      } else if (ev.type === "thaw") {
+        spawnFloat(r.x + r.w * 0.5, r.y + 10, "DÉGEL 🔥", "#f0b65a");
+      } else {
+        spawnFloat(r.x + r.w * 0.5, r.y + 10, ev.label || "IMMUNITÉ", "#74c2de");
+      }
+    } else if (ev.type === "overheat" && lastDeckRects[ev.deckIdx]) {
+      const r = lastDeckRects[ev.deckIdx];
+      impactFlash = 0.72;
+      shakeDur = 0.42;
+      shakeTime = 0.42;
+      shakeMag = 5.5;
+      spawnFlipbook("fx_sparks", r.x + r.w * 0.5, r.y + r.h * 0.5, 54, 15, { blend: "lighter" });
+      spawnFloat(r.x + r.w * 0.5, r.y + 10, "SURCHAUFFE -3♥", "#df5442");
     } else if (ev.type === "vent" && lastDeckRects[ev.deckIdx]) {
       const r = lastDeckRects[ev.deckIdx];
-      // Twin pressurized steam puffs shooting out left & right of purged deck!
+      deckValveFlash[ev.deckIdx] = 1.0;
       spawnFlipbook("fx_steam", r.x + 6, r.y + r.h * 0.55, 62, 11, { vx: -44, vy: -24, rot: -1.15, alpha: 0.92, grow: 34 });
       spawnFlipbook("fx_steam", r.x + r.w - 6, r.y + r.h * 0.55, 62, 11, { vx: 44, vy: -24, rot: 1.15, alpha: 0.92, grow: 34 });
-      spawnFlipbook("fx_steam", r.x + r.w * 0.45, r.y + r.h * 0.4, 52, 12, { vy: -32, alpha: 0.85, grow: 28 });
-      spawnFloat(r.x + r.w * 0.5, r.y + 8, "PURGE -35°C", "#74c2de");
-    } else if (ev.type === "drillBurst") {
-      scrollVel = 430;
-      drillPulse = 0.88;
-      rigPlungeVel = 42;
-      spawnFlipbook("fx_sparks", lastDrillTip.x, lastDrillTip.y - 8, 62, 14, { blend: "lighter" });
-      spawnFlipbook("fx_steam", lastDrillTip.x, lastDrillTip.y - 24, 54, 11, { vy: -28, alpha: 0.85, grow: 28 });
-      spawnFloat(lastDrillTip.x, lastDrillTip.y - 22, `+${ev.amount} m`, "#69c97c");
+      spawnFloat(r.x + r.w * 0.5, r.y + 8, "PURGE +1⚡ +3🛡", "#74c2de");
+    } else if (ev.type === "milestone") {
+      const ms = ev.milestone || ev;
+      const tx = lastDrillTip.x || 195;
+      const ty = lastDrillTip.y || 480;
+      spawnFlipbook("fx_sparks", tx - 14, ty - 10, 64, 14, { vx: -28, vy: -45, blend: "lighter", grow: 20 });
+      spawnFlipbook("fx_sparks", tx + 14, ty - 10, 64, 14, { vx: 28, vy: -45, flipX: true, blend: "lighter", grow: 20 });
+      for (let i = 0; i < 6; i++) {
+        spawnSpriteDebris("fx_debris_dmg", i % 4, tx, ty - 6, 16, (Math.random() - 0.5) * 140, -60 - Math.random() * 90);
+      }
+      spawnFloat(tx, ty - 34, ms.name || "PERCÉE !", ms.kind === "boss_lock" ? "#cbeaf6" : "#f0b65a");
+      shakeTime = Math.max(shakeTime, 0.35);
+      shakeMag = Math.max(shakeMag, 4.5);
     } else if (ev.type === "hangarSwitch") {
       hangarSlideX = (ev.dir || 1) * 58;
       hangarSlideVel = 0;
     } else if (ev.type === "hangarLaunch") {
       hangarLaunchProg = 0.01;
+    } else if (ev.type === "hangarCrewTap") {
+      if (ev.idx >= 0 && ev.idx < hangarCrewReact.length) hangarCrewReact[ev.idx] = 0.85;
+      const fxX = ev.cx || 195;
+      const fxY = (ev.cy || 580) - 24;
+      if (ev.role === "stoker") spawnFlipbook("fx_steam", fxX, fxY - 6, 36, 12, { vy: -24, alpha: 0.82, grow: 18 });
+      else if (ev.role === "medic" || ev.role === "geologist") spawnFlipbook("fx_sparks", fxX, fxY, 22, 16, { blend: "lighter", alpha: 0.72 });
+      else spawnFlipbook("fx_sparks", fxX, fxY, 28, 16, { blend: "lighter", alpha: 0.9 });
+      const tag = (D.ROLES[ev.role] ? D.ROLES[ev.role].short : "ÉQ") + " PRÊT !";
+      spawnFloat(fxX, fxY - 22, tag, "#f0b65a");
     } else if (ev.type === "bpUpgrade" && lastBpNodePos[ev.upgradeId]) {
       const p = lastBpNodePos[ev.upgradeId];
       spawnFlipbook("fx_sparks", p.x, p.y, 58, 15, { blend: "lighter" });
-      spawnFloat(p.x, p.y - 18, "INSTALLÉ ✓", "#69c97c");
+      spawnFloat(p.x, p.y - 18, "DÉBLOQUÉ ✓", "#69c97c");
     }
   }
 
   function setupCanvas(canvas) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    currentDpr = dpr;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     const cw = Math.round(rect.width * dpr);
@@ -349,6 +420,8 @@ SZ.Render = (function () {
     }
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
     return { ctx, w: rect.width, h: rect.height };
   }
 
@@ -473,32 +546,34 @@ SZ.Render = (function () {
       ctx.beginPath();
       ctx.moveTo(0, -r); ctx.lineTo(r * 0.85, -r * 0.45); ctx.lineTo(r * 0.7, r * 0.5); ctx.lineTo(0, r); ctx.lineTo(-r * 0.7, r * 0.5); ctx.lineTo(-r * 0.85, -r * 0.45);
       ctx.closePath(); ctx.stroke();
-    } else if (id === "meta_scrap") {
-      ctx.beginPath(); ctx.moveTo(-r * 0.7, -r * 0.7); ctx.lineTo(r * 0.7, r * 0.7);
-      ctx.moveTo(r * 0.7, -r * 0.7); ctx.lineTo(-r * 0.7, r * 0.7); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, r * 0.35, 0, Math.PI * 2); ctx.fill();
-    } else if (id === "meta_steam") {
-      ctx.beginPath(); ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2); ctx.stroke();
+    } else if (id === "meta_purge") {
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.76, 0, Math.PI * 2); ctx.stroke();
       for (let i = 0; i < 4; i++) {
         const a = (i * Math.PI) / 2;
-        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.8); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r * 0.76, Math.sin(a) * r * 0.76); ctx.stroke();
       }
-    } else if (id === "meta_reroll") {
+    } else if (id === "meta_archive") {
       ctx.beginPath(); ctx.arc(0, 0, r * 0.75, 0.4, Math.PI * 1.75); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(r * 0.55, -r * 0.75); ctx.lineTo(r * 0.85, -r * 0.35); ctx.lineTo(r * 0.35, -r * 0.35); ctx.closePath(); ctx.fill();
-    } else if (id === "meta_morale") {
-      ctx.beginPath(); ctx.moveTo(0, -r); ctx.quadraticCurveTo(r * 0.9, 0, 0, r * 0.9); ctx.quadraticCurveTo(-r * 0.9, 0, 0, -r); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, r * 0.18, r * 0.28, 0, Math.PI * 2); ctx.fill();
-    } else if (id === "meta_relic") {
+    } else if (id === "meta_hold") {
+      roundRect(ctx, -r * 0.65, -r * 0.8, r * 1.3, r * 1.6, 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, -r * 0.25, r * 0.25, 0, Math.PI * 2); ctx.fill();
+    } else if (id === "meta_keepsake") {
       ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(r * 0.75, 0); ctx.lineTo(0, r); ctx.lineTo(-r * 0.75, 0); ctx.closePath(); ctx.stroke();
       ctx.beginPath(); ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2); ctx.fill();
+    } else if (id === "meta_crew_move") {
+      ctx.beginPath(); ctx.moveTo(-r * 0.7, -r * 0.3); ctx.lineTo(r * 0.7, -r * 0.3);
+      ctx.moveTo(r * 0.35, -r * 0.65); ctx.lineTo(r * 0.7, -r * 0.3); ctx.lineTo(r * 0.35, r * 0.05);
+      ctx.moveTo(r * 0.7, r * 0.35); ctx.lineTo(-r * 0.7, r * 0.35);
+      ctx.moveTo(-r * 0.35, r * 0.0); ctx.lineTo(-r * 0.7, r * 0.35); ctx.lineTo(-r * 0.35, r * 0.7);
+      ctx.stroke();
     } else if (id === "meta_cores") {
       ctx.beginPath(); ctx.moveTo(-r * 0.65, -r * 0.75); ctx.lineTo(r * 0.65, -r * 0.75); ctx.lineTo(0, r * 0.95); ctx.closePath(); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(-r * 0.4, -r * 0.1); ctx.lineTo(r * 0.4, -r * 0.1); ctx.stroke();
     } else {
-      ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.moveTo(0, -r * 0.78); ctx.lineTo(0, r * 0.78);
-      ctx.moveTo(-r * 0.78, 0); ctx.lineTo(r * 0.78, 0); ctx.stroke();
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(0, -r * 0.75); ctx.lineTo(0, r * 0.75);
+      ctx.moveTo(-r * 0.75, 0); ctx.lineTo(r * 0.75, 0); ctx.stroke();
     }
     ctx.restore();
   }
@@ -682,7 +757,137 @@ SZ.Render = (function () {
     ctx.restore();
     hitRegions.push({ kind: "hangarBench", x: bCx - 30, y: bCy - 28, w: 60, h: 62 });
 
+    drawHangarCrew(ctx, w, bayBot, cx, pCx, bCx, unlocked, ch, dt);
     updateAndDrawVFX(ctx, dt);
+  }
+
+  function drawHangarCrew(ctx, w, bayBot, cx, pCx, bCx, unlocked, ch, dt) {
+    const floorY = bayBot - 10;
+    const leftLim = pCx + 42;
+    const rightLim = bCx - 42;
+    const span = Math.max(118, rightLim - leftLim);
+    const catW = Math.min(w - 140, span + 34);
+    const catX = cx - catW * 0.5;
+    const catY = floorY - 3;
+
+    // Riveted maintenance catwalk on central bay floor (clear of left gauge & right bench)
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+    roundRect(ctx, catX - 4, catY + 4, catW + 8, 7, 3); ctx.fill();
+    roundRect(ctx, catX, catY, catW, 7, 2);
+    const cGrad = ctx.createLinearGradient(0, catY, 0, catY + 7);
+    cGrad.addColorStop(0, "#2f3a44");
+    cGrad.addColorStop(1, "#13191f");
+    ctx.fillStyle = cGrad; ctx.fill();
+    ctx.strokeStyle = "#526270"; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = "rgba(240, 182, 90, 0.42)";
+    for (let hx = catX + 10; hx < catX + catW - 10; hx += 16) {
+      ctx.fillRect(hx, catY + 1.2, 6, 1.5);
+    }
+    ctx.restore();
+
+    const roster = [
+      { role: "mechanic", offFrac: -0.37, patrol: 0,   flipX: false, speed: 1.05, phase: 0.2 },
+      { role: "driller",  offFrac: -0.13, patrol: 8.5, flipX: false, speed: 0.92, phase: 1.5 },
+      { role: ch.id === "astrolabe" ? "medic" : "stoker", offFrac: 0.13, patrol: 0, flipX: true, speed: 0.96, phase: 2.7 },
+      { role: "geologist", offFrac: 0.37, patrol: 0,   flipX: true,  speed: 0.90, phase: 3.9 }
+    ];
+
+    const launchFade = hangarLaunchProg > 0 ? Math.max(0, 1 - hangarLaunchProg * 1.9) : 1;
+    const baseAlpha = (unlocked ? 1.0 : 0.78) * launchFade;
+    if (baseAlpha <= 0.04) return;
+    const crewH = 48;
+
+    roster.forEach((sp, idx) => {
+      hangarCrewReact[idx] = Math.max(0, (hangarCrewReact[idx] || 0) - dt);
+      const reactT = hangarCrewReact[idx];
+      const reactP = reactT > 0 ? (1 - reactT / 0.85) : 0;
+      const hopY = reactT > 0 ? -Math.sin(reactP * Math.PI) * 5.5 : 0;
+
+      const wave = sp.patrol ? Math.sin(animTime * 0.72 + sp.phase) * sp.patrol : 0;
+      const vel = sp.patrol ? Math.cos(animTime * 0.72 + sp.phase) : 0;
+      const flip = sp.patrol ? (vel < -0.18) : sp.flipX;
+      const sx = cx + sp.offFrac * span + wave;
+      const sy = floorY + hopY;
+      const dir = flip ? -1 : 1;
+
+      // 8-frame living cycle: active work loop f2..f7 with occasional idle glance f0..f1
+      let fIdx;
+      if (reactT > 0) {
+        fIdx = 2 + (Math.floor(animTime * 11 + sp.phase) % 6);
+      } else {
+        const cyc = (animTime * sp.speed + sp.phase) % 4.6;
+        if (cyc < 3.4) fIdx = 2 + Math.floor((cyc / 3.4) * 6);
+        else fIdx = Math.floor(((cyc - 3.4) / 1.2) * 2) % 2;
+      }
+
+      const breath = Math.sin(animTime * 2.5 + sp.phase) * 0.008;
+      const rDef = D.ROLES[sp.role];
+      const animKey = rDef.img + "_anim";
+
+      // Contact shadow + reaction halo
+      ctx.save();
+      ctx.globalAlpha = baseAlpha;
+      ctx.fillStyle = "rgba(0, 0, 0, 0.56)";
+      ctx.beginPath(); ctx.ellipse(sx, floorY + 0.5, crewH * 0.22, 2.7, 0, 0, Math.PI * 2); ctx.fill();
+      if (reactT > 0) {
+        ctx.strokeStyle = `rgba(240, 182, 90, ${0.85 * Math.sin(reactP * Math.PI)})`;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.ellipse(sx, floorY + 0.5, crewH * 0.28, 3.8, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+
+      drawCrewFrameCrisp(ctx, animKey, sp.role, fIdx, sx, sy, crewH, {
+        flipX: flip,
+        scaleX: 1 - breath * 0.5,
+        scaleY: 1 + breath,
+        alpha: baseAlpha
+      });
+
+      // Ambient Hangar diegetic tool lights
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = baseAlpha;
+      if (sp.role === "mechanic" && fIdx >= 3 && fIdx <= 6) {
+        const wx = sx + dir * crewH * 0.34, wy = sy - crewH * 0.46;
+        const fl = 0.55 + 0.45 * Math.sin(animTime * 36 + fIdx);
+        const wg = ctx.createRadialGradient(wx, wy, 1, wx, wy, 15);
+        wg.addColorStop(0, `rgba(220, 246, 255, ${0.38 * fl})`);
+        wg.addColorStop(0.5, `rgba(255, 174, 82, ${0.22 * fl})`);
+        wg.addColorStop(1, "rgba(255, 140, 50, 0)");
+        ctx.fillStyle = wg; ctx.beginPath(); ctx.arc(wx, wy, 15, 0, Math.PI * 2); ctx.fill();
+        if (unlocked && Math.random() < 1.1 * dt) {
+          spawnFlipbook("fx_sparks", wx, wy, 15, 17, { blend: "lighter", alpha: 0.72 });
+        }
+      } else if (sp.role === "driller") {
+        const hx = sx + dir * crewH * 0.08, hy = sy - crewH * 0.87;
+        const cg = ctx.createLinearGradient(hx, hy, hx + dir * 24, hy - 8);
+        cg.addColorStop(0, "rgba(255, 224, 150, 0.24)");
+        cg.addColorStop(1, "rgba(255, 224, 150, 0)");
+        ctx.fillStyle = cg;
+        ctx.beginPath(); ctx.moveTo(hx, hy - 1.5); ctx.lineTo(hx + dir * 24, hy - 10); ctx.lineTo(hx + dir * 24, hy + 4); ctx.lineTo(hx, hy + 2); ctx.closePath(); ctx.fill();
+      } else if (sp.role === "medic") {
+        const lx = sx + dir * crewH * 0.24, ly = sy - crewH * 0.45;
+        const lg = ctx.createRadialGradient(lx, ly, 1, lx, ly, 14);
+        lg.addColorStop(0, "rgba(255, 206, 118, 0.34)"); lg.addColorStop(1, "rgba(240, 156, 62, 0)");
+        ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, ly, 14, 0, Math.PI * 2); ctx.fill();
+      } else if (sp.role === "stoker" && (fIdx === 4 || fIdx === 5)) {
+        const fx = sx + dir * crewH * 0.32, fy = sy - crewH * 0.44;
+        const fg = ctx.createRadialGradient(fx, fy, 1, fx, fy, 13);
+        fg.addColorStop(0, "rgba(255, 162, 72, 0.34)"); fg.addColorStop(1, "rgba(255, 110, 30, 0)");
+        ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(fx, fy, 13, 0, Math.PI * 2); ctx.fill();
+      } else if (sp.role === "geologist" && fIdx >= 2 && fIdx <= 6) {
+        const gx = sx + dir * crewH * 0.20, gy = sy - crewH * 0.56;
+        const gg = ctx.createRadialGradient(gx, gy, 1, gx, gy, 12);
+        gg.addColorStop(0, "rgba(128, 236, 168, 0.28)"); gg.addColorStop(1, "rgba(128, 236, 168, 0)");
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(gx, gy, 12, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+
+      if (launchFade > 0.45) {
+        hitRegions.push({ kind: "hangarCrew", idx, role: sp.role, cx: sx, cy: floorY, x: sx - 18, y: floorY - crewH - 4, w: 36, h: crewH + 8 });
+      }
+    });
   }
 
   // ========================================================================
@@ -907,6 +1112,15 @@ SZ.Render = (function () {
         const rad = isBoss ? 25 : 18;
 
         ctx.save();
+        if (isAvail && (n.type === "camp" || n.type === "workshop")) {
+          const gCol = n.type === "workshop" ? "240, 175, 76" : "105, 201, 124";
+          const flk = 0.22 + 0.10 * Math.sin(animTime * 6.5 + n.col);
+          const hg = ctx.createRadialGradient(p.x, p.y, rad * 0.35, p.x, p.y, rad + 18);
+          hg.addColorStop(0, `rgba(${gCol}, ${flk})`);
+          hg.addColorStop(1, `rgba(${gCol}, 0)`);
+          ctx.fillStyle = hg;
+          ctx.beginPath(); ctx.arc(p.x, p.y, rad + 18, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.fillStyle = "rgba(4, 7, 10, 0.85)";
         ctx.beginPath(); ctx.arc(p.x, p.y, rad + 4, 0, Math.PI * 2); ctx.fill();
 
@@ -970,7 +1184,68 @@ SZ.Render = (function () {
       ctx.restore();
     }
 
+    drawMapCrew(ctx, run, rx, ry, coords, uiOpts);
     updateAndDrawVFX(ctx, dt);
+  }
+
+  function drawMapCrew(ctx, run, rx, ry, coords, uiOpts) {
+    const crewList = run.crew || [];
+    const lead = crewList.find((c) => c.role === "geologist") || crewList[0] || { role: "geologist" };
+    const mate = crewList.find((c) => c !== lead && (c.role === "medic" || c.role === "driller")) || crewList[1] || { role: "medic" };
+
+    const targetId = uiOpts.selectedMapNodeId || (run.map.availableIds && run.map.availableIds[0]);
+    const tp = (targetId && coords[targetId]) ? coords[targetId] : { x: rx, y: ry + 75 };
+
+    const s1x = rx - 21, s1y = ry + 14;
+    const s2x = rx + 21, s2y = ry + 15;
+    const ch = 25;
+
+    // Volumetric scouting headlamp / scanner cone from lead scout toward active target cavern
+    const hx = s1x + (tp.x >= s1x ? 2 : -2);
+    const hy = s1y - ch * 0.78;
+    const ang = Math.atan2(tp.y - hy, tp.x - hx);
+    const dist = Math.min(82, Math.max(36, Math.hypot(tp.x - hx, tp.y - hy) * 0.65));
+    const sweep = Math.sin(animTime * 2.1) * 0.08;
+    const bAng = ang + sweep;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const bx = hx + Math.cos(bAng) * dist;
+    const by = hy + Math.sin(bAng) * dist;
+    const cg = ctx.createLinearGradient(hx, hy, bx, by);
+    cg.addColorStop(0, "rgba(180, 240, 200, 0.28)");
+    cg.addColorStop(0.55, "rgba(240, 205, 130, 0.14)");
+    cg.addColorStop(1, "rgba(240, 205, 130, 0)");
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + Math.cos(bAng - 0.22) * dist, hy + Math.sin(bAng - 0.22) * dist);
+    ctx.lineTo(hx + Math.cos(bAng + 0.22) * dist, hy + Math.sin(bAng + 0.22) * dist);
+    ctx.closePath();
+    ctx.fill();
+
+    // Flickering lantern / warm point glow around second scout
+    const flk = 0.26 + 0.08 * Math.sin(animTime * 7.2);
+    const lg = ctx.createRadialGradient(s2x, s2y - 10, 1, s2x, s2y - 10, 18);
+    lg.addColorStop(0, `rgba(255, 204, 118, ${flk})`);
+    lg.addColorStop(1, "rgba(240, 156, 62, 0)");
+    ctx.fillStyle = lg;
+    ctx.beginPath(); ctx.arc(s2x, s2y - 10, 18, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    const scouts = [
+      { role: lead.role, x: s1x, y: s1y, flipX: tp.x < s1x - 8, phase: 0.3 },
+      { role: mate.role, x: s2x, y: s2y, flipX: tp.x < s2x - 8, phase: 1.9 }
+    ];
+    scouts.forEach((sc) => {
+      const fIdx = 2 + (Math.floor(animTime * 3.4 + sc.phase) % 6);
+      const rDef = D.ROLES[sc.role] || D.ROLES.geologist;
+      ctx.save();
+      ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
+      ctx.beginPath(); ctx.ellipse(sc.x, sc.y + 0.5, 6.5, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      drawCrewFrameCrisp(ctx, rDef.img + "_anim", sc.role, fIdx, sc.x, sc.y, ch, { flipX: sc.flipX });
+    });
   }
 
   function drawCarvedTunnel(ctx, x1, y1, x2, y2, visited, active, bend) {
@@ -1113,7 +1388,9 @@ SZ.Render = (function () {
       deckSpinVel[i] = damp(deckSpinVel[i], 0, 5, dt);
       return;
     }
-    const targetVel = dk.steam > 0 ? (1.9 + dk.steam * 1.55) : (drillPulse > 0.05 ? 3.8 : 0.28);
+    const isHot = dk.state === "hot";
+    const isFrozen = dk.state === "frozen";
+    const targetVel = isFrozen ? 0.08 : isHot ? 4.4 : (drillPulse > 0.05 ? 3.8 : 0.9);
     deckSpinVel[i] = damp(deckSpinVel[i], targetVel, 5.5, dt);
     deckSpinPhase[i] += deckSpinVel[i] * dt;
     const ph = deckSpinPhase[i];
@@ -1124,10 +1401,9 @@ SZ.Render = (function () {
       const gx = dx + barW * 0.54;
       drawSheetFrame(ctx, "fx_machinery", 0, gx, midY, 34, 34, { rot: ph, alpha: 0.92 });
       drawSheetFrame(ctx, "fx_machinery", 0, gx + 24, midY - 10, 20, 20, { rot: -ph * 1.65, alpha: 0.86 });
-      // Brass pressure gauge trembling with steam torque
-      const gJit = visSteam[i] > 0.1 ? Math.sin(animTime * 22 + i) * 0.05 : 0;
+      const gJit = (isHot || drillPulse > 0.05) ? Math.sin(animTime * 22 + i) * 0.05 : 0;
       drawSheetFrame(ctx, "fx_deck_props", 5, dx + barW * 0.86, midY + 4, 22, 22, { rot: gJit, alpha: 0.88 });
-      if (dk.steam >= 2 && Math.random() < 1.6 * dt) {
+      if (isHot && Math.random() < 1.6 * dt) {
         spawnFlipbook("fx_steam", gx - 16, dy + deckH * 0.4, 28, 11, { vy: -16, alpha: 0.6, grow: 20 });
       }
     } else if (id === "boiler") {
@@ -1135,8 +1411,8 @@ SZ.Render = (function () {
       const fy = dy + deckH * 0.84;
       const pulse = 0.78 + 0.22 * Math.sin(animTime * 6 + i);
       drawSheetFrame(ctx, "fx_machinery", 3, fx, fy - 4, 24, 24, { alpha: 0.82 * pulse, blend: "lighter" });
-      const fSize = 24 + visSteam[i] * 7;
-      const fPhase = animTime * (7 + visSteam[i] * 3.5) + i * 2;
+      const fSize = 24 + (isHot ? 9 : 2);
+      const fPhase = animTime * (7 + (isHot ? 4.5 : 1.5)) + i * 2;
       drawSheetFrameSmooth(ctx, "fx_flames", fPhase, fx, fy + 2, fSize, fSize, { alpha: 0.92, blend: "lighter" });
       drawSheetFrame(ctx, "fx_machinery", 2, dx + barW * 0.66, midY + 2, 20, 20, { rot: ph * 0.65, alpha: 0.88 });
       drawSheetFrame(ctx, "fx_deck_props", 5, dx + barW * 0.86, midY, 22, 22, { rot: Math.sin(animTime * 14) * 0.04, alpha: 0.9 });
@@ -1144,10 +1420,9 @@ SZ.Render = (function () {
       const cx = dx + barW * 0.48;
       const glow = 0.72 + 0.22 * Math.sin(animTime * 7 + i);
       drawSheetFrame(ctx, "fx_machinery", 3, cx, midY + 6, 26, 26, { alpha: glow, blend: "lighter" });
-      // Painted Copper Tesla Arc Coil pulsing & sparking when hot!
       const tx = dx + barW * 0.76;
       drawSheetFrame(ctx, "fx_deck_props", 3, tx, dy + deckH * 0.90, 26, 32, { anchorY: 0.95, alpha: 0.94 });
-      if (visTemp[i] >= 44 || visSteam[i] > 0.1) {
+      if (isHot || deckValveFlash[i] > 0.15) {
         const fPhase = animTime * 11.5 + i;
         drawSheetFrameSmooth(ctx, "fx_flames", fPhase, cx, dy + deckH * 0.88, 34, 34, { alpha: 0.92, blend: "lighter" });
         if (Math.random() < 2.5 * dt) {
@@ -1160,11 +1435,11 @@ SZ.Render = (function () {
     } else if (id === "cryo") {
       drawSheetFrame(ctx, "fx_machinery", 1, dx + barW * 0.30, midY, 32, 32, { rot: -ph * 1.2, alpha: 0.90 });
       const cryoScale = 22 + Math.sin(animTime * 3.5) * 2.8;
-      drawSheetFrame(ctx, "fx_machinery", 5, dx + barW * 0.66, midY, cryoScale, cryoScale, { alpha: 0.62 + Math.min(0.35, visSteam[i] * 0.25) });
+      drawSheetFrame(ctx, "fx_machinery", 5, dx + barW * 0.66, midY, cryoScale, cryoScale, { alpha: 0.65 + (isHot ? 0.25 : 0.08) });
     } else if (id === "sonar") {
       const sx = dx + barW * 0.55;
-      drawSheetFrame(ctx, "fx_machinery", 4, sx, midY - 2, 30, 30, { rot: ph * 0.85, alpha: 0.72 + Math.min(0.25, visSteam[i] * 0.2) });
-      if (dk.steam > 0) {
+      drawSheetFrame(ctx, "fx_machinery", 4, sx, midY - 2, 30, 30, { rot: ph * 0.85, alpha: 0.76 + (isHot ? 0.2 : 0) });
+      if (!isFrozen) {
         const rp = (animTime * 0.9 + i * 0.3) % 1;
         ctx.save();
         ctx.strokeStyle = `rgba(105, 201, 124, ${(1 - rp) * 0.55})`;
@@ -1177,26 +1452,24 @@ SZ.Render = (function () {
       drawSheetFrame(ctx, "fx_machinery", 4, sx, midY - 2, 26, 26, { rot: ph * 0.85, alpha: 0.85 });
       const tx = dx + barW * 0.76;
       drawSheetFrame(ctx, "fx_deck_props", 3, tx, dy + deckH * 0.90, 24, 30, { anchorY: 0.95, alpha: 0.92 });
-      if (Math.random() < (dk.steam > 0 ? 2.4 : 0.7) * dt) {
+      if (Math.random() < (isHot ? 2.4 : 0.7) * dt) {
         spawnFlipbook("fx_electric", tx, dy + deckH * 0.35, 24, 16, { blend: "lighter" });
       }
     } else if (id === "pump" || id === "airlock") {
       drawSheetFrame(ctx, "fx_machinery", 2, dx + barW * 0.56, midY, 24, 24, { rot: ph * 0.85, alpha: 0.90 });
-      drawSheetFrame(ctx, "fx_deck_props", 5, dx + barW * 0.82, midY, 22, 22, { rot: Math.sin(animTime * 10 + i) * (dk.steam > 0 ? 0.06 : 0.01), alpha: 0.88 });
-      if (dk.steam > 0 && Math.random() < 2.2 * dt) {
+      drawSheetFrame(ctx, "fx_deck_props", 5, dx + barW * 0.82, midY, 22, 22, { rot: Math.sin(animTime * 10 + i) * (isHot ? 0.06 : 0.015), alpha: 0.88 });
+      if ((isHot || deckValveFlash[i] > 0.15) && Math.random() < 2.2 * dt) {
         spawnSpriteDebris("fx_water_ice", 2, dx + barW * 0.45, dy + deckH * 0.7, 14, (Math.random() - 0.5) * 14, -26, { g: -12, life: 0.7, vrot: 0.5 });
       }
     } else if (id === "extractor" || id === "workshop") {
       drawSheetFrame(ctx, "fx_machinery", 0, dx + barW * 0.46, midY + 2, 26, 26, { rot: ph, alpha: 0.88 });
-      // Reciprocating Hydraulic Ore-Crusher / Forging Ram!
       const stroke = Math.pow(0.5 + 0.5 * Math.sin(ph * 1.4), 2.5);
       const ramY = dy + 16 + stroke * (deckH * 0.24);
       drawSheetFrame(ctx, "fx_deck_props", 4, dx + barW * 0.74, ramY, 26, 30, { anchorY: 0.15, alpha: 0.94 });
-      if (dk.steam > 0 && stroke > 0.88 && Math.random() < 6.0 * dt) {
+      if ((isHot || drillPulse > 0.05) && stroke > 0.88 && Math.random() < 6.0 * dt) {
         spawnFlipbook("fx_sparks", dx + barW * 0.74, dy + deckH - 8, 28, 16, { blend: "lighter" });
       }
     } else if (id === "quarters") {
-      // Swinging Painted Brass Cabin Lantern + Warm Tungsten Halo!
       const swing = Math.sin(animTime * 1.7 + i) * 0.14;
       const lx = dx + barW * 0.68;
       const ly = dy + 13;
@@ -1209,8 +1482,7 @@ SZ.Render = (function () {
       ctx.fillRect(dx, dy, barW, deckH);
       drawSheetFrame(ctx, "fx_deck_props", 0, lx, ly, 24, 28, { anchorY: 0.08, rot: -swing, alpha: 0.94 });
     } else if (id === "greenhouse") {
-      // Painted Brass & Glass Polar Terrarium Dome + Floating Bio-Spores!
-      const warmOk = dk.temp >= 20 && dk.temp <= 75;
+      const warmOk = !isFrozen;
       const tx = dx + barW * 0.66;
       const ty = dy + deckH * 0.90;
       const breath = 1 + Math.sin(animTime * 2.2) * 0.025;
@@ -1232,14 +1504,13 @@ SZ.Render = (function () {
         ctx.restore();
       }
     } else if (id === "infirmary") {
-      // Painted Copper Medical Vitals Monitor + Live ECG Pulse!
       const gx = dx + barW * 0.66;
       drawSheetFrame(ctx, "fx_deck_props", 2, gx, midY, 28, 28, { alpha: 0.92 });
       ctx.save();
       const mx = gx - 11, mw = 22, my = midY;
-      ctx.strokeStyle = dk.steam > 0 ? "rgba(128, 245, 160, 0.95)" : "rgba(105, 201, 124, 0.65)";
+      ctx.strokeStyle = isHot ? "rgba(128, 245, 160, 0.95)" : "rgba(105, 201, 124, 0.65)";
       ctx.lineWidth = 1.3;
-      const phase = (animTime * (dk.steam > 0 ? 1.8 : 0.9)) % 1;
+      const phase = (animTime * (isHot ? 1.8 : 0.9)) % 1;
       ctx.beginPath();
       for (let k = 0; k <= 14; k++) {
         const u = k / 14;
@@ -1256,12 +1527,13 @@ SZ.Render = (function () {
 
   // Smooth 60 FPS Dual-Layer Fluid Flood Water (Spring-Damper Sloshing + Seamless Caustics + Specular Meniscus)
   function drawFloodWater(ctx, i, dx, dy, rigW, barW, deckH, dk, dt) {
-    // Detect water level changes to inject natural slosh & wave agitation impulses
-    if (dk.water !== waterLastLevel[i]) {
-      const dir = dk.water > waterLastLevel[i] ? 1 : -1;
+    // Detect binary water state changes to inject natural slosh & wave agitation impulses
+    const waterLvl = dk.state === "flooded" ? 1 : 0;
+    if (waterLvl !== waterLastLevel[i]) {
+      const dir = waterLvl > waterLastLevel[i] ? 1 : -1;
       waterSloshVel[i] += dir * (i % 2 === 0 ? 19 : -19);
       waterSurge[i] = Math.min(1.7, waterSurge[i] + 0.95);
-      waterLastLevel[i] = dk.water;
+      waterLastLevel[i] = waterLvl;
     }
 
     // Couple rig plunge & seismic shocks into liquid inertia
@@ -1429,8 +1701,9 @@ SZ.Render = (function () {
     ctx.restore();
 
     // 4. WATERLINE-BOUNDED RISING PAINTED BUBBLES (pop cleanly at the surface!)
+    const isFl = dk.state === "flooded";
     const waterDepthPx = floorY - baseY;
-    if (dk.water > 0 && waterDepthPx > 10 && Math.random() < (2.4 * dk.water + waterSurge[i] * 2.5) * dt) {
+    if (isFl && waterDepthPx > 10 && Math.random() < (3.4 + waterSurge[i] * 2.5) * dt) {
       const vy = -(18 + Math.random() * 14);
       const travelLife = Math.min(0.95, Math.max(0.22, (waterDepthPx - 5) / Math.abs(vy)));
       spawnSpriteDebris(
@@ -1444,8 +1717,8 @@ SZ.Render = (function () {
       );
     }
 
-    // 5. WET WATERLINE SHORT-CIRCUIT ELECTRIC ARCS ON FLOODED DECKS (>= 2 WATER)
-    if (dk.water >= 2 && Math.random() < 2.2 * dt) {
+    // 5. WET WATERLINE SHORT-CIRCUIT ELECTRIC ARCS ON FLOODED DECKS
+    if (isFl && Math.random() < 2.2 * dt) {
       spawnFlipbook(
         "fx_electric",
         dx + 26 + Math.random() * (barW - 40),
@@ -1531,9 +1804,9 @@ SZ.Render = (function () {
   }
 
   // Calm, Unified, Arrow-Linked Tactical Threat Telegraph (zero pre-turn jitter/spin!)
-  function drawThreatTelegraph(ctx, dx, dy, deckH, threats, deckIdx) {
-    const th = threats[0];
-    const mit = th.mitigatedPct >= 95;
+  function drawThreatTelegraph(ctx, dx, dy, deckH, th, prev, deckIdx) {
+    if (!th) return;
+    const mit = !!(prev && prev.netDmg <= 0 && !th.stateApply && !prev.hardRockActive);
     const bw = Math.min(44, Math.max(36, dx - 12));
     const bh = 30;
     const tipX = dx - 6.5;
@@ -1597,36 +1870,476 @@ SZ.Render = (function () {
     ctx.font = "900 8.5px ui-monospace, monospace";
     ctx.textAlign = "center";
     ctx.fillStyle = palette.txt;
-    const label = mit ? "PARÉ" : th.shortTag;
+    const stSym = th.stateApply === "frozen" ? "❄️"
+      : th.stateApply === "flooded" ? "💧"
+      : th.stateApply === "hot" ? "🔥"
+      : th.hardRock ? "🪨" : "";
+    const dmgShow = prev ? prev.incomingDmg : (th.dmg || 0);
+    const label = mit ? "PARÉ" : `${dmgShow}♥${stSym}`;
     ctx.fillText(label, bx + bw * 0.5, by + 24.0, bw - 4);
 
-    // Partial mitigation progress strip along bottom edge (0% < mit < 95%)
-    if (!mit && th.mitigatedPct > 0) {
-      const mFrac = Math.min(1, th.mitigatedPct / 100);
-      const barPad = 3;
-      const barW = (bw - barPad * 2) * mFrac;
-      ctx.fillStyle = "rgba(105, 201, 124, 0.92)";
-      ctx.fillRect(bx + barPad, by + bh - 2.6, barW, 1.8);
-    }
-
-    // Subtle multi-threat count pip when > 1 threat targets this deck
-    if (threats.length > 1) {
-      const pw = 13, ph = 9.5;
-      const px = bx + bw - pw + 2;
-      const py = by - 4;
-      roundRect(ctx, px, py, pw, ph, 2.5);
-      ctx.fillStyle = "#141a20";
-      ctx.fill();
-      ctx.strokeStyle = palette.bd;
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-      ctx.font = "900 6.8px ui-monospace, monospace";
-      ctx.fillStyle = palette.txt;
-      ctx.fillText(`+${threats.length - 1}`, px + pw * 0.5, py + 7.2);
-    }
     ctx.restore();
 
     hitRegions.push({ kind: "threatBadge", deckIdx, x: bx - 3, y: by - 4, w: (tipX - bx) + 6, h: bh + 8 });
+  }
+
+  // ========================================================================
+  // CRISP CREW CHOREOGRAPHY, PRECISE BOOT ANCHORS & DIEGETIC TOOL LIGHTING
+  // ========================================================================
+  const crewAnimState = {};
+
+  const CREW_CHOREO = {
+    driller: {
+      anchors: [
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 },
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }
+      ],
+      restFrame: 0,
+      idle: [{ f: 0, dur: 2.2 }, { f: 1, dur: 1.5 }],
+      work: [
+        { f: 0, dur: 0.30 },
+        { f: 2, dur: 0.16, impY: -0.5, lean: -0.012 },
+        { f: 3, dur: 0.16, impY: -0.9, lean: -0.020 },
+        { f: 4, dur: 0.15, impY: 0.7, lean: 0.016 },
+        { f: 5, dur: 0.28, impY: 1.8, impX: 1.4, lean: 0.032, fx: "torque" },
+        { f: 6, dur: 0.18, impY: 1.0, lean: 0.018 },
+        { f: 7, dur: 0.20, impY: -0.4 }
+      ]
+    },
+    stoker: {
+      anchors: [
+        { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.979 },
+        { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.983 }, { ax: 0.42, ay: 0.983 }
+      ],
+      restFrame: 0,
+      idle: [{ f: 0, dur: 2.4 }, { f: 1, dur: 1.4 }],
+      work: [
+        { f: 0, dur: 0.30 },
+        { f: 2, dur: 0.16, impY: 0.6, lean: -0.014 },
+        { f: 3, dur: 0.16, impY: 1.2, impX: -1.0, lean: -0.022 },
+        { f: 4, dur: 0.15, impY: -0.8, lean: 0.010 },
+        { f: 5, dur: 0.28, impY: 1.2, impX: 2.0, lean: 0.034, fx: "coal" },
+        { f: 6, dur: 0.18, impY: 0.5, lean: 0.012 },
+        { f: 7, dur: 0.22 }
+      ]
+    },
+    mechanic: {
+      anchors: [
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 },
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }
+      ],
+      restFrame: 0,
+      idle: [{ f: 0, dur: 2.3 }, { f: 1, dur: 1.5 }],
+      work: [
+        { f: 0, dur: 0.30 },
+        { f: 2, dur: 0.16, impY: 0.6, lean: 0.014 },
+        { f: 3, dur: 0.16, fx: "weld" },
+        { f: 4, dur: 0.15 },
+        { f: 5, dur: 0.18, fx: "weld" },
+        { f: 6, dur: 0.16, impY: 0.4 },
+        { f: 7, dur: 0.22, impY: -0.5, lean: -0.008 }
+      ]
+    },
+    geologist: {
+      anchors: [
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 },
+        { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }, { ax: 0.48, ay: 0.983 }
+      ],
+      restFrame: 0,
+      idle: [{ f: 0, dur: 2.2 }, { f: 1, dur: 1.5 }],
+      work: [
+        { f: 0, dur: 0.32 },
+        { f: 2, dur: 0.22, impY: -0.4 },
+        { f: 3, dur: 0.24 },
+        { f: 4, dur: 0.42, fx: "scan" },
+        { f: 5, dur: 0.26 },
+        { f: 6, dur: 0.22 },
+        { f: 7, dur: 0.26 }
+      ]
+    },
+    medic: {
+      anchors: [
+        { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 },
+        { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 }, { ax: 0.46, ay: 0.983 }
+      ],
+      restFrame: 0,
+      idle: [{ f: 0, dur: 2.2 }, { f: 1, dur: 1.6 }],
+      work: [
+        { f: 0, dur: 0.36 },
+        { f: 2, dur: 0.28, impY: 0.4, lean: 0.010 },
+        { f: 3, dur: 0.30, impY: 0.8, lean: 0.018 },
+        { f: 4, dur: 0.34, impY: -0.4 },
+        { f: 5, dur: 0.32 },
+        { f: 6, dur: 0.28, impY: -0.5, lean: -0.010 },
+        { f: 7, dur: 0.34 }
+      ]
+    }
+  };
+
+  function drawCrewFrameCrisp(ctx, animKey, roleId, frameIdx, cx, cy, ch, opts = {}) {
+    const useMip = ch * currentDpr < 118 && CREW_MIPS[animKey];
+    const src = useMip ? CREW_MIPS[animKey] : ASSETS[animKey];
+    if (!src) return false;
+    const srcW = src.naturalWidth || src.width;
+    const srcH = src.naturalHeight || src.height;
+    if (!srcW || !srcH) return false;
+
+    const nFrames = (SHEETS[animKey] && SHEETS[animKey].frames) || 8;
+    const fw = srcW / nFrames;
+    const fh = srcH;
+    const drawW = ch * (fw / fh);
+    const fi = ((Math.floor(frameIdx) % nFrames) + nFrames) % nFrames;
+    const choreo = CREW_CHOREO[roleId];
+    const anch = (choreo && choreo.anchors[fi]) || { ax: 0.48, ay: 0.983 };
+
+    ctx.save();
+    if (opts.alpha !== undefined) ctx.globalAlpha = opts.alpha;
+    ctx.translate(cx, cy);
+    if (opts.rot) ctx.rotate(opts.rot);
+    const sx = (opts.flipX ? -1 : 1) * (opts.scaleX !== undefined ? opts.scaleX : 1);
+    const sy = opts.scaleY !== undefined ? opts.scaleY : 1;
+    if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
+
+    ctx.shadowColor = "rgba(0, 0, 0, 0.86)";
+    ctx.shadowBlur = 4.5;
+    ctx.shadowOffsetY = 1;
+    ctx.drawImage(src, fi * fw, 0, fw, fh, -drawW * anch.ax, -ch * anch.ay, drawW, ch);
+    ctx.restore();
+    return true;
+  }
+
+  function prepareCrewRenderList(run, uiOpts, rigX, rigY, rigW, deckH, gap, dt) {
+    const countsPerDeck = [0, 0, 0, 0, 0];
+    run.crew.forEach((c) => {
+      const idx = Math.max(0, Math.min(4, c.deckIdx));
+      countsPerDeck[idx]++;
+    });
+
+    if (Object.keys(crewAnimState).length > 24) {
+      const liveUids = new Set(run.crew.map((c) => c.uid));
+      Object.keys(crewAnimState).forEach((uid) => {
+        if (!liveUids.has(uid)) delete crewAnimState[uid];
+      });
+    }
+
+    const barW = rigW - 10;
+    const ch = Math.max(34, Math.min(deckH - 20, 58));
+    const baseX = rigX + 32;
+    const slotCounters = [0, 0, 0, 0, 0];
+    const items = [];
+
+    run.crew.forEach((c) => {
+      const i = Math.max(0, Math.min(4, c.deckIdx));
+      const cIdx = slotCounters[i]++;
+      const nOnDeck = countsPerDeck[i] || 1;
+      const stepX = nOnDeck > 1 ? Math.min(48, Math.max(28, (barW - 54) / (nOnDeck - 1))) : 48;
+      const targetX = Math.min(rigX + barW - 22, baseX + cIdx * stepX);
+      const deckY = rigY + i * (deckH + gap);
+      const targetY = deckY + deckH - 3.5;
+
+      const choreo = CREW_CHOREO[c.role] || CREW_CHOREO.driller;
+      if (!crewAnimState[c.uid]) {
+        crewAnimState[c.uid] = {
+          x: targetX, y: targetY,
+          offX: 0, offY: 0,
+          lean: 0, targetLean: 0,
+          stepIdx: (cIdx + i) % choreo.idle.length,
+          stepTimer: ((cIdx * 0.47 + i * 0.31) % 1) * 0.4,
+          walkPhase: 0,
+          wasMoving: false,
+          wasWorking: null,
+          lanternFrac: 0,
+          scanPing: 0,
+          flipX: false
+        };
+      }
+      const st = crewAnimState[c.uid];
+
+      const lerp = 1 - Math.exp(-10.5 * dt);
+      st.x += (targetX - st.x) * lerp;
+      st.y += (targetY - st.y) * lerp;
+      const moveDx = targetX - st.x;
+      const moveDy = targetY - st.y;
+      const moveSpeed = Math.hypot(moveDx, moveDy);
+      const isMoving = moveSpeed > 2.5;
+
+      const dk = run.decks[i];
+      const isBlocked = dk.state === "flooded" || dk.state === "frozen";
+      const isWorking = !isBlocked;
+
+      if (st.wasWorking !== isWorking) {
+        st.stepIdx = 0;
+        st.stepTimer = ((cIdx * 0.47 + i * 0.31) % 1) * 0.35;
+        st.wasWorking = isWorking;
+        st.targetLean = 0;
+      }
+
+      const seq = isWorking ? choreo.work : choreo.idle;
+      if (st.stepIdx >= seq.length) st.stepIdx = 0;
+
+      const speed = drillPulse > 0.05 ? 1.38
+        : !isWorking ? 0.95
+        : dk.state === "hot" ? 1.18 : 1.0;
+
+      st.stepTimer += dt * speed;
+      let step = seq[st.stepIdx];
+      let guard = 0;
+      while (st.stepTimer >= step.dur && guard < 8) {
+        st.stepTimer -= step.dur;
+        st.stepIdx = (st.stepIdx + 1) % seq.length;
+        step = seq[st.stepIdx];
+        if (step.impX) st.offX = Math.max(-5, Math.min(5, st.offX + step.impX));
+        if (step.impY) st.offY = Math.max(-4, Math.min(4, st.offY + step.impY));
+        st.targetLean = isWorking ? (step.lean || 0) : 0;
+
+        if (!isMoving && isWorking && step.fx) {
+          const fxX = st.x + st.offX;
+          const fxY = st.y + st.offY;
+          if (step.fx === "weld") {
+            spawnFlipbook("fx_sparks", fxX + ch * 0.34, fxY - ch * 0.46, 19, 17, { blend: "lighter", alpha: 0.85 });
+          } else if (step.fx === "coal") {
+            spawnFlipbook("fx_sparks", fxX + ch * 0.42, fxY - ch * 0.52, 16, 16, { vx: 26, vy: -14, blend: "lighter", alpha: 0.82 });
+            spawnFlipbook("fx_sparks", fxX + ch * 0.44, fxY - ch * 0.48, 12, 15, { vx: 32, vy: -20, blend: "lighter", alpha: 0.72 });
+          } else if (step.fx === "torque" && (dk.state === "hot" || drillPulse > 0.05)) {
+            spawnFlipbook("fx_sparks", fxX + ch * 0.28, fxY - ch * 0.38, 16, 18, { blend: "lighter", alpha: 0.75 });
+          } else if (step.fx === "scan") {
+            st.scanPing = 0.01;
+          }
+        }
+        guard++;
+      }
+
+      if (st.scanPing > 0) {
+        st.scanPing += dt / 0.55;
+        if (st.scanPing >= 1) st.scanPing = 0;
+      }
+
+      let arcX = 0;
+      let strideBob = 0;
+      let fIdx = step.f;
+      if (isMoving) {
+        arcX = Math.sin(Math.min(1, moveSpeed / 90) * Math.PI) * 9;
+        st.walkPhase += moveSpeed * dt * 0.26;
+        strideBob = -Math.abs(Math.sin(st.walkPhase)) * Math.min(3.2, moveSpeed * 0.10);
+        st.flipX = moveDx < -3.5;
+        fIdx = choreo.restFrame !== undefined ? choreo.restFrame : 0;
+        st.wasMoving = true;
+      } else {
+        if (st.wasMoving) {
+          st.offY = Math.min(4, st.offY + 1.8);
+          st.wasMoving = false;
+        }
+        st.flipX = false;
+      }
+
+      const cx = st.x + arcX + st.offX;
+      const cy = st.y + strideBob + st.offY;
+      const targetLean = isMoving ? Math.max(-0.12, Math.min(0.12, moveDx * 0.0022 + moveDy * 0.0005)) : st.targetLean;
+      st.offX = damp(st.offX, 0, 13, dt);
+      st.offY = damp(st.offY, 0, 13, dt);
+      st.lean = damp(st.lean, targetLean, 11, dt);
+      const targetLantern = (!isMoving && c.role === "medic")
+        ? ((fIdx >= 3 && fIdx <= 5) ? 1 : (fIdx === 2 || fIdx === 6) ? 0.5 : 0)
+        : 0;
+      st.lanternFrac = damp(st.lanternFrac, targetLantern, 9, dt);
+
+      const breath = Math.sin(animTime * (isWorking ? 3.2 : 2.0) + i * 1.3 + cIdx * 2.1) * (isWorking ? 0.007 : 0.009);
+      const scaleY = 1 + breath - st.offY * 0.007;
+      const scaleX = 1 - breath * 0.5 + st.offY * 0.004;
+
+      items.push({
+        c,
+        deckIdx: i,
+        deckY,
+        targetX,
+        cx,
+        cy,
+        ch,
+        fIdx,
+        lean: st.lean,
+        scaleX,
+        scaleY,
+        flipX: st.flipX,
+        isMoving,
+        isWorking,
+        isSelCrew: uiOpts.selectedCrewUid === c.uid,
+        lanternFrac: st.lanternFrac,
+        scanPing: st.scanPing
+      });
+    });
+
+    return items;
+  }
+
+  function drawCrewBodyAndLight(ctx, item) {
+    const { c, cx, cy, ch, fIdx, lean, scaleX, scaleY, flipX, isWorking, isSelCrew, lanternFrac, scanPing } = item;
+    const rDef = D.ROLES[c.role];
+    const animKey = rDef.img + "_anim";
+    const dir = flipX ? -1 : 1;
+
+    ctx.save();
+
+    // 1. Ground contact shadow + grounded floor ring (replaces flat torso blobs)
+    ctx.fillStyle = "rgba(0, 0, 0, 0.58)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - 0.5, ch * 0.23, 3.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isSelCrew) {
+      const pulse = 0.72 + 0.24 * Math.sin(animTime * 6);
+      const rg = ctx.createRadialGradient(cx, cy - 0.5, 2, cx, cy - 0.5, ch * 0.30);
+      rg.addColorStop(0, `rgba(240, 182, 90, ${0.36 * pulse})`);
+      rg.addColorStop(1, "rgba(240, 182, 90, 0)");
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 0.5, ch * 0.30, 4.6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = `rgba(240, 182, 90, ${0.88 * pulse})`;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 0.5, ch * 0.28, 4.2, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // 2. Soft torso back-rim separation glow so dark coats read cleanly against dark machinery
+    const rimAlpha = isSelCrew ? 0.20 : isWorking ? 0.12 : 0.07;
+    const rim = ctx.createRadialGradient(cx, cy - ch * 0.52, 2, cx, cy - ch * 0.52, ch * 0.44);
+    rim.addColorStop(0, `rgba(232, 192, 132, ${rimAlpha})`);
+    rim.addColorStop(1, "rgba(232, 192, 132, 0)");
+    ctx.fillStyle = rim;
+    ctx.beginPath(); ctx.arc(cx, cy - ch * 0.52, ch * 0.44, 0, Math.PI * 2); ctx.fill();
+
+    // 3. Crisp single-frame character draw (zero ghostly crossfades)
+    const spriteAlpha = 1.0;
+    const drawn = hasImg(animKey) && drawCrewFrameCrisp(ctx, animKey, c.role, fIdx, cx, cy, ch, {
+      rot: lean,
+      scaleX,
+      scaleY,
+      flipX,
+      alpha: spriteAlpha
+    });
+    if (!drawn && hasImg(rDef.img)) {
+      const img = ASSETS[rDef.img];
+      const sc = ch / img.naturalHeight;
+      const dw = img.naturalWidth * sc;
+      ctx.save();
+      ctx.globalAlpha = spriteAlpha;
+      ctx.shadowColor = "rgba(0, 0, 0, 0.86)";
+      ctx.shadowBlur = 4.5;
+      ctx.shadowOffsetY = 1;
+      ctx.drawImage(img, cx - dw * 0.5, cy - ch, dw, ch);
+      ctx.restore();
+    }
+
+    // 4. Diegetic 60 FPS Role Tool Lighting
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    if (c.role === "driller") {
+      const hx = cx + dir * ch * 0.07;
+      const hy = cy - ch * ((fIdx === 4 || fIdx === 5) ? 0.81 : 0.89);
+      const pulse = (isWorking ? 0.34 : 0.18) + 0.06 * Math.sin(animTime * 4.5 + cx);
+      const hg = ctx.createRadialGradient(hx, hy, 1, hx, hy, ch * 0.24);
+      hg.addColorStop(0, `rgba(255, 224, 150, ${pulse})`);
+      hg.addColorStop(1, "rgba(255, 200, 110, 0)");
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(hx, hy, ch * 0.24, 0, Math.PI * 2); ctx.fill();
+
+      // Short subtle headlamp cone forward
+      const beamLen = ch * (isWorking ? 0.48 : 0.30);
+      const cg = ctx.createLinearGradient(hx, hy, hx + dir * beamLen, hy + ch * 0.10);
+      cg.addColorStop(0, `rgba(255, 228, 165, ${isWorking ? 0.22 : 0.12})`);
+      cg.addColorStop(1, "rgba(255, 228, 165, 0)");
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.moveTo(hx, hy - 1.5);
+      ctx.lineTo(hx + dir * beamLen, hy - ch * 0.08);
+      ctx.lineTo(hx + dir * beamLen, hy + ch * 0.18);
+      ctx.lineTo(hx, hy + 2);
+      ctx.closePath();
+      ctx.fill();
+    } else if (c.role === "stoker" && isWorking && (fIdx === 4 || fIdx === 5)) {
+      const fx = cx + dir * ch * 0.34;
+      const fy = cy - ch * 0.44;
+      const flick = 0.68 + 0.32 * Math.sin(animTime * 26 + fIdx);
+      const fg = ctx.createRadialGradient(fx, fy, 1, fx, fy, ch * 0.32);
+      fg.addColorStop(0, `rgba(255, 178, 86, ${0.42 * flick})`);
+      fg.addColorStop(0.55, `rgba(240, 112, 42, ${0.22 * flick})`);
+      fg.addColorStop(1, "rgba(240, 90, 30, 0)");
+      ctx.fillStyle = fg;
+      ctx.beginPath(); ctx.arc(fx, fy, ch * 0.32, 0, Math.PI * 2); ctx.fill();
+    } else if (c.role === "mechanic" && isWorking && fIdx >= 3 && fIdx <= 6) {
+      const wx = cx + dir * ch * 0.34;
+      const wy = cy - ch * 0.46;
+      const flick = 0.65 + 0.35 * Math.sin(animTime * 38 + fIdx * 2.1);
+      const wg = ctx.createRadialGradient(wx, wy, 1, wx, wy, ch * 0.34);
+      wg.addColorStop(0, `rgba(220, 246, 255, ${0.42 * flick})`);
+      wg.addColorStop(0.45, `rgba(255, 174, 82, ${0.26 * flick})`);
+      wg.addColorStop(1, "rgba(255, 140, 50, 0)");
+      ctx.fillStyle = wg;
+      ctx.beginPath(); ctx.arc(wx, wy, ch * 0.34, 0, Math.PI * 2); ctx.fill();
+    } else if (c.role === "medic") {
+      const lx = cx + dir * ch * (0.20 + lanternFrac * 0.12);
+      const ly = cy - ch * (0.36 + lanternFrac * 0.28);
+      const lGlow = (0.26 + lanternFrac * 0.14) + 0.04 * Math.sin(animTime * 5.2);
+      const lg = ctx.createRadialGradient(lx, ly, 1, lx, ly, ch * 0.34);
+      lg.addColorStop(0, `rgba(255, 206, 118, ${lGlow})`);
+      lg.addColorStop(0.55, `rgba(240, 156, 62, ${lGlow * 0.38})`);
+      lg.addColorStop(1, "rgba(240, 156, 62, 0)");
+      ctx.fillStyle = lg;
+      ctx.beginPath(); ctx.arc(lx, ly, ch * 0.34, 0, Math.PI * 2); ctx.fill();
+    } else if (c.role === "geologist" && isWorking && fIdx >= 2 && fIdx <= 6) {
+      const sx = cx + dir * ch * 0.19;
+      const sy = cy - ch * 0.56;
+      const sg = ctx.createRadialGradient(sx, sy, 1, sx, sy, ch * 0.24);
+      sg.addColorStop(0, "rgba(128, 236, 168, 0.28)");
+      sg.addColorStop(1, "rgba(128, 236, 168, 0)");
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(sx, sy, ch * 0.24, 0, Math.PI * 2); ctx.fill();
+      if (scanPing > 0 && scanPing < 1) {
+        ctx.strokeStyle = `rgba(120, 236, 165, ${(1 - scanPing) * 0.68})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3 + scanPing * (ch * 0.34), -Math.PI * 0.42, Math.PI * 0.42);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawCrewBadgeOverlay(ctx, item) {
+    const { c, cx, cy, ch, isSelCrew } = item;
+    const rDef = D.ROLES[c.role];
+
+    ctx.save();
+    // Sleek compact footplate tag leaving boots and legs uncovered
+    const bw = 25;
+    const bh = 8.5;
+    const bx = cx - bw * 0.5;
+    const by = cy - 1.5 - bh * 0.5;
+    roundRect(ctx, bx, by, bw, bh, 2);
+    ctx.fillStyle = isSelCrew ? "#f0b65a" : "rgba(9, 13, 18, 0.92)";
+    ctx.fill();
+    ctx.strokeStyle = isSelCrew ? "#ffe3a8" : "#5a6d7c";
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    ctx.font = "800 6.9px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = isSelCrew ? "#0d1115" : "#e8e1d3";
+    ctx.fillText(rDef.short, cx, by + bh * 0.5 + 0.4);
+
+    if (isSelCrew) {
+      const chevY = cy - ch - 4 + Math.sin(animTime * 6) * 1.5;
+      ctx.fillStyle = "#f0b65a";
+      ctx.strokeStyle = "#0b1014";
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(cx - 3.6, chevY - 4);
+      ctx.lineTo(cx + 3.6, chevY - 4);
+      ctx.lineTo(cx, chevY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function drawDrillScene(ctx, w, h, uiOpts, dt) {
@@ -1654,20 +2367,18 @@ SZ.Render = (function () {
     if (Math.abs(rigPlungeY) < 0.05 && Math.abs(rigPlungeVel) < 0.05) { rigPlungeY = 0; rigPlungeVel = 0; }
 
     const preview = uiOpts.preview;
-    const limit = SZ.Engine.getOverheatLimit();
-    const invertedHeat = SZ.Engine.hasRelic("inverted_rivets");
 
     const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     const visH = Math.min(h, window.innerHeight || h, vvH || h);
-    const safe = measureSafeBounds("hud-top", "hud-bottom", 108, 98);
+    const safe = measureSafeBounds("hud-top", "hud-bottom", 104, 130);
     const topSafe = safe.top + 4;
     const botSafe = safe.bot + 4;
-    const availH = Math.max(260, visH - topSafe - botSafe);
+    const availH = Math.max(250, visH - topSafe - botSafe);
 
-    const rigW = Math.min(w - 64, 294);
-    const rigX = Math.max(46, (w - rigW) * 0.5 + 10);
+    const rigW = Math.min(w - 72, 286);
+    const rigX = Math.max(44, (w - rigW) * 0.5);
     const rigY = topSafe + 2 + rigPlungeY;
-    const drillH = Math.min(132, Math.max(84, availH * 0.225));
+    const drillH = Math.min(126, Math.max(78, availH * 0.215));
     const rigH = availH - drillH - 6;
 
     const gap = 8;
@@ -1679,10 +2390,10 @@ SZ.Render = (function () {
     //    • Rock-Solid Stationary Armored Collar (zero blur or jitter!)
     //    • Twin Counter-Rotating Painted Tungsten Rotary Cutter Wheels (60 FPS smooth rotation!)
     const driveDeck = run.decks.find((d) => d.id === "drive");
-    const driveSteam = driveDeck ? driveDeck.steam : 0;
-    const isHotDrill = driveDeck && driveDeck.temp >= 45;
+    const isHotDrill = !!(driveDeck && driveDeck.state === "hot");
+    const driveSteam = isHotDrill ? 2 : 0;
 
-    const targetDrillFps = drillPulse > 0.05 ? 36 : (driveSteam > 0 ? 12 + driveSteam * 6.5 : 6.5);
+    const targetDrillFps = drillPulse > 0.05 ? 36 : (isHotDrill ? 22 : 8.5);
     drillFpsCur = damp(drillFpsCur, targetDrillFps, 5.2, dt);
     drillPhase = (drillPhase + dt * drillFpsCur) % 12;
     drillCutterRot += dt * (drillFpsCur * 0.22);
@@ -1772,43 +2483,40 @@ SZ.Render = (function () {
     ctx.stroke();
 
     const pipeX = rigX - 3.5;
-    ctx.strokeStyle = invertedHeat ? "#df5442" : "#cf8834";
+    const anyHot = run.decks.some((d) => d.state === "hot");
+    ctx.strokeStyle = anyHot ? "#e87838" : "#cf8834";
     ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.moveTo(pipeX, rigY + 10); ctx.lineTo(pipeX, rigY + rigH - 10); ctx.stroke();
-    // Dual smooth thermal beads gliding along the vertical copper pipe
+    // Dual smooth thermal beads rising along the vertical copper pipe
     for (let b = 0; b < 2; b++) {
       const tFrac = (animTime * 0.42 + b * 0.5) % 1;
-      const beadY = invertedHeat ? rigY + 12 + tFrac * (rigH - 24) : rigY + rigH - 12 - tFrac * (rigH - 24);
-      ctx.fillStyle = "#ffe099";
+      const beadY = rigY + rigH - 12 - tFrac * (rigH - 24);
+      ctx.fillStyle = anyHot ? "#ffd28a" : "#ffe099";
       ctx.beginPath(); ctx.arc(pipeX, beadY, 2.5, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
 
-    const deckThreats = [[], [], [], [], []];
+    const intent = run.sector ? run.sector.intent : null;
+    const targetSet = new Set(intent && intent.targets ? intent.targets : []);
     lastActiveThreats = [];
-    if (preview && preview.threatOutcomes) {
-      preview.threatOutcomes.forEach((out) => {
-        (out.targets || []).forEach((ti) => {
-          if (ti >= 0 && ti <= 4) deckThreats[ti].push(out);
-        });
-      });
-      for (let ti = 0; ti < 5; ti++) {
-        if (deckThreats[ti].length > 0) {
-          const th0 = deckThreats[ti][0];
-          lastActiveThreats.push({ deckIdx: ti, kind: th0.kind, mit: th0.mitigatedPct >= 95 });
+    if (intent) {
+      const mitAll = !!(preview && preview.netDmg <= 0 && !intent.stateApply && !preview.hardRockActive);
+      targetSet.forEach((ti) => {
+        if (ti >= 0 && ti <= 4) {
+          lastActiveThreats.push({ deckIdx: ti, kind: intent.kind, mit: mitAll });
         }
-      }
+      });
     }
 
     const hullRatio = run.hull / Math.max(1, run.maxHull);
 
-    // 3. RENDER ALL 5 CUTAWAY DECKS WITH ANIMATED MACHINERY & SMALL VARIED SPRITE FX
+    // 3. RENDER ALL 5 FULL-WIDTH CUTAWAY DECKS WITH ANIMATED MACHINERY, STATIONED CREW & BINARY STATES
     const selCrewObj = uiOpts.selectedCrewUid ? run.crew.find((c) => c.uid === uiOpts.selectedCrewUid) : null;
+    const crewItems = prepareCrewRenderList(run, uiOpts, rigX, rigY, rigW, deckH, gap, dt);
     lastDeckRects = [];
     for (let i = 0; i < 5; i++) {
       const dk = run.decks[i];
       const def = D.DECKS[dk.id];
-      const rep = preview && preview.deckReports ? preview.deckReports[i] : null;
       const dx = rigX;
       const dy = rigY + i * (deckH + gap);
       lastDeckRects.push({ x: dx, y: dy, w: rigW, h: deckH });
@@ -1816,20 +2524,17 @@ SZ.Render = (function () {
       const isSelDeck = uiOpts.selectedDeckIdx === i;
       const isCrewTargetHint = !!selCrewObj && selCrewObj.deckIdx !== i;
       const isRoleMatchHint = isCrewTargetHint && def.preferredRole === selCrewObj.role;
-      const nextTemp = rep ? rep.nextTemp : dk.temp;
-      const isOverheat = dk.temp >= limit - 10 || nextTemp >= limit;
-      const isFrozen = dk.temp < 0;
-      const isFlooded = rep && rep.status === "flooded";
+      const isHot = dk.state === "hot";
+      const isFrozen = dk.state === "frozen";
+      const isFlooded = dk.state === "flooded";
+      const isBlocked = isFrozen || isFlooded;
 
-      // Smoothly interpolate visual steam, temperature & water height (zero abrupt pops!)
-      visSteam[i] = damp(visSteam[i], dk.steam, 8.5, dt);
-      visTemp[i] = damp(visTemp[i], dk.temp, 6.0, dt);
-      const targetWaterFrac = dk.water === 0 ? 0 : dk.water === 1 ? 0.30 : dk.water === 2 ? 0.56 : 0.80;
-      visWaterFrac[i] = damp(visWaterFrac[i], targetWaterFrac, 5.2, dt);
+      // Smoothly interpolate visual room glow & water height
+      visSteam[i] = damp(visSteam[i], isHot ? 1.5 : 0.25, 8.5, dt);
+      visWaterFrac[i] = damp(visWaterFrac[i], isFlooded ? 0.48 : 0, 5.2, dt);
       if (deckValveFlash[i] > 0) deckValveFlash[i] = Math.max(0, deckValveFlash[i] - dt * 2.6);
 
-      const ctrlW = 62;
-      const barW = rigW - ctrlW - 9;
+      const barW = rigW - 8;
 
       ctx.save();
       roundRect(ctx, dx, dy, rigW, deckH, 4);
@@ -1838,32 +2543,32 @@ SZ.Render = (function () {
       // Base painted interior with smooth tungsten dim/brighten
       if (hasImg(def.img)) {
         drawCover(ctx, ASSETS[def.img], dx, dy, rigW, deckH);
-        const dimAlpha = 0.42 - Math.min(1, visSteam[i]) * 0.28;
+        const dimAlpha = isFrozen ? 0.46 : isHot ? 0.14 : 0.24 - Math.min(0.14, deckValveFlash[i] * 0.14);
         ctx.fillStyle = `rgba(7, 11, 15, ${dimAlpha})`;
         ctx.fillRect(dx, dy, rigW, deckH);
       } else {
         ctx.fillStyle = "#182026"; ctx.fillRect(dx, dy, rigW, deckH);
       }
 
-      // Active tungsten room glow (smoothly warms up & breathes gently!)
-      if (visSteam[i] > 0.03 && !isFlooded) {
+      // Active tungsten / thermal room glow
+      if (!isBlocked && (isHot || deckValveFlash[i] > 0.05 || drillPulse > 0.05)) {
         const flicker = 0.94 + 0.06 * Math.sin(animTime * 8.5 + i * 2.1);
-        const lg = ctx.createRadialGradient(dx + barW * 0.45, dy + deckH * 0.35, 6, dx + barW * 0.45, dy + deckH * 0.5, barW * 0.65);
-        lg.addColorStop(0, `rgba(240, 182, 90, ${(0.12 + visSteam[i] * 0.065) * flicker})`);
+        const lg = ctx.createRadialGradient(dx + rigW * 0.48, dy + deckH * 0.35, 6, dx + rigW * 0.48, dy + deckH * 0.5, rigW * 0.65);
+        lg.addColorStop(0, `rgba(240, 182, 90, ${(isHot ? 0.24 : 0.14) * flicker})`);
         lg.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = lg; ctx.fillRect(dx, dy, barW + 6, deckH);
+        ctx.fillStyle = lg; ctx.fillRect(dx, dy, rigW, deckH);
       }
 
-      // Brief warm golden flash when steam valve toggles
+      // Brief warm golden flash when activated by card or purged
       if (deckValveFlash[i] > 0) {
-        ctx.fillStyle = `rgba(240, 182, 90, ${deckValveFlash[i] * 0.16})`;
+        ctx.fillStyle = `rgba(240, 182, 90, ${deckValveFlash[i] * 0.18})`;
         ctx.fillRect(dx, dy, rigW, deckH);
       }
 
-      // A. REAL ANIMATED DECK MACHINERY (rotational inertia + smooth crossfaded flames!)
+      // A. REAL ANIMATED DECK MACHINERY
       drawDeckAnimatedMachinery(ctx, dk, i, dx, dy, barW, deckH, isFlooded, dt);
 
-      // B. LOCALIZED HULL DAMAGE DECALS + OCCASIONAL SPARKS (dt-independent!)
+      // B. LOCALIZED HULL DAMAGE DECALS + OCCASIONAL SPARKS
       const dmgCount = hullRatio < 0.35 ? 3 : hullRatio < 0.62 ? 2 : hullRatio < 0.80 ? 1 : 0;
       if (dmgCount > 0 && (i >= 2 || hullRatio < 0.45)) {
         const spots = [
@@ -1882,126 +2587,99 @@ SZ.Render = (function () {
         }
       }
 
-      // C. SMOOTH 60 FPS FLUID FLOOD WATER (Dual-layer waves, spring-damper sloshing & seamless caustics!)
-      drawFloodWater(ctx, i, dx, dy, rigW, barW, deckH, dk, dt);
-
-      // D. FROST: Smooth cold fade + small varied painted icicles, crystal clusters & rime patches!
-      if (visTemp[i] < 2) {
-        const cold = Math.min(1, Math.max(0, (2 - visTemp[i]) / 32));
-        ctx.fillStyle = `rgba(116, 194, 222, ${0.15 * cold})`;
+      // C. BINARY FROZEN STATE: Frost veil + painted icicles & crystals
+      if (isFrozen) {
+        ctx.fillStyle = "rgba(116, 194, 222, 0.22)";
         ctx.fillRect(dx, dy, rigW, deckH);
 
         const icicleSpots = [0.20, 0.52, 0.84];
-        const count = visTemp[i] <= -18 ? 3 : 2;
-        for (let k = 0; k < count; k++) {
+        for (let k = 0; k < 3; k++) {
           const ix = dx + barW * icicleSpots[(k + i) % 3];
-          drawSheetFrame(ctx, "fx_water_ice", 3, ix, dy + 2, 24, 22, { anchorY: 0.0, alpha: 0.88 * cold, flipX: k % 2 === 1 });
+          drawSheetFrame(ctx, "fx_water_ice", 3, ix, dy + 2, 24, 22, { anchorY: 0.0, alpha: 0.90, flipX: k % 2 === 1 });
         }
-        drawSheetFrame(ctx, "fx_water_ice", 4, dx + barW - 14, dy + deckH - 2, 20, 22, { anchorY: 1.0, alpha: 0.82 * cold });
-        drawSheetFrame(ctx, "fx_water_ice", 5, dx + 14, dy + 18, 24, 24, { alpha: 0.65 * cold, rot: i * 0.8 });
-        if (visTemp[i] <= -15) {
-          drawSheetFrame(ctx, "fx_water_ice", 5, dx + barW - 18, dy + 22, 20, 20, { alpha: 0.58 * cold, rot: -i });
-        }
+        drawSheetFrame(ctx, "fx_water_ice", 4, dx + rigW - 14, dy + deckH - 2, 20, 22, { anchorY: 1.0, alpha: 0.84 });
+        drawSheetFrame(ctx, "fx_water_ice", 5, dx + 14, dy + 18, 24, 24, { alpha: 0.68, rot: i * 0.8 });
+        drawSheetFrame(ctx, "fx_water_ice", 5, dx + rigW - 18, dy + 22, 20, 20, { alpha: 0.60, rot: -i });
       }
 
-      // E. OVERHEAT: Smooth thermal tint + crossfaded 6-frame flames & pressurized steam puffs!
-      if (visTemp[i] >= 48 || isOverheat) {
+      // D. BINARY HOT STATE: Ember tint + smooth flames & pressurized steam puffs
+      if (isHot) {
         const hotPulse = 0.85 + 0.15 * Math.sin(animTime * 6 + i);
-        const hotIntensity = isOverheat ? 0.20 * hotPulse : Math.min(0.14, Math.max(0, (visTemp[i] - 46) / 180));
-        ctx.fillStyle = `rgba(240, 118, 42, ${hotIntensity})`;
+        ctx.fillStyle = `rgba(240, 118, 42, ${0.16 * hotPulse})`;
         ctx.fillRect(dx, dy, rigW, deckH);
 
-        const flameCount = isOverheat ? 3 : (visTemp[i] >= 65 ? 2 : 1);
-        const flameXs = [0.22, 0.72, 0.48];
-        for (let f = 0; f < flameCount; f++) {
-          const fx = dx + barW * flameXs[(f + i) % 3];
+        const flameXs = [0.24, 0.72];
+        for (let f = 0; f < 2; f++) {
+          const fx = dx + barW * flameXs[f];
           const fPhase = animTime * (9.5 + f * 1.4) + i * 2 + f * 3;
-          const fSz = isOverheat ? 28 + (f % 2) * 6 : 22;
-          drawSheetFrameSmooth(ctx, "fx_flames", fPhase, fx, dy + deckH - 2, fSz, fSz, {
-            alpha: isOverheat ? 0.90 : 0.72,
+          drawSheetFrameSmooth(ctx, "fx_flames", fPhase, fx, dy + deckH - 2, 26, 26, {
+            alpha: 0.84,
             blend: "lighter",
             flipX: f % 2 === 1
           });
         }
-        if (Math.random() < (isOverheat ? 2.6 : 1.0) * dt) {
+        if (Math.random() < 1.5 * dt) {
           const side = Math.random() < 0.5 ? 1 : -1;
           spawnFlipbook(
             "fx_steam",
-            side < 0 ? dx + 12 : dx + barW - 8,
+            side < 0 ? dx + 12 : dx + rigW - 12,
             dy + deckH * (0.35 + Math.random() * 0.35),
             34,
             11,
-            { vx: -side * 18, vy: -16, rot: -side * 0.7, alpha: 0.72, grow: 24 }
+            { vx: -side * 18, vy: -16, rot: -side * 0.7, alpha: 0.68, grow: 22 }
           );
         }
       }
 
-      // Top-left Nameplate + Current -> Next Temperature
-      ctx.fillStyle = "rgba(7, 11, 15, 0.86)";
-      roundRect(ctx, dx + 3, dy + 2.5, barW, 14, 2); ctx.fill();
+      // E. STATIONED SPECIALISTS
+      crewItems.forEach((item) => {
+        if (!item.isMoving && item.deckIdx === i) drawCrewBodyAndLight(ctx, item);
+      });
+
+      // F. SMOOTH 60 FPS FLUID FLOOD WATER
+      drawFloodWater(ctx, i, dx, dy, rigW, barW, deckH, dk, dt);
+
+      // Top full-width Nameplate + Binary State Pill
+      ctx.fillStyle = "rgba(7, 11, 15, 0.84)";
+      roundRect(ctx, dx + 4, dy + 2.5, barW, 14, 2); ctx.fill();
 
       ctx.font = "800 8px ui-monospace, monospace";
       ctx.textAlign = "left";
-      ctx.fillStyle = dk.lv === 2 ? "#f0b65a" : "#e8e1d3";
-      ctx.fillText(`${i + 1}. ${def.short}${dk.lv === 2 ? "·" + dk.branch : ""}`, dx + 6, dy + 12);
+      ctx.fillStyle = dk.lv >= 2 ? "#f0b65a" : "#e8e1d3";
+      ctx.fillText(`${i + 1}. ${def.short}${dk.lv >= 2 ? " ★" : ""}`, dx + 8, dy + 12);
 
-      const tCol = nextTemp >= limit ? "#df5442" : nextTemp >= 50 ? "#f0b65a" : nextTemp < 0 ? "#74c2de" : "#a7bcc7";
-      ctx.textAlign = "right";
-      ctx.fillStyle = tCol;
-      const wTxt = dk.water > 0 ? ` 💧${dk.water}` : "";
-      ctx.fillText(`${dk.temp}°→${nextTemp}°${wTxt}`, dx + barW, dy + 12);
+      const stLabel = isHot ? "🔥 CHAUD ×2"
+        : isFlooded ? "💧 INONDÉ"
+        : isFrozen ? "❄️ GELÉ" : "";
+      if (stLabel) {
+        ctx.textAlign = "right";
+        ctx.fillStyle = isHot ? "#ffb366" : isFlooded ? "#8ce0fa" : "#b6ecff";
+        ctx.fillText(stLabel, dx + barW - 2, dy + 12);
+      }
 
-      // Bottom live action output pill
-      if (rep && rep.chips.length > 0) {
-        const outStr = rep.chips.slice(0, 3).join(" · ");
-        ctx.font = "900 8px ui-monospace, monospace";
-        const tw = Math.min(barW - 50, ctx.measureText(outStr).width + 9);
-        const px = dx + barW - tw + 2;
+      // Bottom-right concise deck passive engine tag
+      const tagTxt = dk.lv >= 2 ? def.shortTagLv2 : def.shortTag;
+      if (tagTxt) {
+        ctx.font = "900 7.6px ui-monospace, monospace";
+        const crewRight = crewItems.reduce((mx, it) => (!it.isMoving && it.deckIdx === i ? Math.max(mx, it.targetX - dx + 15) : mx), 16);
+        const maxPillW = Math.max(66, barW - crewRight);
+        const tw = Math.min(maxPillW, ctx.measureText(tagTxt).width + 10);
+        const px = dx + rigW - tw - 4;
         const py = dy + deckH - 15.5;
         ctx.fillStyle = isFlooded ? "rgba(16, 42, 56, 0.92)"
-          : rep.status === "overheat" ? "rgba(74, 22, 18, 0.92)"
+          : isFrozen ? "rgba(16, 36, 48, 0.92)"
+          : isHot ? "rgba(62, 28, 12, 0.92)"
           : "rgba(9, 15, 19, 0.88)";
         roundRect(ctx, px, py, tw, 13, 2.5); ctx.fill();
-        ctx.strokeStyle = isFlooded ? "#74c2de" : rep.status === "overheat" ? "#df5442" : dk.steam > 0 ? "#cf8834" : "#3a4b56";
+        ctx.strokeStyle = isFlooded || isFrozen ? "#74c2de"
+          : (isHot || deckValveFlash[i] > 0.1) ? "#f0b65a" : "#3a4b56";
         ctx.lineWidth = 0.9; ctx.stroke();
         ctx.textAlign = "center";
-        ctx.fillStyle = isFlooded ? "#9ce1f7" : rep.status === "overheat" ? "#ff9f94" : dk.steam > 0 ? "#9de8ac" : "#c4d0d6";
-        ctx.fillText(outStr, px + tw * 0.5, py + 9.2, tw - 4);
+        ctx.fillStyle = isFlooded || isFrozen ? "#9ce1f7"
+          : isHot ? "#ffd28a"
+          : deckValveFlash[i] > 0.1 ? "#9de8ac" : "#c4d0d6";
+        ctx.fillText(tagTxt, px + tw * 0.5, py + 9.2, tw - 4);
       }
-
-      // RIGHT-SIDE STEAM VALVE CONTROLS
-      const ctrlX = dx + rigW - ctrlW - 3;
-      const ctrlY = dy + 2.5;
-      const ctrlH = deckH - 5;
-      ctx.fillStyle = "rgba(9, 13, 17, 0.88)";
-      roundRect(ctx, ctrlX, ctrlY, ctrlW, ctrlH, 3); ctx.fill();
-      ctx.strokeStyle = deckValveFlash[i] > 0.1 ? "#f4cf84" : dk.steam > 0 ? "#a8702a" : "#2f3a44";
-      ctx.lineWidth = deckValveFlash[i] > 0.1 ? 1.5 : 1; ctx.stroke();
-
-      const pipSize = 8, pipGap = 3.5;
-      const totalPipW = def.maxSteam * pipSize + (def.maxSteam - 1) * pipGap;
-      const pipStartX = ctrlX + (ctrlW - totalPipW) * 0.5;
-      for (let p = 0; p < def.maxSteam; p++) {
-        ctx.fillStyle = p < dk.steam ? "#f0b65a" : "#1c242b";
-        roundRect(ctx, pipStartX + p * (pipSize + pipGap), ctrlY + 4, pipSize, pipSize, 2); ctx.fill();
-      }
-
-      const btnH = Math.min(22, Math.max(16, ctrlH - 17));
-      const btnY = ctrlY + ctrlH - btnH - 2.5;
-      const halfW = (ctrlW - 9) * 0.5;
-
-      ctx.fillStyle = dk.steam > 0 ? "#28323b" : "#13191e";
-      roundRect(ctx, ctrlX + 3, btnY, halfW, btnH, 3); ctx.fill();
-      ctx.font = "900 12.5px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = dk.steam > 0 ? "#e8e1d3" : "#445059";
-      ctx.fillText("−", ctrlX + 3 + halfW * 0.5, btnY + btnH * 0.72);
-
-      const canPlus = dk.steam < def.maxSteam && run.steamLeft > 0;
-      ctx.fillStyle = canPlus ? "#422d14" : "#13191e";
-      roundRect(ctx, ctrlX + 6 + halfW, btnY, halfW, btnH, 3); ctx.fill();
-      ctx.fillStyle = canPlus ? "#f0b65a" : "#445059";
-      ctx.fillText("+", ctrlX + 6 + halfW + halfW * 0.5, btnY + btnH * 0.72);
 
       ctx.restore();
 
@@ -2011,14 +2689,14 @@ SZ.Render = (function () {
       ctx.strokeStyle = isSelDeck ? "#f0b65a"
         : isRoleMatchHint ? `rgba(240, 182, 90, ${0.72 + 0.28 * Math.sin(animTime * 6)})`
         : isCrewTargetHint ? `rgba(105, 201, 124, ${0.48 + 0.30 * Math.sin(animTime * 5)})`
-        : isOverheat ? "#df5442"
-        : dk.steam > 0 ? "#a8702a" : "#3a4650";
-      ctx.lineWidth = (isSelDeck || isRoleMatchHint) ? 2.4 : isCrewTargetHint ? 1.8 : 1.2;
+        : isHot ? "#ee8838"
+        : (isFlooded || isFrozen) ? "#63b7d4" : "#3a4650";
+      ctx.lineWidth = (isSelDeck || isRoleMatchHint) ? 2.4 : isCrewTargetHint ? 1.8 : (isHot || isBlocked) ? 1.6 : 1.2;
       ctx.stroke();
 
       if (isRoleMatchHint) {
         const mbW = 54, mbH = 13;
-        const mbX = dx + barW - mbW + 2;
+        const mbX = dx + rigW - mbW - 6;
         const mbY = dy + 18;
         roundRect(ctx, mbX, mbY, mbW, mbH, 2.5);
         ctx.fillStyle = "rgba(38, 28, 12, 0.94)"; ctx.fill();
@@ -2030,119 +2708,35 @@ SZ.Render = (function () {
       }
       ctx.restore();
 
-      // Left-side Calm, Minimalist, Arrow-Linked Tactical Threat Telegraph
-      if (deckThreats[i].length > 0) {
-        drawThreatTelegraph(ctx, dx, dy, deckH, deckThreats[i], i);
+      // Left-side Arrow-Linked Tactical Threat Telegraph
+      if (intent && targetSet.has(i)) {
+        drawThreatTelegraph(ctx, dx, dy, deckH, intent, preview, i);
       }
 
-      hitRegions.push({ kind: "deckBody", deckIdx: i, x: dx, y: dy, w: rigW - ctrlW - 4, h: deckH });
-      hitRegions.push({ kind: "steamMinus", deckIdx: i, x: ctrlX, y: dy, w: ctrlW * 0.5, h: deckH });
-      hitRegions.push({ kind: "steamPlus", deckIdx: i, x: ctrlX + ctrlW * 0.5, y: dy, w: ctrlW * 0.5, h: deckH });
+      hitRegions.push({ kind: "deckBody", deckIdx: i, x: dx, y: dy, w: rigW, h: deckH });
     }
 
-    // 4. FLUID 4-FRAME ANIMATED SPECIALISTS (Crossfaded Work Cycle + Organic Breathing + Move Arc!)
-    const slotCounters = [0, 0, 0, 0, 0];
-    run.crew.forEach((c) => {
-      const i = c.deckIdx;
-      const cIdx = slotCounters[i]++;
-      const rect = lastDeckRects[i];
-      if (!rect) return;
-      const targetX = rect.x + 26 + cIdx * 40;
-      const targetY = rect.y + rect.h - 2;
-
-      if (!crewVisPos[c.uid]) crewVisPos[c.uid] = { x: targetX, y: targetY, vx: 0, vy: 0 };
-      const prevX = crewVisPos[c.uid].x;
-      const prevY = crewVisPos[c.uid].y;
-      const lerp = 1 - Math.exp(-11 * dt);
-      crewVisPos[c.uid].x += (targetX - prevX) * lerp;
-      crewVisPos[c.uid].y += (targetY - prevY) * lerp;
-      const moveDx = targetX - crewVisPos[c.uid].x;
-      const moveDy = targetY - crewVisPos[c.uid].y;
-      const moveSpeed = Math.hypot(moveDx, moveDy);
-
-      // Subtle curved ladder arc & lean while transitioning between decks
-      const arcX = Math.sin(Math.min(1, moveSpeed / 90) * Math.PI) * 10;
-      const moveLean = Math.max(-0.14, Math.min(0.14, moveDx * 0.0025 + moveDy * 0.0006));
-      const cx = crewVisPos[c.uid].x + arcX;
-      const cy = crewVisPos[c.uid].y;
-      const ch = Math.min(rect.h - 12, 46);
-      const rDef = D.ROLES[c.role];
-      const animKey = rDef.img + "_anim";
-      const isSelCrew = uiOpts.selectedCrewUid === c.uid;
-      const dk = run.decks[i];
-
-      const isWorking = dk.steam > 0 || drillPulse > 0.05 || dk.id === "boiler";
-      if (crewAnimPhase[c.uid] === undefined) crewAnimPhase[c.uid] = (cIdx * 1.3 + i * 0.7) % 4;
-      const fps = drillPulse > 0.05 ? 7.2 : (isWorking ? 4.4 : 0.95);
-      crewAnimPhase[c.uid] = (crewAnimPhase[c.uid] + dt * fps) % 4;
-      const phaseFloat = isWorking ? crewAnimPhase[c.uid] : (Math.sin(crewAnimPhase[c.uid] * Math.PI * 0.5) * 0.5 + 0.5);
-      const fIdx = Math.floor(phaseFloat) % 4;
-
-      // Subtle anchored breathing (idle) / work-rhythm squash-stretch (feet locked at anchorY: 0.99!)
-      const breathWave = Math.sin(animTime * (isWorking ? 7.5 : 2.3) + i * 1.1 + cIdx * 2.0);
-      const stretchAmp = isWorking ? 0.032 : 0.016;
-      const scaleY = 1 + breathWave * stretchAmp;
-      const scaleX = 1 - breathWave * (stretchAmp * 0.65);
-
-      // Sync real spark flipbook to Mechanic's welding frame (frame 2)!
-      if (c.role === "mechanic" && isWorking && fIdx === 2 && crewLastFrame[c.uid] !== 2) {
-        spawnFlipbook("fx_sparks", cx + 18, cy - ch * 0.45, 24, 16, { blend: "lighter" });
-      }
-      crewLastFrame[c.uid] = fIdx;
-
-      ctx.save();
-      if (isSelCrew) {
-        const ringPulse = 0.24 + 0.12 * Math.sin(animTime * 6);
-        ctx.fillStyle = `rgba(240, 182, 90, ${ringPulse})`;
-        ctx.beginPath(); ctx.arc(cx, cy - ch * 0.48, ch * 0.54, 0, Math.PI * 2); ctx.fill();
-      } else if (c.restedBoost > 0) {
-        ctx.fillStyle = `rgba(105, 201, 124, ${0.16 + 0.09 * Math.sin(animTime * 4)})`;
-        ctx.beginPath(); ctx.arc(cx, cy - ch * 0.48, ch * 0.46, 0, Math.PI * 2); ctx.fill();
-      }
-
-      if (hasImg(animKey)) {
-        const meta = SHEETS[animKey];
-        const img = ASSETS[animKey];
-        const fw = img.naturalWidth / meta.frames;
-        const fh = img.naturalHeight;
-        const drawW = ch * (fw / fh);
-        drawSheetFrameSmooth(ctx, animKey, phaseFloat, cx, cy, drawW, ch, {
-          anchorX: meta.anchorX,
-          anchorY: meta.anchorY,
-          rot: moveLean,
-          scaleX,
-          scaleY,
-          crossfade: isWorking ? 0.62 : 0.78
-        });
-      } else if (hasImg(rDef.img)) {
-        const img = ASSETS[rDef.img];
-        const sc = ch / img.naturalHeight;
-        const dw = img.naturalWidth * sc;
-        ctx.drawImage(img, cx - dw * 0.5, cy - ch, dw, ch);
-      }
-
-      // Fatigue sweat droplet when exhausted (>= 80%)
-      if (c.fatigue >= 80) {
-        const dropY = cy - ch + ((animTime * 16) % 10);
-        ctx.fillStyle = "#74c2de";
-        ctx.beginPath(); ctx.arc(cx + 10, dropY, 2.2, 0, Math.PI * 2); ctx.fill();
-      }
-
-      ctx.fillStyle = isSelCrew ? "#f0b65a" : "rgba(8, 12, 16, 0.90)";
-      roundRect(ctx, cx - 15, cy - 10.5, 30, 10, 2); ctx.fill();
-      ctx.font = "800 7.2px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = isSelCrew ? "#0d1115" : (c.fatigue >= 80 ? "#df5442" : c.restedBoost > 0 ? "#69c97c" : "#e8e1d3");
-      ctx.fillText(rDef.short + (c.rank >= 2 ? "★" : ""), cx, cy - 3);
-      ctx.restore();
-
-      hitRegions.push({ kind: "crew", uid: c.uid, deckIdx: i, x: targetX - 18, y: rect.y + 2, w: 36, h: rect.h - 4 });
+    // 4. MOVING CREW (Crossing Between Decks) + COMPACT FOOTPLATE BADGES + HIT REGIONS
+    crewItems.forEach((item) => {
+      if (item.isMoving) drawCrewBodyAndLight(ctx, item);
+    });
+    crewItems.forEach((item) => {
+      drawCrewBadgeOverlay(ctx, item);
+      hitRegions.push({
+        kind: "crew",
+        uid: item.c.uid,
+        deckIdx: item.deckIdx,
+        x: item.targetX - 19,
+        y: item.deckY + 14,
+        w: 38,
+        h: deckH - 16
+      });
     });
 
-    // 5. INTER-DECK VERTICAL INFLUENCE PILLS + REAL WATER SPLASH SPRITES ON DRIP
-    if (preview && preview.deckLinks && preview.deckLinks.length > 0) {
+    // 5. INTER-DECK VERTICAL BINARY PREVIEW ARROWS (🔥 ▲ Heat / 💧 ▼ Water / Vaporize / Overheat)
+    if (preview && preview.verticalArrows && preview.verticalArrows.length > 0) {
       const byBoundary = [[], [], [], []];
-      preview.deckLinks.forEach((lnk) => {
+      preview.verticalArrows.forEach((lnk) => {
         const k = Math.min(lnk.from, lnk.to);
         if (k >= 0 && k <= 3 && Math.abs(lnk.from - lnk.to) === 1) byBoundary[k].push(lnk);
       });
@@ -2161,30 +2755,89 @@ SZ.Render = (function () {
         unique.forEach((lnk) => {
           ctx.save();
           ctx.font = "900 7.8px ui-monospace, monospace";
-          const pw = ctx.measureText(lnk.label).width + 9;
+          const pw = ctx.measureText(lnk.label).width + 10;
           const ph = 12.5;
           roundRect(ctx, curX, beamY - ph * 0.5, pw, ph, 3);
           const bgCol = lnk.kind === "heat" ? "#3b230f"
             : lnk.kind === "water" ? "#112f3f"
-            : lnk.kind === "overcharge" ? "#4c1b10"
-            : lnk.kind === "cryo" ? "#12323d" : "#16301d";
+            : lnk.kind === "overheat" ? "#4c1b10" : "#16301d";
           const bdCol = lnk.kind === "heat" ? "#f0b65a"
-            : lnk.kind === "water" || lnk.kind === "cryo" ? "#74c2de"
-            : lnk.kind === "overcharge" ? "#ff7a45" : "#69c97c";
+            : lnk.kind === "water" ? "#74c2de"
+            : lnk.kind === "overheat" ? "#ff7a45" : "#69c97c";
           ctx.fillStyle = bgCol; ctx.fill();
           ctx.strokeStyle = bdCol; ctx.lineWidth = 1.0; ctx.stroke();
           ctx.fillStyle = "#ffffff"; ctx.textAlign = "center";
           ctx.fillText(lnk.label, curX + pw * 0.5, beamY + 2.8);
           ctx.restore();
 
-          // Small painted splash / droplet falling through grate when water drips down (dt-independent)
           if (lnk.kind === "water" && Math.random() < 3.0 * dt) {
-            const dropX = rigX + 44 + Math.random() * (rigW - 120);
+            const dropX = rigX + 44 + Math.random() * (rigW - 100);
             spawnSpriteDebris("fx_water_ice", 0, dropX, beamY + 4, 15, 0, 55, { g: 140, life: 0.45, rot: 0, vrot: 0, alpha: 0.82 });
           }
           curX += pw + 4;
         });
       });
+    }
+
+    // 5B. RIGHT-SIDE VERTICAL DEPTH & MILESTONE SHAFT GAUGE
+    {
+      const _run = run;
+      if (_run && _run.sector) {
+        const sec = _run.sector;
+        const targetD = Math.max(1, sec.targetDepth || 100);
+        const railX = rigX + rigW + 8;
+        const railY = rigY + 10;
+        const railW = 7;
+        const railH = Math.max(80, rigH + drillH - 28);
+        const pctNow = Math.max(0, Math.min(1, (sec.drilled || 0) / targetD));
+        const showLbl = (w - (railX + railW)) >= 22;
+
+        ctx.save();
+        roundRect(ctx, railX, railY, railW, railH, 3);
+        ctx.fillStyle = "rgba(8, 13, 18, 0.88)";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "#364654";
+        ctx.stroke();
+
+        // Current drilled depth (#69c97c)
+        if (pctNow > 0) {
+          ctx.fillStyle = "#69c97c";
+          ctx.fillRect(railX + 1.5, railY + 1, railW - 3, pctNow * (railH - 2));
+        }
+
+        // Current depth horizon line
+        const curY = railY + 1 + pctNow * (railH - 2);
+        ctx.fillStyle = "#c9f6d2";
+        ctx.fillRect(railX - 2, curY - 1, railW + 4, 2);
+
+        // Mid-sector geological pocket / Boss Verrou pin
+        const msList = sec.milestones || [];
+        msList.forEach((ms, mIdx) => {
+          const frac = Math.max(0.06, Math.min(0.95, (ms.depth || 0) / targetD));
+          const my = railY + frac * railH;
+          const col = ms.triggered ? "#69c97c" : ms.kind === "boss_lock" ? "#df5442" : "#f0b65a";
+          ctx.fillStyle = col;
+          ctx.fillRect(railX - 3, my - 1.5, railW + 6, 3);
+          if (showLbl) {
+            const tag = ms.kind === "boss_lock" ? `V${mIdx + 1}` : "POCHE";
+            ctx.font = "900 7.6px ui-monospace, SFMono-Regular, Menlo, monospace";
+            const tw = ctx.measureText(tag).width + 6;
+            const lx = railX + railW + 4;
+            roundRect(ctx, lx, my - 6.5, tw, 13, 2);
+            ctx.fillStyle = ms.triggered ? "rgba(18, 36, 24, 0.85)" : "rgba(10, 15, 20, 0.90)";
+            ctx.fill();
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+            ctx.fillStyle = col;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(tag, lx + tw * 0.5, my + 0.5);
+          }
+        });
+        ctx.restore();
+      }
     }
 
     // 6. TURN RESOLUTION SHIELD DOME RIPPLE & EASED IMPACT FLASH OVERLAYS
