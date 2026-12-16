@@ -76,7 +76,12 @@ SZ.Data = {
     ev_vein: "assets/scenes/ev_vein.jpg",
     ev_rest: "assets/scenes/ev_rest.jpg",
     end_victory: "assets/scenes/end_victory.jpg",
-    end_defeat: "assets/scenes/end_defeat.jpg"
+    end_defeat: "assets/scenes/end_defeat.jpg",
+
+    // UI Relay Emblems & Console Steel Hardware
+    relay_icons: "assets/ui/relay_icons.png",
+    console_rail: "assets/ui/console_rail.png",
+    relay_plate: "assets/ui/relay_plate.png"
   },
 
   assetUrl(key) {
@@ -134,7 +139,7 @@ SZ.Data = {
         "rivet_shield", "rivet_shield",
         "stoke_heat", "stoke_heat", "vent_burst", "vent_burst", "thermal_spike"
       ],
-      desc: "La 1re carte jouée quand un pont est 🔥 CHAUD pioche +1 carte. Commence avec Surcharge, Cryo et Vapeur Vive."
+      desc: "Le 1er relais activé quand un pont est 🔥 CHAUD charge +1 relais. Commence avec Surcharge, Cryo et Vapeur Vive."
     },
     {
       id: "astrolabe",
@@ -154,7 +159,7 @@ SZ.Data = {
         "rivet_shield", "rivet_shield",
         "stoke_heat", "sonar_ping", "steam_rush", "shift_crew", "core_extract"
       ],
-      desc: "4 choix par Draft et +1 carte piochée au Tour 1. Commence avec Sonar, Extracteur et Moteur à Écho."
+      desc: "4 choix par Archive et +1 relais chargé au Tour 1. Commence avec Sonar, Extracteur et Moteur à Écho."
     }
   ],
 
@@ -174,12 +179,12 @@ SZ.Data = {
   // ========================================================================
   META_UPGRADES: [
     { id: "meta_purge",     short: "PURGE",    bpSide: "L", bpRow: 0, ax: 0.36, ay: 0.20, name: "Vanne de Purge",       maxLv: 1, baseCost: 8,  stepCost: 0,  desc: "Débloque le bouton PURGE en combat (1×/tour gratuit sur un pont 🔥 CHAUD → +1 Vapeur & +3 🛡)." },
-    { id: "meta_archive",   short: "ARCHIVES", bpSide: "R", bpRow: 0, ax: 0.64, ay: 0.22, name: "Atelier d'Épuration",  maxLv: 1, baseCost: 12, stepCost: 0,  desc: "Débloque 1 Relance gratuite par Draft et permet de retirer une carte à l'Atelier." },
-    { id: "meta_hold",      short: "RÉSERVE",  bpSide: "L", bpRow: 1, ax: 0.35, ay: 0.40, name: "Poche de Réserve",     maxLv: 1, baseCost: 16, stepCost: 0,  desc: "Permet d'épingler 📌 1 carte en main pour la conserver au tour suivant." },
+    { id: "meta_archive",   short: "ARCHIVES", bpSide: "R", bpRow: 0, ax: 0.64, ay: 0.22, name: "Atelier d'Épuration",  maxLv: 1, baseCost: 12, stepCost: 0,  desc: "Débloque 1 Relance gratuite par Archive et permet de démonter 1 relais à l'Atelier." },
+    { id: "meta_hold",      short: "RÉSERVE",  bpSide: "L", bpRow: 1, ax: 0.35, ay: 0.40, name: "Loquet de Réserve",    maxLv: 1, baseCost: 16, stepCost: 0,  desc: "Permet de verrouiller 🔒 1 relais sur le pupitre pour le conserver au cycle suivant." },
     { id: "meta_keepsake",  short: "SOUVENIR", bpSide: "R", bpRow: 1, ax: 0.65, ay: 0.42, name: "Coffre de Surface",    maxLv: 1, baseCost: 20, stepCost: 0,  desc: "Permet d'équiper 1 Relique découverte comme Souvenir de départ dans le Hangar." },
     { id: "meta_crew_move", short: "ORDRES",   bpSide: "L", bpRow: 2, ax: 0.36, ay: 0.60, name: "Coordination Double",  maxLv: 1, baseCost: 22, stepCost: 0,  desc: "Passe de 1 à 2 déplacements gratuits de spécialistes par tour." },
     { id: "meta_hull",      short: "RIVETS",   bpSide: "R", bpRow: 2, ax: 0.64, ay: 0.60, name: "Coque Renforcée",      maxLv: 3, baseCost: 12, stepCost: 12, desc: "+4 Coque maximale au départ de chaque descente par niveau." },
-    { id: "meta_draw",      short: "AMORCE",   bpSide: "L", bpRow: 3, ax: 0.38, ay: 0.77, name: "Poussée Initiale",     maxLv: 1, baseCost: 24, stepCost: 0,  desc: "Pioche +1 carte supplémentaire au Tour 1 de chaque secteur." },
+    { id: "meta_draw",      short: "AMORCE",   bpSide: "L", bpRow: 3, ax: 0.38, ay: 0.77, name: "Poussée Initiale",     maxLv: 1, baseCost: 24, stepCost: 0,  desc: "Charge +1 relais supplémentaire au Tour 1 de chaque secteur." },
     { id: "meta_cores",     short: "CAROTTES", bpSide: "R", bpRow: 3, ax: 0.56, ay: 0.85, name: "Carottier Calibré",    maxLv: 3, baseCost: 14, stepCost: 14, desc: "+25% Carottes ◆ récoltées à la fin de chaque expédition par niveau." }
   ],
 
@@ -204,9 +209,9 @@ SZ.Data = {
     workshop: {
       id: "workshop", name: "Atelier de Coque", short: "ATELIER", img: "deck_workshop",
       archetype: "Blindage", preferredRole: "mechanic",
-      shortTag: "+2🛡 / CARTE", shortTagLv2: "+4🛡 / CARTE",
-      desc: "Chaque carte Bouclier jouée gagne +2 🛡 bonus (×2 si 🔥 CHAUD).",
-      lv2Desc: "Chaque carte Bouclier jouée gagne +4 🛡 bonus."
+      shortTag: "+2🛡 / RELAIS", shortTagLv2: "+4🛡 / RELAIS",
+      desc: "Chaque relais Bouclier activé gagne +2 🛡 bonus (×2 si 🔥 CHAUD).",
+      lv2Desc: "Chaque relais Bouclier activé gagne +4 🛡 bonus."
     },
     pump: {
       id: "pump", name: "Pompes de Cale", short: "POMPES", img: "deck_pump",
@@ -225,8 +230,8 @@ SZ.Data = {
     sonar: {
       id: "sonar", name: "Pont Sonar", short: "SONAR", img: "deck_sonar",
       archetype: "Sonar", preferredRole: "geologist",
-      shortTag: "1re CARTE: +1🃏 -🪨", shortTagLv2: "1re: +1🃏 -🪨 -2♥",
-      desc: "Votre 1re carte jouée chaque tour pioche +1 carte et casse la Roche Dure.",
+      shortTag: "1er RELAIS: +1▤ -🪨", shortTagLv2: "1er: +1▤ -🪨 -2♥",
+      desc: "Votre 1er relais activé chaque tour charge +1 relais et casse la Roche Dure.",
       lv2Desc: "Réduit aussi de -2 ♥ toute attaque entrante tant que le Sonar est actif."
     },
     overcharge: {
@@ -240,22 +245,22 @@ SZ.Data = {
       id: "cryo", name: "Échangeur Cryo", short: "CRYO", img: "deck_cryo",
       archetype: "Thermique", preferredRole: "stoker",
       shortTag: "PURGE → +4🛡 +1×", shortTagLv2: "ANTI-SURCHAUFFE",
-      desc: "Chaque Purge ou carte qui éteint un feu ajoute +4 🛡 et +1× Multiplicateur.",
+      desc: "Chaque Purge ou relais qui éteint un feu ajoute +4 🛡 et +1× Multiplicateur.",
       lv2Desc: "Même effet, ET empêche toute Surchauffe sur le rig (convertie en +6 🛡)."
     },
     turbine: {
       id: "turbine", name: "Turbine Cinétique", short: "TURBINE", img: "deck_turbine",
       archetype: "Forage", preferredRole: "driller",
-      shortTag: "≥18m → +1⚡ +1🃏", shortTagLv2: "≥12m → +1⚡ +1🃏 +1×",
-      desc: "Dès que vous forez ≥ 18 m dans le tour (1×/tour) : +1 Vapeur & +1 Carte !",
+      shortTag: "≥18m → +1⚡ +1▤", shortTagLv2: "≥12m → +1⚡ +1▤ +1×",
+      desc: "Dès que vous forez ≥ 18 m dans le tour (1×/tour) : +1 Vapeur & +1 Relais !",
       lv2Desc: "Seuil abaissé à 12 m et ajoute en plus +1× Multiplicateur."
     },
     extractor: {
       id: "extractor", name: "Extracteur de Veine", short: "EXTRACTEUR", img: "deck_extractor",
       archetype: "Économie", preferredRole: "geologist",
       shortTag: "FORAGE → +2 FER", shortTagLv2: "FORAGE → +4F · +1◆",
-      desc: "Chaque carte Forage rapporte +2 Ferraille (×2 si 🔥 CHAUD).",
-      lv2Desc: "+4 Ferraille par carte Forage et +1 Carotte ◆ en fin de secteur."
+      desc: "Chaque relais Forage rapporte +2 Ferraille (×2 si 🔥 CHAUD).",
+      lv2Desc: "+4 Ferraille par relais Forage et +1 Carotte ◆ en fin de secteur."
     }
   },
 
@@ -263,7 +268,7 @@ SZ.Data = {
   // 5 SPECIALIST CLASSES (1 Signature Power Each · No Traits or Fatigue)
   // ========================================================================
   ROLES: {
-    driller:   { id: "driller",   name: "Foreur",     short: "FOR", img: "crew_driller",   bonus: "Re-déclenche la 1re carte Forage du tour (ou +3 m ailleurs)" },
+    driller:   { id: "driller",   name: "Foreur",     short: "FOR", img: "crew_driller",   bonus: "Re-déclenche le 1er relais Forage du tour (ou +3 m ailleurs)" },
     stoker:    { id: "stoker",    name: "Chauffeur",  short: "CHF", img: "crew_stoker",    bonus: "Arrivée : chauffe 🔥 (ou vaporise 💧 / dégèle ❄️)" },
     mechanic:  { id: "mechanic",  name: "Mécanicien", short: "MÉC", img: "crew_mechanic",  bonus: "+3 🛡 Parade en fin de tour si son pont est ciblé (+1 🛡 sinon)" },
     geologist: { id: "geologist", name: "Géologue",   short: "GÉO", img: "crew_geologist", bonus: "Casse Roche Dure · +6 Ferraille par secteur" },
@@ -278,88 +283,88 @@ SZ.Data = {
   ],
 
   // ========================================================================
-  // 20 PUNCHY ACTION CARDS (Immediate Resolution · 1-Tap Friendly)
+  // 20 PUNCHY COMMAND RELAYS (Immediate Resolution · 1-Tap Plug-In Console)
   // ========================================================================
   CARDS: {
     strike_drill: {
-      id: "strike_drill", name: "Coup de Foret", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: false,
-      short: "FORAGE +6 m", desc: "Enfonce le foret de +6 m immédiatement."
+      id: "strike_drill", iconIdx: 0, name: "Coup de Foret", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: false,
+      short: "+6 m", desc: "Enfonce le foret de +6 m immédiatement."
     },
     rivet_shield: {
-      id: "rivet_shield", name: "Plaques d'Acier", cost: 1, type: "shield", rarity: "starter", minStratum: 1, draftable: false,
-      short: "+5 🛡 BOUCLIER", desc: "Ajoute +5 Bouclier temporaire pour ce tour."
+      id: "rivet_shield", iconIdx: 4, name: "Plaques d'Acier", cost: 1, type: "shield", rarity: "starter", minStratum: 1, draftable: false,
+      short: "+5 🛡", desc: "Ajoute +5 Bouclier temporaire pour ce tour."
     },
     stoke_heat: {
-      id: "stoke_heat", name: "Surchauffe", cost: 1, type: "heat", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
-      short: "🔥 CHAUFFE · 🃏 +1", desc: "Rend le pont ciblé 🔥 CHAUD (×2) — ou déclenche une Vaporisation sur 💧 — et pioche 1 carte."
+      id: "stoke_heat", iconIdx: 8, name: "Surchauffe", cost: 1, type: "heat", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
+      short: "🔥 · +1 ▤", desc: "Rend le pont ciblé 🔥 CHAUD (×2) — ou déclenche une Vaporisation sur 💧 — et charge 1 relais."
     },
     vent_burst: {
-      id: "vent_burst", name: "Purge Explosive", cost: 0, type: "drill", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
-      short: "ÉTEINT 🔥 → +9m +3🛡", desc: "Éteint un pont 🔥 CHAUD (ciblé ou le plus bas) pour gagner +9 m forage et +3 Bouclier."
+      id: "vent_burst", iconIdx: 9, name: "Purge Explosive", cost: 0, type: "drill", rarity: "starter", minStratum: 1, draftable: true, targetable: true,
+      short: "🔥→ +9m +3🛡", desc: "Éteint un pont 🔥 CHAUD (ciblé ou le plus bas) pour gagner +9 m forage et +3 Bouclier."
     },
     steam_rush: {
-      id: "steam_rush", name: "Poussée Vapeur", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true, exhaust: true,
-      short: "⚡ +1 · 🃏 +1 (ÉP.)", desc: "Gagne +1 Vapeur et pioche 1 carte. S'épuise pour ce secteur."
+      id: "steam_rush", iconIdx: 14, name: "Poussée Vapeur", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true, exhaust: true,
+      short: "+1⚡ · +1 ▤", desc: "Gagne +1 Vapeur et charge 1 relais. S'épuise pour ce secteur."
     },
     shift_crew: {
-      id: "shift_crew", name: "Relève d'Équipage", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true,
-      short: "+1 MVT ÉQ · 🃏 +1", desc: "Donne +1 déplacement d'équipage gratuit ce tour et pioche 1 carte."
+      id: "shift_crew", iconIdx: 16, name: "Relève d'Équipage", cost: 0, type: "util", rarity: "starter", minStratum: 1, draftable: true,
+      short: "+1 MVT · +1 ▤", desc: "Donne +1 déplacement d'équipage gratuit ce tour et charge 1 relais."
     },
     sonar_ping: {
-      id: "sonar_ping", name: "Onde Sonar", cost: 1, type: "util", rarity: "starter", minStratum: 1, draftable: true,
-      short: "-🪨 · -3♥ MENACE · +4F", desc: "Casse Roche Dure, réduit l'attaque entrante de -3 ♥ et rapporte +4 Ferraille."
+      id: "sonar_ping", iconIdx: 17, name: "Onde Sonar", cost: 1, type: "util", rarity: "starter", minStratum: 1, draftable: true,
+      short: "-🪨 -3♥ +4F", desc: "Casse Roche Dure, réduit l'attaque entrante de -3 ♥ et rapporte +4 Ferraille."
     },
     core_extract: {
-      id: "core_extract", name: "Carottage Éclair", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: true,
-      short: "FORAGE +4 m · +6 FER", desc: "Fore +4 m et récolte +6 Ferraille immédiatement."
+      id: "core_extract", iconIdx: 15, name: "Carottage Éclair", cost: 1, type: "drill", rarity: "starter", minStratum: 1, draftable: true,
+      short: "+4m · +6 FER", desc: "Fore +4 m et récolte +6 Ferraille immédiatement."
     },
     heavy_bore: {
-      id: "heavy_bore", name: "Vrille Lourde", cost: 2, type: "drill", rarity: "common", minStratum: 1, draftable: true,
-      short: "FORAGE +14 m (×2 🔥)", desc: "Puissante percée de +14 m (+28 m si la Foreuse est 🔥 CHAUDE)."
+      id: "heavy_bore", iconIdx: 1, name: "Vrille Lourde", cost: 2, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "+14m (×2🔥)", desc: "Puissante percée de +14 m (+28 m si la Foreuse est 🔥 CHAUDE)."
     },
     double_bore: {
-      id: "double_bore", name: "Double Foret", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
-      short: "2× FORAGE +4 m", desc: "Déclenche 2 frappes successives de +4 m chacune (synergie Foreuse & Mult)."
+      id: "double_bore", iconIdx: 2, name: "Double Foret", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "2× +4 m", desc: "Déclenche 2 frappes successives de +4 m chacune (synergie Foreuse & Mult)."
     },
     thermal_spike: {
-      id: "thermal_spike", name: "Pointe Magma", cost: 1, type: "heat", rarity: "rare", minStratum: 1, draftable: true, targetable: true,
-      short: "🔥 +7m / PONT CHAUD", desc: "Enflamme la Foreuse (ou le pont ciblé) puis fore +7 m par pont 🔥 CHAUD."
+      id: "thermal_spike", iconIdx: 10, name: "Pointe Magma", cost: 1, type: "heat", rarity: "rare", minStratum: 1, draftable: true, targetable: true,
+      short: "🔥 +7m/🔥", desc: "Enflamme la Foreuse (ou le pont ciblé) puis fore +7 m par pont 🔥 CHAUD."
     },
     overclock_mult: {
-      id: "overclock_mult", name: "Emballement", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
-      short: "+1× MULT · 🃏 +1", desc: "Ajoute +1× au Multiplicateur de forage pour ce tour et pioche 1 carte."
+      id: "overclock_mult", iconIdx: 18, name: "Emballement", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
+      short: "+1× · +1 ▤", desc: "Ajoute +1× au Multiplicateur de forage pour ce tour et charge 1 relais."
     },
     cryo_flash: {
-      id: "cryo_flash", name: "Flash Cryo", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true,
-      short: "TOUT 🔥 → +6🛡 +1×", desc: "Éteint tous les ponts 🔥 CHAUDS : chacun donne +6 Bouclier et +1× Mult."
+      id: "cryo_flash", iconIdx: 11, name: "Flash Cryo", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true,
+      short: "🔥→ +6🛡 +1×", desc: "Éteint tous les ponts 🔥 CHAUDS : chacun donne +6 Bouclier et +1× Mult."
     },
     shield_ram: {
-      id: "shield_ram", name: "Bélier Blindé", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
-      short: "FORAGE = BOUCLIER", desc: "Fore autant de mètres que votre Bouclier actuel (+4 m minimum)."
+      id: "shield_ram", iconIdx: 6, name: "Bélier Blindé", cost: 1, type: "drill", rarity: "common", minStratum: 1, draftable: true,
+      short: "FOR = 🛡", desc: "Fore autant de mètres que votre Bouclier actuel (+4 m minimum)."
     },
     bastion_wall: {
-      id: "bastion_wall", name: "Rempart d'Acier", cost: 2, type: "shield", rarity: "common", minStratum: 1, draftable: true,
-      short: "+11 🛡 · DÉGÈLE ❄️", desc: "Ajoute +11 Bouclier et dégèle tous les ponts ❄️ GELÉS."
+      id: "bastion_wall", iconIdx: 5, name: "Rempart d'Acier", cost: 2, type: "shield", rarity: "common", minStratum: 1, draftable: true,
+      short: "+11🛡 · -❄️", desc: "Ajoute +11 Bouclier et dégèle tous les ponts ❄️ GELÉS."
     },
     hydro_flush: {
-      id: "hydro_flush", name: "Chasse d'Eau", cost: 1, type: "hydro", rarity: "common", minStratum: 2, draftable: true,
-      short: "VIDE 💧 → +5🛡 +6m", desc: "Retire toute l'eau 💧 du rig : chaque 💧 donne +5 Bouclier et +6 m."
+      id: "hydro_flush", iconIdx: 12, name: "Chasse d'Eau", cost: 1, type: "hydro", rarity: "common", minStratum: 2, draftable: true,
+      short: "💧→ +5🛡 +6m", desc: "Retire toute l'eau 💧 du rig : chaque 💧 donne +5 Bouclier et +6 m."
     },
     steam_condense: {
-      id: "steam_condense", name: "Vaporisation", cost: 0, type: "hydro", rarity: "rare", minStratum: 2, draftable: true, targetable: true,
-      short: "💧+🔥 → ⚡+2 · +1×", desc: "Sur un pont 💧 INONDÉ : Vaporisation massive (+2 Vapeur & +1× Mult). Sinon chauffe 🔥 le pont ciblé."
+      id: "steam_condense", iconIdx: 13, name: "Vaporisation", cost: 0, type: "hydro", rarity: "rare", minStratum: 2, draftable: true, targetable: true,
+      short: "💧🔥→ +2⚡ +1×", desc: "Sur un pont 💧 INONDÉ : Vaporisation massive (+2 Vapeur & +1× Mult). Sinon chauffe 🔥 le pont ciblé."
     },
     chain_valve: {
-      id: "chain_valve", name: "Double Détente", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
-      short: "PROCH. CARTE ×2", desc: "La prochaine carte jouée ce tour se déclenche deux fois !"
+      id: "chain_valve", iconIdx: 19, name: "Double Détente", cost: 1, type: "util", rarity: "rare", minStratum: 1, draftable: true,
+      short: "PROCH. ×2", desc: "Le prochain relais activé ce tour se déclenche deux fois !"
     },
     quick_weld: {
-      id: "quick_weld", name: "Soudure Éclair", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true, targetable: true,
-      short: "+4 🛡 · +2♥ · NETTOIE", desc: "Donne +4 Bouclier, répare +2 ♥ Coque et retire ❄️/💧 du pont ciblé."
+      id: "quick_weld", iconIdx: 7, name: "Soudure Éclair", cost: 1, type: "shield", rarity: "common", minStratum: 1, draftable: true, targetable: true,
+      short: "+4🛡 +2♥ · ✕", desc: "Donne +4 Bouclier, répare +2 ♥ Coque et retire ❄️/💧 du pont ciblé."
     },
     abyss_break: {
-      id: "abyss_break", name: "Percée Finale", cost: 2, type: "drill", rarity: "rare", minStratum: 2, draftable: true, exhaust: true,
-      short: "FORAGE +20m · -🪨 (ÉP.)", desc: "Fore +20 m, brise la Roche Dure pour le tour et s'épuise."
+      id: "abyss_break", iconIdx: 3, name: "Percée Finale", cost: 2, type: "drill", rarity: "rare", minStratum: 2, draftable: true, exhaust: true,
+      short: "+20m · -🪨", desc: "Fore +20 m, brise la Roche Dure pour le tour et s'épuise."
     }
   },
 
@@ -368,13 +373,13 @@ SZ.Data = {
   // ========================================================================
   RELICS: [
     { id: "riveted_plates",    name: "Plaques Rivetées",      tag: "BLINDAGE",  minStratum: 1, desc: "+3 Bouclier automatique au début de chaque tour." },
-    { id: "double_piston",     name: "Double Piston",         tag: "FORAGE",    minStratum: 1, desc: "La 1re carte Forage jouée chaque tour se déclenche 2 fois !" },
+    { id: "double_piston",     name: "Double Piston",         tag: "FORAGE",    minStratum: 1, desc: "Le 1er relais Forage activé chaque tour se déclenche 2 fois !" },
     { id: "live_steam",        name: "Vapeur Vive",           tag: "THERMIQUE", minStratum: 1, desc: "Purger ou éteindre un pont 🔥 CHAUD fore immédiatement +12 m." },
     { id: "reactive_armor",    name: "Blindage Réactif",      tag: "BLINDAGE",  minStratum: 1, desc: "Si votre Bouclier bloque une attaque ennemie, vous forez +8 m gratuits !" },
     { id: "condenser",         name: "Condenseur",            tag: "HYDRO",     minStratum: 2, desc: "Chaque Vaporisation (🔥+💧) donne en plus +1× Multiplicateur pour le tour." },
-    { id: "echo_engine",       name: "Moteur à Écho",         tag: "SONAR",     minStratum: 1, desc: "Toutes les 3 cartes jouées dans un même tour : gagnez +1 Vapeur !" },
+    { id: "echo_engine",       name: "Moteur à Écho",         tag: "SONAR",     minStratum: 1, desc: "Tous les 3 relais activés dans un même tour : gagnez +1 Vapeur !" },
     { id: "thermal_core",      name: "Cœur Thermique",        tag: "THERMIQUE", minStratum: 1, desc: "Au Tour 1 de chaque secteur, le pont Foreuse démarre 🔥 CHAUD (×2) !" },
-    { id: "jackhammer",        name: "Marteau-Piqueur",       tag: "FORAGE",    minStratum: 1, desc: "La 2e carte Forage jouée dans le même tour ajoute +1× Multiplicateur !" },
+    { id: "jackhammer",        name: "Marteau-Piqueur",       tag: "FORAGE",    minStratum: 1, desc: "Le 2e relais Forage activé dans le même tour ajoute +1× Multiplicateur !" },
     { id: "cryo_capacitor",    name: "Parafoudre Cryo",       tag: "THERMIQUE", minStratum: 1, desc: "Une fois par secteur, annule une Surchauffe et la convertit en +8 Bouclier." },
     { id: "copper_siphon",     name: "Siphon Cuivré",         tag: "HYDRO",     minStratum: 2, desc: "Au début de chaque tour, draine 1 pont 💧 en +6 🛡 et +5 Ferraille." },
     { id: "commander_whistle", name: "Sifflet de Quart",      tag: "ÉQUIPAGE",  minStratum: 1, desc: "+1 déplacement gratuit d'équipage par tour." },
@@ -387,7 +392,7 @@ SZ.Data = {
   // 5 OPENING RUN BLESSINGS (Run Start Variety)
   // ========================================================================
   OPENING_BLESSINGS: [
-    { id: "rare_card",     title: "Archive Tactique",   tag: "CARTE RARE", desc: "Choisissez immédiatement 1 Carte Rare à intégrer dans votre deck." },
+    { id: "rare_card",     title: "Archive Tactique",   tag: "RELAIS RARE", desc: "Choisissez immédiatement 1 Relais Rare à intégrer dans votre chargeur." },
     { id: "start_relic",   title: "Module Expérimental",tag: "RELIQUE",    desc: "Recevez immédiatement 1 Relique aléatoire supplémentaire." },
     { id: "upgrade_drive", title: "Trépan Renforcé",    tag: "PONT NIV.2", desc: "La Transmission Foreuse démarre Niveau 2 (+4 m & perce Roche Dure) !" },
     { id: "scrap_hull",    title: "Caisse & Renforts",  tag: "MATÉRIEL",   desc: "+35 Ferraille et +4 Coque maximale (+4 ♥ immédiat)." },
@@ -398,7 +403,7 @@ SZ.Data = {
   // 4 MID-SECTOR POCKETS (50% Depth Mid-Turn Burst!)
   // ========================================================================
   POCKETS: [
-    { id: "steam", kind: "steam", name: "Poche de Vapeur",   desc: "+1 Vapeur & +1 Carte en main tout de suite !" },
+    { id: "steam", kind: "steam", name: "Poche de Vapeur",   desc: "+1 Vapeur & +1 Relais sur le pupitre tout de suite !" },
     { id: "scrap", kind: "scrap", name: "Veine d'Or Natif",  desc: "+16 Ferraille immédiate." },
     { id: "heat",  kind: "heat",  name: "Poche Thermique",   desc: "Chauffe 🔥 la Foreuse & +1× Multiplicateur !" },
     { id: "geode", kind: "geode", name: "Géode Cristalline", desc: "+4 ♥ Coque & +6 🛡 Bouclier immédiat." }
@@ -520,7 +525,7 @@ SZ.Data = {
       text: "Dans une poche d'air pressurisée, un spécialiste égaré fait signe derrière le hublot givré.",
       choices: [
         { label: "Recruter le spécialiste", sub: "+1 Spécialiste à bord (max 5) ou +22 Ferraille.", effect: { recruit: 1 } },
-        { label: "Récupérer ses carnets de forage", sub: "+1 Carte Rare au choix.", effect: { rareCard: 1 } }
+        { label: "Récupérer ses schémas de commande", sub: "+1 Relais Rare au choix.", effect: { rareCard: 1 } }
       ]
     },
     {
@@ -540,8 +545,8 @@ SZ.Data = {
       title: "BOÎTE NOIRE DE L'EXPÉDITION IV",
       text: "Une balise en laiton émet encore ses relevés mécaniques depuis un cul-de-sac scellé.",
       choices: [
-        { label: "Analyser les archives tactiques", sub: "Choisissez 1 Carte Rare pour votre deck.", effect: { rareCard: 1 } },
-        { label: "Épurer le journal de commandes", sub: "Retirez 1 carte de votre deck (+8 Ferraille).", effect: { removeCard: 1, scrap: 8 } },
+        { label: "Analyser les archives tactiques", sub: "Choisissez 1 Relais Rare pour votre chargeur.", effect: { rareCard: 1 } },
+        { label: "Épurer le chargeur de commandes", sub: "Démontez 1 relais du chargeur (+8 Ferraille).", effect: { removeCard: 1, scrap: 8 } },
         { label: "Extraire le boîtier d'or", sub: "+10 Carottes ◆.", effect: { cores: 10 } }
       ]
     },
@@ -583,7 +588,7 @@ SZ.Data = {
       text: "Une porte blindée d'avant-poste résiste sous la glace. Les capteurs détectent des prototypes derrière.",
       choices: [
         { label: "Forcer le verrou au chalumeau", sub: "Choisissez parmi 3 Reliques (-5 ♥ Coque).", effect: { relicDraft: 1, hull: -5 } },
-        { label: "Rechercher une carte rare intacte", sub: "Choisissez parmi 3 Cartes Rares.", effect: { rareCard: 1 } }
+        { label: "Rechercher un relais rare intact", sub: "Choisissez parmi 3 Relais Rares.", effect: { rareCard: 1 } }
       ]
     }
   ]

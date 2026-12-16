@@ -425,7 +425,7 @@ SZ.Engine = (function () {
         kind: "card",
         cardId: c.id,
         title: c.name,
-        tag: `CARTE RARE · ⚡${c.cost}`,
+        tag: `RELAIS RARE · ⚡${c.cost}`,
         desc: c.desc
       }));
       run.pendingDraft = {
@@ -682,8 +682,8 @@ SZ.Engine = (function () {
     let milestones;
     if (isBoss) {
       milestones = [
-        { id: "v1", depth: Math.round(targetDepth * 0.33), kind: "boss_lock", name: "Verrou I", desc: "Boss Ébranlé (attaque ÷2) · +1⚡ & +1🃏", triggered: false },
-        { id: "v2", depth: Math.round(targetDepth * 0.66), kind: "boss_lock", name: "Verrou II", desc: "Boss Ébranlé (attaque ÷2) · +1⚡ & +1🃏", triggered: false }
+        { id: "v1", depth: Math.round(targetDepth * 0.33), kind: "boss_lock", name: "Verrou I", desc: "Boss Ébranlé (attaque ÷2) · +1⚡ & +1▤", triggered: false },
+        { id: "v2", depth: Math.round(targetDepth * 0.66), kind: "boss_lock", name: "Verrou II", desc: "Boss Ébranlé (attaque ÷2) · +1⚡ & +1▤", triggered: false }
       ];
     } else {
       const pk = (node.pocketId && D.POCKETS.find((p) => p.id === node.pocketId)) || pickRand(D.POCKETS);
@@ -934,7 +934,7 @@ SZ.Engine = (function () {
           if (tDk.lv >= 2) sec.bonusMult += 1;
           recomputeMult();
           emit("fx", { type: "deckPing", deckIdx: tIdx });
-          toast(`Turbine (${thresh}m+) : +1 Vapeur & +1 Carte${tDk.lv >= 2 ? " & +1× Mult" : ""} !`, "green");
+          toast(`Turbine (${thresh}m+) : +1 Vapeur & +1 Relais${tDk.lv >= 2 ? " & +1× Mult" : ""} !`, "green");
         }
       }
     }
@@ -1033,7 +1033,7 @@ SZ.Engine = (function () {
         sec.hardRockBroken = true;
         drawCards(1);
         emit("fx", { type: "deckPing", deckIdx: sIdx });
-        toast("Sonar : +1 Carte & Roche Dure brisée !", "green");
+        toast("Sonar : +1 Relais & Roche Dure brisée !", "green");
       }
       if (getChassis().id === "salamander" && run.decks.some((d) => d.state === "hot")) {
         drawCards(1);
@@ -1213,7 +1213,7 @@ SZ.Engine = (function () {
         case "chain_valve":
           sec.nextCardDouble = true;
           SZ.Audio.chime();
-          toast("Double Détente : prochaine carte ×2 !", "green");
+          toast("Double Détente : prochain relais ×2 !", "green");
           break;
         case "quick_weld": {
           gainShield(4, true);
@@ -1589,7 +1589,7 @@ SZ.Engine = (function () {
         kind: "card",
         cardId: c.id,
         title: c.name,
-        tag: `CARTE ${c.rarity === "rare" ? "RARE" : ""} · ⚡${c.cost}`.trim(),
+        tag: `RELAIS ${c.rarity === "rare" ? "RARE" : ""} · ⚡${c.cost}`.trim(),
         desc: c.desc
       });
     }
@@ -1620,7 +1620,7 @@ SZ.Engine = (function () {
 
     if (c.kind === "card") {
       run.deck.push({ uid: uid(), cardId: c.cardId });
-      toast(`${D.CARDS[c.cardId].name} ajoutée au deck !`, "green");
+      toast(`${D.CARDS[c.cardId].name} ajouté au chargeur !`, "green");
     } else if (c.kind === "relic") {
       addRelic(c.relicId);
       toast(`Relique : ${D.RELICS.find((x) => x.id === c.relicId).name} !`, "green");
@@ -1648,7 +1648,7 @@ SZ.Engine = (function () {
     const pool = shuffle(Object.values(D.CARDS).filter((c) => c.draftable && c.minStratum <= run.stratum && (!isRare || c.rarity === "rare")));
     run.pendingDraft.choices = pool.slice(0, num).map((c) => ({
       kind: "card", cardId: c.id, title: c.name,
-      tag: `CARTE ${c.rarity === "rare" ? "RARE" : ""} · ⚡${c.cost}`.trim(), desc: c.desc
+      tag: `RELAIS ${c.rarity === "rare" ? "RARE" : ""} · ⚡${c.cost}`.trim(), desc: c.desc
     }));
 
     SZ.Audio.click(1.15);
@@ -1756,7 +1756,7 @@ SZ.Engine = (function () {
     run.scrap -= 15;
     run.pendingShop.removed = true;
     SZ.Audio.click(0.95);
-    toast(`${D.CARDS[removed.cardId].name} retirée du deck !`, "green");
+    toast(`${D.CARDS[removed.cardId].name} démonté du chargeur !`, "green");
     saveRun();
     return true;
   }
@@ -1848,10 +1848,10 @@ SZ.Engine = (function () {
       const pool = shuffle(Object.values(D.CARDS).filter((card) => card.draftable && card.rarity === "rare")).slice(0, 3);
       if (pool.length) {
         run.pendingDraft = {
-          title: "CARTE RARE TROUVÉE",
+          title: "RELAIS RARE TROUVÉ",
           isBoss: false,
           nodeType: "camp",
-          choices: pool.map((card) => ({ kind: "card", cardId: card.id, title: card.name, tag: `CARTE RARE · ⚡${card.cost}`, desc: card.desc }))
+          choices: pool.map((card) => ({ kind: "card", cardId: card.id, title: card.name, tag: `RELAIS RARE · ⚡${card.cost}`, desc: card.desc }))
         };
         saveRun();
         emit("openDraft", run.pendingDraft);
@@ -1861,7 +1861,7 @@ SZ.Engine = (function () {
 
     if (ef.removeCard && run.deck.length > 6) {
       run.deck.pop();
-      toast("1 carte excédentaire retirée de votre deck !", "green");
+      toast("1 relais excédentaire démonté de votre chargeur !", "green");
     }
 
     saveRun();

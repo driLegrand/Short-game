@@ -2370,7 +2370,7 @@ SZ.Render = (function () {
 
     const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     const visH = Math.min(h, window.innerHeight || h, vvH || h);
-    const safe = measureSafeBounds("hud-top", "hud-bottom", 104, 130);
+    const safe = measureSafeBounds("hud-top", "hud-bottom", 106, 154);
     const topSafe = safe.top + 4;
     const botSafe = safe.bot + 4;
     const availH = Math.max(250, visH - topSafe - botSafe);

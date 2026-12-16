@@ -25,16 +25,16 @@ SZ.UI = (function () {
     return `<div class="bp-thumb emblem ${st.cls}">${st.icon}</div>`;
   }
 
+  function relayBgPos(card) {
+    const idx = (card && typeof card.iconIdx === "number") ? card.iconIdx : 0;
+    const col = idx % 5;
+    const row = Math.floor(idx / 5);
+    return `${col * 25}% ${(row * 100 / 3).toFixed(4)}%`;
+  }
+
   function cardThumbHtml(card) {
-    const cls = card.type === "drill" ? "tag-drill"
-      : card.type === "shield" ? "tag-armor"
-      : card.type === "heat" ? "tag-heat"
-      : card.type === "hydro" ? "tag-hydro" : "tag-sonar";
-    const sym = card.type === "drill" ? "▼"
-      : card.type === "shield" ? "⛨"
-      : card.type === "heat" ? "🔥"
-      : card.type === "hydro" ? "💧" : "⚡";
-    return `<div class="bp-thumb emblem ${cls}">${sym}</div>`;
+    if (!card) return "";
+    return `<div class="bp-thumb relay-thumb type-${card.type}" style="background-position:${relayBgPos(card)};"></div>`;
   }
 
   // ========================================================================
@@ -166,8 +166,8 @@ SZ.UI = (function () {
     $("plaque-specs").innerHTML = `
       <span class="spec-stamp">COQUE ${ch.maxHull + E.getMetaLv("meta_hull") * 4}</span>
       <span class="spec-stamp amber">VAPEUR ${ch.baseSteam}</span>
-      <span class="spec-stamp">MAIN ${ch.handSize}</span>
-      <span class="spec-stamp">DRAFT ×${ch.draftChoices}</span>
+      <span class="spec-stamp">PUPITRE ${ch.handSize}</span>
+      <span class="spec-stamp">ARCHIVE ×${ch.draftChoices}</span>
     `;
 
     $("val-hangar-p").textContent = `P${m.selectedAscension}/${m.maxAscension}`;
@@ -315,7 +315,7 @@ SZ.UI = (function () {
     drill:    { title: "GALERIE DE FORAGE", sub: "+22 Ferraille, +4 Carottes & Draft." },
     rich:     { title: "FILON MINÉRAL RICHE", sub: "Roche plus dense · +38 Ferraille, +7 Carottes & Draft." },
     hazard:   { title: "FAILLE SISMIQUE", sub: "Risque accru · Relique garantie en fin de secteur !" },
-    workshop: { title: "ATELIER SOUTERRAIN", sub: "Réorganisez les 5 ponts, améliorez Niv.2, soignez ou épurez le deck." },
+    workshop: { title: "ATELIER SOUTERRAIN", sub: "Réorganisez les 5 ponts, améliorez Niv.2, soignez ou épurez le chargeur." },
     camp:     { title: "CAMP D'EXPÉDITION", sub: "Rencontre souterraine avec choix tactique." },
     boss:     { title: "BARRIÈRE DE STRATE", sub: "Boss géologique multi-verrous · Relique + passage strate suivante." }
   };
@@ -495,7 +495,9 @@ SZ.UI = (function () {
     }
 
     const holdUnlocked = E.getMetaLv("meta_hold") > 0;
-    $("card-hand").innerHTML = sec.hand.map((cUid) => {
+    const handEl = $("card-hand");
+    handEl.classList.toggle("crowded", sec.hand.length >= 5);
+    handEl.innerHTML = sec.hand.map((cUid, slotIdx) => {
       const cObj = run.deck.find((x) => x.uid === cUid);
       const def = cObj ? D.CARDS[cObj.cardId] : null;
       if (!def) return "";
@@ -503,16 +505,23 @@ SZ.UI = (function () {
       const retained = sec.retainedUid === cUid;
       const tgtTxt = (def.targetable && selectedDeckIdx !== null) ? ` [P${selectedDeckIdx + 1}]` : "";
       return `
-        <button class="t-card type-${def.type} ${canPlay ? "" : "unplayable"} ${retained ? "retained" : ""}" data-play-card="${cUid}" ${canPlay ? "" : "disabled"} title="${def.desc}">
+        <button class="t-card type-${def.type} ${canPlay ? "" : "unplayable"} ${retained ? "retained" : ""}" style="--slot-i:${slotIdx};" data-play-card="${cUid}" ${canPlay ? "" : "disabled"} title="${def.desc}">
           <div class="tc-top">
+            <span class="relay-led"></span>
             <span class="tc-cost">⚡${def.cost}</span>
-            ${holdUnlocked ? `<span class="tc-pin ${retained ? "on" : ""}" data-pin-card="${cUid}" title="Conserver pour le tour suivant">📌</span>` : ""}
+            ${def.exhaust ? `<span class="tc-exh" title="Usage unique pour ce secteur">ÉP.</span>` : ""}
+            ${holdUnlocked ? `<span class="tc-pin ${retained ? "on" : ""}" data-pin-card="${cUid}" title="Verrouiller pour le cycle suivant">🔒</span>` : ""}
           </div>
-          <div class="tc-name">${def.name}${tgtTxt}</div>
-          <div class="tc-eff">${def.short}</div>
+          <div class="relay-art">
+            <div class="relay-sprite" style="background-position:${relayBgPos(def)};"></div>
+          </div>
+          <div class="tc-foot">
+            <div class="tc-name">${def.name}${tgtTxt}</div>
+            <div class="tc-eff">${def.short}</div>
+          </div>
         </button>
       `;
-    }).join("") || `<div class="bp-desc" style="align-self:center;">Main vide — cliquez sur FIN DU TOUR ▶</div>`;
+    }).join("") || `<div class="bp-desc" style="align-self:center;padding:4px 8px;">Pupitre vide — cliquez sur FIN DU TOUR ▶</div>`;
 
     $("card-hand").querySelectorAll("[data-pin-card]").forEach((pinEl) => {
       pinEl.onclick = (ev) => {
@@ -566,7 +575,7 @@ SZ.UI = (function () {
         <span class="spec-stamp">ÉTAT : ${stateLabel}</span>
         <span class="spec-stamp">MÉTIER : ${D.ROLES[def.preferredRole].name.toUpperCase()}</span>
       </div>
-      <div class="bp-syn">Astuce : laissez ce pont sélectionné (cadre doré) pour le cibler directement avec une carte 🔥/Soudure.</div>
+      <div class="bp-syn">Astuce : laissez ce pont sélectionné (cadre doré) pour le cibler directement avec un relais 🔥/Soudure.</div>
     `;
   }
 
@@ -735,7 +744,7 @@ SZ.UI = (function () {
     openModal(draft.title, `
       ${banner}
       ${draft.rewardNote ? `<div class="story-panel" style="padding:6px 10px;font-family:var(--mono);font-size:11px;color:var(--green);">${draft.rewardNote}</div>` : ""}
-      <div class="bp-desc">Choisissez 1 amélioration pour votre foreuse ou votre deck :</div>
+      <div class="bp-desc">Choisissez 1 amélioration pour votre foreuse ou votre chargeur :</div>
       ${cardsHtml}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;">
         <button class="plate-btn steel sm" id="btn-draft-reroll" ${canReroll ? "" : "disabled"}>${rrLabel}</button>
@@ -798,14 +807,14 @@ SZ.UI = (function () {
         }).join("");
       };
       body = `
-        <div class="section-bar">PIOCHE (${sec.drawPile.length})</div>
-        ${renderList(sec.drawPile, "Pioche vide")}
-        <div class="section-bar">DÉFAUSSE (${sec.discardPile.length})</div>
-        ${renderList(sec.discardPile, "Défausse vide")}
-        ${sec.exhaustPile.length ? `<div class="section-bar">ÉPUISÉES (${sec.exhaustPile.length})</div>${renderList(sec.exhaustPile, "")}` : ""}
+        <div class="section-bar">CHARGEUR EN ATTENTE (${sec.drawPile.length})</div>
+        ${renderList(sec.drawPile, "Chargeur vide")}
+        <div class="section-bar">BAC DE RETOUR (${sec.discardPile.length})</div>
+        ${renderList(sec.discardPile, "Bac de retour vide")}
+        ${sec.exhaustPile.length ? `<div class="section-bar">GRILLÉS / ÉPUISÉS (${sec.exhaustPile.length})</div>${renderList(sec.exhaustPile, "")}` : ""}
       `;
     } else {
-      body = `<div class="section-bar">VOTRE DECK (${run.deck.length} CARTES)</div>` + run.deck.map((obj) => {
+      body = `<div class="section-bar">VOTRE CHARGEUR (${run.deck.length} RELAIS)</div>` + run.deck.map((obj) => {
         const def = D.CARDS[obj.cardId];
         return `
           <div class="bp-card" style="cursor:default;">
@@ -818,21 +827,21 @@ SZ.UI = (function () {
         `;
       }).join("");
     }
-    openModal(`DECK ACTUEL (${run.deck.length})`, body);
+    openModal(`CHARGEUR DE RELAIS (${run.deck.length})`, body);
   }
 
   function openDeckRemoveModal(shop) {
     const run = E.getRun();
     if (!run) return;
-    openModal("ÉPURER LE DECK (15 FER)", `
-      <div class="bp-desc">Choisissez 1 carte à retirer définitivement du deck (minimum 6 cartes) :</div>
+    openModal("ÉPURER LE CHARGEUR (15 FER)", `
+      <div class="bp-desc">Choisissez 1 relais à démonter définitivement (minimum 6 relais) :</div>
       ${run.deck.map((obj) => {
         const def = D.CARDS[obj.cardId];
         return `
           <button class="bp-card" data-rem-card="${obj.uid}">
             ${cardThumbHtml(def)}
             <div class="bp-info">
-              <div class="bp-top"><strong>${def.name}</strong><span class="brass-tag">⚡${def.cost} · RETIRER</span></div>
+              <div class="bp-top"><strong>${def.name}</strong><span class="brass-tag">⚡${def.cost} · DÉMONTER</span></div>
               <div class="bp-desc">${def.short}</div>
             </div>
           </button>
@@ -891,8 +900,9 @@ SZ.UI = (function () {
       const c = D.CARDS[item.id];
       return `
         <div class="rig-order-row">
+          ${cardThumbHtml(c)}
           <div class="rig-order-info">
-            <strong class="ice">🃏 ${c.name} (⚡${c.cost})</strong>
+            <strong class="ice">${c.name} (⚡${c.cost})</strong>
             <span>${c.desc}</span>
           </div>
           <button class="plate-btn sm ice ${item.bought ? "green" : ""}" data-buy-c="${idx}" ${item.bought || run.scrap < item.price ? "disabled" : ""}>
@@ -906,12 +916,12 @@ SZ.UI = (function () {
       ${sceneBannerHtml("ev_workshop", "HALTE TECHNIQUE", "ATELIER DE RÉAGENCEMENT")}
       <div class="ws-actions-bar">
         <button class="plate-btn green sm" id="btn-shop-heal" ${run.scrap >= 16 && run.hull < run.maxHull ? "" : "disabled"}>SOUDER +8♥ (16 F)</button>
-        <button class="plate-btn amber sm" id="btn-shop-rem" ${canRemove ? "" : "disabled"}>${!archiveUnlocked ? "ÉPURER 🔒 (ARCHIVES)" : shop.removed ? "DECK ÉPURÉ ✓" : "ÉPURER 1 CARTE (15 F)"}</button>
+        <button class="plate-btn amber sm" id="btn-shop-rem" ${canRemove ? "" : "disabled"}>${!archiveUnlocked ? "ÉPURER 🔒 (ARCHIVES)" : shop.removed ? "CHARGEUR ÉPURÉ ✓" : "DÉMONTER 1 RELAIS (15 F)"}</button>
       </div>
-      <div style="font-family:var(--mono);font-size:10px;color:var(--green);">COQUE ${run.hull}/${run.maxHull} · DECK ${run.deck.length} CARTES</div>
+      <div style="font-family:var(--mono);font-size:10px;color:var(--green);">COQUE ${run.hull}/${run.maxHull} · CHARGEUR ${run.deck.length} RELAIS</div>
       <div class="section-bar">ORDRE VERTICAL DES PONTS (🔥▲ · 💧▼)</div>
       ${orderHtml}
-      <div class="section-bar">RELIQUES &amp; CARTES EN VENTE</div>
+      <div class="section-bar">RELIQUES &amp; RELAIS EN VENTE</div>
       ${relicsHtml}
       ${cardsHtml}
       <button class="plate-btn green" id="btn-shop-done" style="margin-top:4px;">QUITTER L'ATELIER</button>
@@ -1038,7 +1048,7 @@ SZ.UI = (function () {
         <div class="stat-tile"><small>PROFONDEUR</small><strong>${Math.round(run.totalDepth)} m</strong></div>
         <div class="stat-tile"><small>CAROTTES GAGNÉES</small><strong class="green">+${run.finalCoresBanked || 0} ◆</strong></div>
         <div class="stat-tile"><small>SECTEURS · TOURS</small><strong>${run.stats.sectors} · ${run.stats.turns}T</strong></div>
-        <div class="stat-tile"><small>CARTES · VAPORISATIONS</small><strong>${run.stats.cardsPlayed} · ${run.stats.vaporizes}</strong></div>
+        <div class="stat-tile"><small>RELAIS · VAPORISATIONS</small><strong>${run.stats.cardsPlayed} · ${run.stats.vaporizes}</strong></div>
       </div>
       <button class="plate-btn green" id="btn-sum-base">RETOUR AU HANGAR POLAIRE</button>
     `, { hideClose: true });
@@ -1074,7 +1084,7 @@ SZ.UI = (function () {
       <div class="section-bar">1. MENACE ENTRANT AU PROCHAIN TOUR</div>
       ${th ? `<div class="forecast-row"><div><strong class="amber">${th.name}</strong><div class="bp-desc" style="font-size:10.5px;">${th.desc}</div></div><strong class="red">${prev.incomingDmg}♥ bruts</strong></div>` : ""}
       ${sec.isBoss && sec.bossStagger ? `<div class="bp-desc green"><strong>BRÈCHE BOSS ACTIVE :</strong> dégâts du tour divisés par 2 !</div>` : ""}
-      ${prev && prev.hardRockActive ? `<div class="bp-desc red"><strong>ROCHE DURE ACTIVE (Forage ÷2) :</strong> jouez <em>Onde Sonar</em>, améliorez la <em>Foreuse Niv.2</em> ou postez un <em>Géologue</em>.</div>` : ""}
+      ${prev && prev.hardRockActive ? `<div class="bp-desc red"><strong>ROCHE DURE ACTIVE (Forage ÷2) :</strong> activez <em>Onde Sonar</em>, améliorez la <em>Foreuse Niv.2</em> ou postez un <em>Géologue</em>.</div>` : ""}
       <div class="section-bar">2. BILAN COQUE &amp; BOUCLIER ACTUEL</div>
       <div class="stats-2col">
         <div class="stat-tile"><small>ATTAQUE TOTALE</small><strong class="red">${prev.incomingDmg}♥${prev.pressureExtra > 0 ? ` (+${prev.pressureExtra} pres.)` : ""}</strong></div>
@@ -1096,7 +1106,7 @@ SZ.UI = (function () {
       <div class="modal-tabs t4">
         <button class="modal-tab ${activeTab === "guide" ? "active" : ""}" data-gtab="guide">GUIDE</button>
         <button class="modal-tab ${activeTab === "decks" ? "active" : ""}" data-gtab="decks">PONTS (${deckList.length})</button>
-        <button class="modal-tab ${activeTab === "cards" ? "active" : ""}" data-gtab="cards">CARTES (${cardList.length})</button>
+        <button class="modal-tab ${activeTab === "cards" ? "active" : ""}" data-gtab="cards">RELAIS (${cardList.length})</button>
         <button class="modal-tab ${activeTab === "relics" ? "active" : ""}" data-gtab="relics">RELIQUES (${D.RELICS.length})</button>
       </div>
     `;
@@ -1105,16 +1115,16 @@ SZ.UI = (function () {
     if (activeTab === "guide") {
       bodyHtml = `
         <div class="guide-rule">
-          <strong>1. CARTES IMMÉDIATES &amp; PROGRESSION DE PERÇAGE</strong>
-          <span>• Touchez une carte pour l'activer <strong>tout de suite</strong> (💧/🔥 ciblent automatiquement ou le pont sélectionné par cadre doré).<br>• En traversant la <strong>Poche (50%)</strong> ou les <strong>Verrous de Boss (33% &amp; 66%)</strong> pendant votre tour, vous gagnez immédiatement <strong>+1 Vapeur &amp; +1 Carte</strong> pour enchaîner !</span>
+          <strong>1. PUPITRE DE RELAIS &amp; PROGRESSION DE PERÇAGE</strong>
+          <span>• Votre <strong>Chargeur</strong> alimente les emplacements du <strong>Pupitre</strong> à chaque cycle : touchez un relais pour l'enclencher <strong>tout de suite</strong> (💧/🔥 ciblent automatiquement ou le pont sélectionné par cadre doré).<br>• En traversant la <strong>Poche (50%)</strong> ou les <strong>Verrous de Boss (33% &amp; 66%)</strong> pendant votre tour, vous gagnez immédiatement <strong>+1 Vapeur &amp; +1 Relais</strong> pour enchaîner !</span>
         </div>
         <div class="guide-rule">
           <strong>2. ÉTATS BINAIRES &amp; PHYSIQUE VERTICALE</strong>
-          <span>• <strong>🔥 CHAUD (×2) :</strong> double le pont (et la Surcharge donne +1× Mult). Monte d'un étage (<strong>▲</strong>) en fin de tour. Réchauffer un pont déjà chaud = <strong>Surchauffe (-3♥)</strong> !<br>• <strong>💧 INONDÉ :</strong> bloque le pont et coule vers le bas (<strong>▼</strong>).<br>• <strong>🔥 + 💧 = VAPORISATION :</strong> annule les deux et donne <strong>+1 Vapeur</strong> !<br>• <strong>❄️ GELÉ :</strong> bloque le pont jusqu'à dégel par 🔥 ou une carte.</span>
+          <span>• <strong>🔥 CHAUD (×2) :</strong> double le pont (et la Surcharge donne +1× Mult). Monte d'un étage (<strong>▲</strong>) en fin de tour. Réchauffer un pont déjà chaud = <strong>Surchauffe (-3♥)</strong> !<br>• <strong>💧 INONDÉ :</strong> bloque le pont et coule vers le bas (<strong>▼</strong>).<br>• <strong>🔥 + 💧 = VAPORISATION :</strong> annule les deux et donne <strong>+1 Vapeur</strong> !<br>• <strong>❄️ GELÉ :</strong> bloque le pont jusqu'à dégel par 🔥 ou un relais.</span>
         </div>
         <div class="guide-rule">
           <strong>3. ÉQUIPAGE &amp; DÉBLOCAGES À LA HADÈS</strong>
-          <span>• Vous disposez d'<strong>1 déplacement gratuit/tour</strong> (touchez le spécialiste puis le pont). Tous les spécialistes appliquent leur pouvoir passif sans fatigue ni moral.<br>• Vos <strong>Carottes ◆</strong> débloquent de vraies mécaniques à l'<strong>Établi</strong> : Vanne de Purge, Archives, Réserve 📌, Souvenir de départ et Châssis.</span>
+          <span>• Vous disposez d'<strong>1 déplacement gratuit/tour</strong> (touchez le spécialiste puis le pont). Tous les spécialistes appliquent leur pouvoir passif sans fatigue ni moral.<br>• Vos <strong>Carottes ◆</strong> débloquent de vraies mécaniques à l'<strong>Établi</strong> : Vanne de Purge, Archives, Loquet 🔒 de Réserve, Souvenir de départ et Châssis.</span>
         </div>
         <div class="guide-rule">
           <strong>4. DIFFICULTÉ CROISSANTE PAR STRATE</strong>
