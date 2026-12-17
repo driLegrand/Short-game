@@ -81,7 +81,10 @@ SZ.Data = {
     // UI Relay Emblems & Console Steel Hardware
     relay_icons: "assets/ui/relay_icons.png",
     console_rail: "assets/ui/console_rail.png",
-    relay_plate: "assets/ui/relay_plate.png"
+    relay_plate: "assets/ui/relay_plate.png",
+    steel_beam: "assets/ui/steel_beam.png",
+    steel_plate_9slice: "assets/ui/steel_plate_9slice.png",
+    steel_brushed_tile: "assets/ui/steel_brushed_tile.png"
   },
 
   assetUrl(key) {

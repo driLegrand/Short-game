@@ -615,7 +615,7 @@ SZ.Render = (function () {
     });
     ctx.restore();
 
-    const safe = measureSafeBounds("hud-hangar-top", "hud-hangar-bottom", 86, 178);
+    const safe = measureSafeBounds("hud-hangar-top", "hud-hangar-bottom", 86, 190);
     const bayTop = safe.top + 8;
     const bayBot = h - safe.bot - 6;
     const bayH = Math.max(210, bayBot - bayTop);
@@ -697,15 +697,26 @@ SZ.Render = (function () {
     const leftX = Math.max(10, cx - rigMaxW * 0.5 - 38);
     const rightX = Math.min(w - arrW - 10, cx + rigMaxW * 0.5 + 2);
     [{ x: leftX, sym: "◀", kind: "hangarPrevRig" }, { x: rightX, sym: "▶", kind: "hangarNextRig" }].forEach((a) => {
+      const ay0 = arrY - arrH * 0.5;
       ctx.save();
-      roundRect(ctx, a.x, arrY - arrH * 0.5, arrW, arrH, 4);
-      ctx.fillStyle = "rgba(13, 18, 23, 0.84)"; ctx.fill();
-      ctx.strokeStyle = "#5b6d7c"; ctx.lineWidth = 1.4; ctx.stroke();
+      const gArr = ctx.createLinearGradient(0, ay0, 0, ay0 + arrH);
+      gArr.addColorStop(0, "rgba(44, 56, 66, 0.94)");
+      gArr.addColorStop(0.5, "rgba(22, 29, 36, 0.94)");
+      gArr.addColorStop(1, "rgba(12, 16, 21, 0.96)");
+      roundRect(ctx, a.x, ay0, arrW, arrH, 3);
+      ctx.fillStyle = gArr; ctx.fill();
+      ctx.strokeStyle = "#6c7e8c"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = "rgba(215, 228, 240, 0.25)";
+      ctx.beginPath(); ctx.moveTo(a.x + 2, ay0 + 1.5); ctx.lineTo(a.x + arrW - 2, ay0 + 1.5); ctx.stroke();
+      ctx.fillStyle = "#cf8834";
+      [[a.x + 4.5, ay0 + 4.5], [a.x + arrW - 4.5, ay0 + 4.5], [a.x + 4.5, ay0 + arrH - 4.5], [a.x + arrW - 4.5, ay0 + arrH - 4.5]].forEach(([rx, ry]) => {
+        ctx.beginPath(); ctx.arc(rx, ry, 1.4, 0, Math.PI * 2); ctx.fill();
+      });
       ctx.font = "900 15px ui-monospace, monospace";
       ctx.fillStyle = "#f0b65a"; ctx.textAlign = "center";
       ctx.fillText(a.sym, a.x + arrW * 0.5, arrY + 5);
       ctx.restore();
-      hitRegions.push({ kind: a.kind, x: a.x - 6, y: arrY - arrH * 0.5 - 6, w: arrW + 12, h: arrH + 12 });
+      hitRegions.push({ kind: a.kind, x: a.x - 6, y: ay0 - 6, w: arrW + 12, h: arrH + 12 });
     });
 
     const dotY = bayTop + 6;
@@ -1032,9 +1043,9 @@ SZ.Render = (function () {
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    const safe = measureSafeBounds("hud-map-top", "hud-map-bottom", 76, 76);
-    const mapTop = safe.top + 18;
-    const mapBot = h - safe.bot - 22;
+    const safe = measureSafeBounds("hud-map-top", "hud-map-bottom", 82, 86);
+    const mapTop = safe.top + 32;
+    const mapBot = h - safe.bot - 46;
     const mapH = Math.max(260, mapBot - mapTop);
 
     const [dMin, dMax] = st.depthRange;
@@ -2370,7 +2381,7 @@ SZ.Render = (function () {
 
     const vvH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
     const visH = Math.min(h, window.innerHeight || h, vvH || h);
-    const safe = measureSafeBounds("hud-top", "hud-bottom", 106, 154);
+    const safe = measureSafeBounds("hud-top", "hud-bottom", 114, 160);
     const topSafe = safe.top + 4;
     const botSafe = safe.bot + 4;
     const availH = Math.max(250, visH - topSafe - botSafe);
@@ -2481,6 +2492,25 @@ SZ.Render = (function () {
     ctx.strokeStyle = impactFlash > 0 ? "#df5442" : "#5d6e7b";
     ctx.lineWidth = impactFlash > 0 ? 2.4 : 1.4;
     ctx.stroke();
+
+    // Subtle forged brass bolts along right steel girder & left top/bottom corners
+    const rightRivetX = rigX + rigW + 3.5;
+    const leftRivetX = rigX - 3.5;
+    const rivetYs = [rigY + 2];
+    for (let rk = 1; rk < 5; rk++) rivetYs.push(rigY + rk * (deckH + gap) - gap * 0.5);
+    rivetYs.push(rigY + rigH - 2);
+    rivetYs.forEach((ry, idx) => {
+      ctx.fillStyle = "#cf8834";
+      ctx.beginPath(); ctx.arc(rightRivetX, ry, 1.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#f3c474";
+      ctx.beginPath(); ctx.arc(rightRivetX - 0.3, ry - 0.4, 0.65, 0, Math.PI * 2); ctx.fill();
+      if (idx === 0 || idx === rivetYs.length - 1) {
+        ctx.fillStyle = "#cf8834";
+        ctx.beginPath(); ctx.arc(leftRivetX, ry, 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#f3c474";
+        ctx.beginPath(); ctx.arc(leftRivetX - 0.3, ry - 0.4, 0.65, 0, Math.PI * 2); ctx.fill();
+      }
+    });
 
     const pipeX = rigX - 3.5;
     const anyHot = run.decks.some((d) => d.state === "hot");

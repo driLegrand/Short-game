@@ -34,7 +34,7 @@ SZ.UI = (function () {
 
   function cardThumbHtml(card) {
     if (!card) return "";
-    return `<div class="bp-thumb relay-thumb type-${card.type}" style="background-position:${relayBgPos(card)};"></div>`;
+    return `<div class="bp-thumb relay-thumb type-${card.type}"><div class="relay-thumb-sprite" style="background-position:${relayBgPos(card)};"></div></div>`;
   }
 
   // ========================================================================
