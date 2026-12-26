@@ -6,9 +6,10 @@ export const HEX_STEP = HEX_APOTHEM * 2;             // ~1.73205 (distance entre
 export const HALF_LEVEL_H = 0.24;     // 1 demi-bloc = 0.24 unités
 export const FULL_LEVEL_H = HALF_LEVEL_H * 2; // 1 grand bloc = 0.48 unités
 export const BOARD_TOP_Y = 0.0;       // Surface du plateau de base
-export const TRACK_OFFSET_Y = 0.16;   // Hauteur du centre de la bille au-dessus de la base d'une tuile
-
+export const TILE_DECK_Y = 0.12;      // Hauteur du fond de piste texturé au-dessus de la base d'une tuile
 export const BALL_R = 0.135;          // Rayon d'une bille
+export const TRACK_OFFSET_Y = TILE_DECK_Y + BALL_R; // Centre de la bille posé exactement sur le fond de piste (0.255)
+
 export const GRAVITY = 14.5;          // Accélération gravitationnelle
 export const ROLL_INERTIA = 5 / 7;    // Facteur d'inertie d'une sphère pleine roulant sans glisser
 export const ROLL_FRICTION = 0.14;    // Frottement de roulement très faible (bille acier sur plastique lisse)
@@ -29,11 +30,13 @@ export const COLORS = {
   boardHexAlt: 0xeaf0f5,
   boardRim: 0xcbd5e1,
   tileWhite: 0xf8fafc,
-  tileGroove: 0xdbe4ec,
+  tileGroove: 0x94a3b8,
   accentGreen: 0x6dc21d,
   accentGreenDark: 0x4d8f11,
-  blockFull: 0xe2e8f0,
+  blockFull: 0xdce4ee,
+  blockFullSeam: 0x64748b,
   blockHalf: 0x334155,
+  blockHalfSeam: 0x94a3b8,
   railMetal: 0x94a3b8,
   railSilver: 0xcbd5e1,
   magnetRed: 0xdc2626,
@@ -42,131 +45,131 @@ export const COLORS = {
   pillarClear: 0xcbd5e1
 };
 
-// Catalogue complet des pièces (Starter + Obstacle)
+// Catalogue complet des pièces (Starter + Obstacle) avec icônes SVG dédiées
 export const PIECE_CATALOG = [
   // --- Tuiles de base ---
   {
-    id: 'start', name: 'Départ', cat: 'base', icon: '🟢', kind: 'tile',
+    id: 'start', name: 'Départ', cat: 'base', icon: 'assets/icons/start.svg', kind: 'tile',
     heightHalf: 1, ports: [0],
     hint: 'Lance 1 à 3 billes vers la flèche verte. Cliquez sur "Billes" pour ajuster.'
   },
   {
-    id: 'finish', name: 'Arrivée', cat: 'base', icon: '🏁', kind: 'tile',
+    id: 'finish', name: 'Arrivée', cat: 'base', icon: 'assets/icons/finish.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
     hint: 'Récupère les billes depuis n\'importe quel côté.'
   },
   {
-    id: 'straight', name: 'Ligne droite', cat: 'base', icon: '➖', kind: 'tile',
+    id: 'straight', name: 'Ligne droite', cat: 'base', icon: 'assets/icons/straight.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Piste rectiligne reliant 2 côtés opposés.'
   },
   {
-    id: 'curve_60', name: 'Virage 60°', cat: 'base', icon: '↪️', kind: 'tile',
+    id: 'curve_60', name: 'Virage 60°', cat: 'base', icon: 'assets/icons/curve_60.svg', kind: 'tile',
     heightHalf: 1, ports: [1, 3],
     hint: 'Courbe douce de 60° permettant une bonne vitesse.'
   },
   {
-    id: 'curve_120', name: 'Virage 120°', cat: 'base', icon: '↩️', kind: 'tile',
+    id: 'curve_120', name: 'Virage 120°', cat: 'base', icon: 'assets/icons/curve_120.svg', kind: 'tile',
     heightHalf: 1, ports: [2, 3],
     hint: 'Virage serré : attention au déraillement si la bille arrive trop vite !'
   },
   {
-    id: 'curve_double', name: 'Double virage', cat: 'base', icon: '🔀', kind: 'tile',
+    id: 'curve_double', name: 'Double virage', cat: 'base', icon: 'assets/icons/curve_double.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 3, 5],
     hint: 'Deux virages doux 60° indépendants côte à côte.'
   },
   {
-    id: 'cross', name: 'Croisement', cat: 'base', icon: '✳️', kind: 'tile',
+    id: 'cross', name: 'Croisement', cat: 'base', icon: 'assets/icons/cross.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
     hint: 'Croisement 3 axes en étoile.'
   },
   {
-    id: 'merge', name: '3-en-1', cat: 'base', icon: '🔱', kind: 'tile',
+    id: 'merge', name: '3-en-1', cat: 'base', icon: 'assets/icons/merge.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 3, 4],
     hint: 'Converge jusqu\'à 3 entrées vers une sortie unique.'
   },
   {
-    id: 'switch', name: 'Aiguillage', cat: 'base', icon: '⑂', kind: 'tile',
+    id: 'switch', name: 'Aiguillage', cat: 'base', icon: 'assets/icons/switch.svg', kind: 'tile',
     heightHalf: 1, ports: [1, 3, 5],
     hint: 'Alterne automatiquement entre sortie gauche et droite à chaque bille.'
   },
   {
-    id: 'freefall', name: 'Chute libre', cat: 'base', icon: '🕳️', kind: 'tile',
+    id: 'freefall', name: 'Chute libre', cat: 'base', icon: 'assets/icons/freefall.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Fait tomber la bille verticalement sur une tuile située dessous.'
   },
   {
-    id: 'vortex', name: 'Vortex', cat: 'base', icon: '🌀', kind: 'tile',
+    id: 'vortex', name: 'Vortex', cat: 'base', icon: 'assets/icons/vortex.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
     hint: 'Tourbillon entonnoir qui lâche la bille par le centre vers le niveau inférieur.'
   },
   {
-    id: 'splash', name: 'Splash', cat: 'base', icon: '💥', kind: 'tile',
+    id: 'splash', name: 'Splash', cat: 'base', icon: 'assets/icons/splash.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 4],
     hint: 'Une bille arrivant du dessus libère 3 billes simultanément dans 3 directions.'
   },
 
   // --- Blocs & Rails ---
   {
-    id: 'block_full', name: 'Grand bloc', cat: 'structure', icon: '⬜', kind: 'block',
+    id: 'block_full', name: 'Grand bloc', cat: 'structure', icon: 'assets/icons/block_full.svg', kind: 'block',
     heightHalf: 2, ports: [],
     hint: 'Ajoute +1 niveau. Posé sur une tuile, crée un pilier ajouré pour empiler.'
   },
   {
-    id: 'block_half', name: 'Demi-bloc', cat: 'structure', icon: '⬛', kind: 'block',
+    id: 'block_half', name: 'Demi-bloc', cat: 'structure', icon: 'assets/icons/block_half.svg', kind: 'block',
     heightHalf: 1, ports: [],
     hint: 'Ajoute +0,5 niveau pour affiner les pentes.'
   },
   {
-    id: 'rail', name: 'Rail auto', cat: 'structure', icon: '🛤️', kind: 'connector',
+    id: 'rail', name: 'Rail auto', cat: 'structure', icon: 'assets/icons/rail.svg', kind: 'connector',
     maxDist: 4, minDist: 1,
     hint: 'Cliquez sur la tuile de départ puis sur une tuile alignée (1 à 4 hexagones).'
   },
   {
-    id: 'bridge', name: 'Pont', cat: 'structure', icon: '🌉', kind: 'connector',
+    id: 'bridge', name: 'Pont', cat: 'structure', icon: 'assets/icons/bridge.svg', kind: 'connector',
     badge: 'Obstacle', maxDist: 3, minDist: 2,
     hint: 'Pont articulé qui se déploie au passage de la bille (2 à 3 hexagones).'
   },
   {
-    id: 'zipline', name: 'Tyrolienne', cat: 'structure', icon: '🚡', kind: 'connector',
+    id: 'zipline', name: 'Tyrolienne', cat: 'structure', icon: 'assets/icons/zipline.svg', kind: 'connector',
     badge: 'Obstacle', maxDist: 5, minDist: 2,
     hint: 'Cliquez sur une tuile haute puis une tuile plus basse alignée (2 à 5 hexagones).'
   },
 
   // --- Pièces d'action ---
   {
-    id: 'cannon', name: 'Canon magn.', cat: 'action', icon: '🧲', kind: 'tile',
+    id: 'cannon', name: 'Canon magn.', cat: 'action', icon: 'assets/icons/cannon.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Propulse une bille à haute vitesse grâce à l\'impact magnétique.'
   },
   {
-    id: 'trampoline', name: 'Trampoline', cat: 'action', icon: '🟢', kind: 'tile',
+    id: 'trampoline', name: 'Trampoline', cat: 'action', icon: 'assets/icons/trampoline.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 1, ports: [3],
     hint: 'Fait rebondir la bille en parabole par-dessus 1 hexagone (arc vert aperçu).'
   },
   {
-    id: 'spiral', name: 'Spirale', cat: 'action', icon: '🐚', kind: 'tile',
+    id: 'spiral', name: 'Spirale', cat: 'action', icon: 'assets/icons/spiral.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 5, ports: [0, 3],
     portHeightHalf: { 3: 4, 0: 0 },
     hint: 'Descente hélicoïdale sur 2 niveaux : entrée en haut (arrière), sortie en bas (avant).'
   },
   {
-    id: 'transfer', name: 'Transfert', cat: 'action', icon: '🦾', kind: 'tile',
+    id: 'transfer', name: 'Transfert', cat: 'action', icon: 'assets/icons/transfer.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 1, ports: [0, 3],
     hint: 'Trois bras basculants transmettent la bille d\'un bout à l\'autre en la relançant.'
   },
 
   // --- Outils ---
   {
-    id: 'rotate_tool', name: 'Tourner tuile', cat: 'tools', icon: '↻', kind: 'tool',
+    id: 'rotate_tool', name: 'Tourner tuile', cat: 'tools', icon: 'assets/icons/rotate_tool.svg', kind: 'tool',
     hint: 'Cliquez sur une tuile posée pour la faire pivoter de 60°.'
   },
   {
-    id: 'delete_tool', name: 'Supprimer', cat: 'tools', icon: '🗑️', kind: 'tool', danger: true,
+    id: 'delete_tool', name: 'Supprimer', cat: 'tools', icon: 'assets/icons/delete_tool.svg', kind: 'tool', danger: true,
     hint: 'Cliquez sur un bloc, une tuile ou un rail pour le retirer.'
   },
   {
-    id: 'clear_all', name: 'Tout vider', cat: 'tools', icon: '🧹', kind: 'action_btn', danger: true,
+    id: 'clear_all', name: 'Tout vider', cat: 'tools', icon: 'assets/icons/clear_all.svg', kind: 'action_btn', danger: true,
     hint: 'Efface l\'ensemble du plateau.'
   }
 ];

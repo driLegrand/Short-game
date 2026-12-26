@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PIECE_CATALOG, PIECE_BY_ID } from './config.js';
 import { hexToWorld, isInsideBoard, halfToY } from './hex.js';
 import { World } from './world.js';
 import {
   buildBoardMesh, buildItemMesh, buildConnectorMesh,
-  buildTrampolineArcPreview, MATS
+  buildTrampolineArcPreview, applyGhostStyling, MATS
 } from './meshes.js';
 import { PhysicsEngine } from './physics.js';
 import { loadDemo } from './demos.js';
@@ -40,6 +41,11 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 container.appendChild(renderer.domElement);
+
+// Environnement studio pour des reflets réalistes sur les billes chromées et rails
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
 
 // Éclairage studio clair façon GraviTrax
 const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.95);
@@ -168,14 +174,7 @@ function updateGhost(hex) {
   };
 
   ghostGroup = buildItemMesh(fakeItem);
-  const gMat = blocked ? MATS.ghostBad : MATS.ghostOk;
-  ghostGroup.traverse(o => {
-    if (o.isMesh) {
-      o.material = gMat;
-      o.castShadow = false;
-      o.receiveShadow = false;
-    }
-  });
+  applyGhostStyling(ghostGroup, blocked);
   helpersGroup.add(ghostGroup);
 
   if (def.id === 'trampoline' && !blocked) {
@@ -240,10 +239,12 @@ renderer.domElement.addEventListener('pointermove', (e) => {
       if (!state.hoverHex || state.hoverHex.q !== q || state.hoverHex.r !== r) {
         state.hoverHex = { q, r };
         updateGhost(state.hoverHex);
+        updateHeightBadge();
       }
     } else if (state.hoverHex) {
       state.hoverHex = null;
       clearGhost();
+      updateHeightBadge();
     }
   }
 });
@@ -354,7 +355,7 @@ function handleGridTap(clientX, clientY) {
       showToast(res.error);
     } else if (res) {
       sound.place();
-      if (state.hoverHex) updateGhost(state.hoverHex);
+      if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
     }
   }
 }
@@ -363,6 +364,18 @@ function handleGridTap(clientX, clientY) {
 const paletteEl = document.getElementById('palette-items');
 const ctxNameEl = document.getElementById('context-piece-name');
 const ctxHintEl = document.getElementById('context-hint');
+const ctxHeightEl = document.getElementById('context-height');
+
+function updateHeightBadge() {
+  if (!ctxHeightEl) return;
+  if (!state.hoverHex || !isInsideBoard(state.hoverHex.q, state.hoverHex.r)) {
+    ctxHeightEl.classList.add('hidden');
+    return;
+  }
+  const lvl = world.getTopHalf(state.hoverHex.q, state.hoverHex.r) / 2;
+  ctxHeightEl.textContent = `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`;
+  ctxHeightEl.classList.remove('hidden');
+}
 const btnRotateCtx = document.getElementById('btn-rotate-ctx');
 const btnStartBalls = document.getElementById('btn-start-balls');
 const startBallsVal = document.getElementById('start-balls-val');
@@ -394,7 +407,7 @@ function renderPalette() {
     if (p.id === state.selectedTool) card.classList.add('selected');
     if (p.danger) card.classList.add('danger');
     card.innerHTML = `
-      <span class="piece-icon">${p.icon}</span>
+      <img class="piece-icon-img" src="${p.icon}" alt="${p.name}" draggable="false" />
       <span class="piece-name">${p.name}</span>
       ${p.badge ? `<span class="piece-badge obstacle">${p.badge}</span>` : ''}
     `;
@@ -414,7 +427,7 @@ function renderPalette() {
       updateSelectRing();
       renderPalette();
       updateContextBar();
-      if (state.hoverHex) updateGhost(state.hoverHex);
+      if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
     });
     paletteEl.appendChild(card);
   }
@@ -459,7 +472,7 @@ document.getElementById('btn-toggle-toolbar').addEventListener('click', () => {
 btnRotateCtx.addEventListener('click', () => {
   state.placementRot = (state.placementRot + 1) % 6;
   sound.rotate();
-  if (state.hoverHex) updateGhost(state.hoverHex);
+  if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
 });
 
 btnStartBalls.addEventListener('click', () => {
@@ -541,7 +554,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'r' || e.key === 'R') {
     state.placementRot = (state.placementRot + 1) % 6;
     sound.rotate();
-    if (state.hoverHex) updateGhost(state.hoverHex);
+    if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
   } else if (e.code === 'Space') {
     e.preventDefault();
     if (physics.running) physics.pause();
