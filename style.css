@@ -524,3 +524,9 @@ html, body {
   border-radius: 999px;
   white-space: nowrap;
 }
+
+.platform-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

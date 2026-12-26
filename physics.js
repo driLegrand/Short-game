@@ -68,10 +68,10 @@ export class PhysicsEngine {
         item.runtime.secondFired = false;
         item.runtime.flashTimer = 0;
         item.runtime.waitingMarbles = [];
-        // Pré-charge 2 billes en acier alignées exactement devant l'aimant (espacées de 2*BALL_R = 0.27)
+        // Pré-charge 2 billes en acier alignées exactement devant l'aimant (s = 1.10 et 1.37)
         const seg = this.world.buildTileSegment(item, localToWorldDir(3, item.rot));
         if (seg) {
-          for (const sPos of [1.06, 1.33]) {
+          for (const sPos of [1.10, 1.37]) {
             const p = new THREE.Vector3();
             seg.sampleAt(sPos, p);
             const mb = this._createMarble(p, 0xe2e8f0, 'waiting');
@@ -301,37 +301,40 @@ export class PhysicsEngine {
       acc = 0;
     }
 
-    // Physique réelle du Canon magnétique (attraction en 1/d² + pendule de Newton sans téléportation !)
+    // Physique réelle du Canon magnétique :
+    // Boîtier aimant centré à s = 0.786 (s ∈ [0.606, 0.966]).
+    // Zone arrière (s < 0.62) : arrivée des billes. Zone avant (s >= 0.95) : billes propulsées librement vers l'avant !
     if (seg.meta.tileType === 'cannon') {
       const tile = this.world.items.get(seg.meta.tileId);
       if (tile) {
-        if (seg.meta.isCannonForward && m.speed >= 0) {
+        if (seg.meta.isCannonForward && m.speed >= 0 && m.s < 0.62) {
           if (!tile.runtime.fired) {
-            if (m.s > 0.14 && m.s < 0.54) {
-              const dist = Math.max(0.06, 0.60 - m.s);
+            if (m.s > 0.12 && m.s < 0.48) {
+              const dist = Math.max(0.06, 0.54 - m.s);
               acc += Math.min(58.0, 1.4 / (dist * dist + 0.04));
             }
-            if (m.s >= 0.54) {
+            if (m.s >= 0.48) {
               this._fireCannon(tile, seg, m);
               return;
             }
           } else if (!tile.runtime.secondFired) {
-            // 2e bille arrivant derrière la bille déjà collée : transfert d'impulsion type pendule de Newton !
-            if (m.s >= 0.27) {
+            // 2e bille arrivant derrière la 1re bille collée (s = 0.48) : contact à s = 0.21 -> pendule de Newton !
+            if (m.s >= 0.21) {
               this._fireCannonSecondary(tile, seg, m);
               return;
             }
-          } else if (m.s >= 0.20) {
-            // Canon déjà vidé et bouché par 2 billes collées : rebond élastique !
-            m.s = 0.20;
-            m.speed = -Math.abs(m.speed) * 0.72;
+          } else if (m.s >= 0.08) {
+            // Canon déjà vidé (2 billes collées à l'arrière) : rebond élastique
+            m.s = 0.08;
+            m.speed = -Math.abs(m.speed) * 0.70;
             sound.collide();
           }
-        } else if (!seg.meta.isCannonForward && m.speed > 0) {
-          // Entrée à contresens (par l'avant du canon) : rebond sur les billes ou l'aimant !
-          const barrierS = !tile.runtime.fired ? (seg.length - 1.33 - BALL_R * 2) : (seg.length - 1.06 - BALL_R * 2);
-          if (m.s >= Math.max(0.15, barrierS)) {
-            m.s = Math.max(0.15, barrierS);
+        } else if (!seg.meta.isCannonForward && m.speed > 0 && m.s < 0.85) {
+          // Entrée à contresens par l'avant du canon : rebond sur les billes ou l'aimant
+          const frontOccupiedS = !tile.runtime.fired ? 1.37 : (!tile.runtime.secondFired ? 1.10 : 0.96);
+          const barrierS = Math.max(0.10, seg.length - frontOccupiedS - BALL_R * 1.8);
+          if (m.s >= barrierS) {
+            m.s = barrierS;
             m.speed = -Math.abs(m.speed) * 0.75;
             sound.collide();
           }
@@ -407,22 +410,22 @@ export class PhysicsEngine {
     sound.cannon();
 
     const vIn = Math.abs(incomingMarble.speed);
-    // La bille entrante s'arrête exactement contre la face arrière de l'aimant (s = 0.54, zéro téléportation)
-    seg.sampleAt(0.54, incomingMarble.pos);
-    incomingMarble.s = 0.54;
+    // La bille entrante s'arrête exactement contre la face arrière de l'aimant (s = 0.48)
+    seg.sampleAt(0.48, incomingMarble.pos);
+    incomingMarble.s = 0.48;
     incomingMarble.state = 'locked';
     incomingMarble.speed = 0;
     incomingMarble.segment = null;
 
-    // Éjecte la bille de tête depuis sa position exacte (s = 1.33) avec conservation d'énergie + impulsion magnétique !
+    // Éjecte la bille de tête depuis sa position exacte devant l'aimant (s = 1.37) vers l'avant (+X) !
     const waiting = tile.runtime.waitingMarbles || [];
     const front = waiting.pop();
     if (front) {
-      const vMag = 8.8;
+      const vMag = 8.6;
       const vOut = Math.sqrt(vIn * vIn + vMag * vMag);
       front.state = 'track';
       front.segment = seg;
-      front.s = front.cannonS ?? 1.33;
+      front.s = front.cannonS ?? 1.37;
       seg.sampleAt(front.s, front.pos, TMP_TAN);
       front.speed = vOut;
       front.vel.copy(TMP_TAN).multiplyScalar(vOut);
@@ -437,20 +440,20 @@ export class PhysicsEngine {
     sound.collide();
 
     const vIn = Math.abs(incomingMarble.speed);
-    seg.sampleAt(0.27, incomingMarble.pos);
-    incomingMarble.s = 0.27;
+    seg.sampleAt(0.21, incomingMarble.pos);
+    incomingMarble.s = 0.21;
     incomingMarble.state = 'locked';
     incomingMarble.speed = 0;
     incomingMarble.segment = null;
 
-    // Pendule de Newton : transfère la vitesse réelle de la 2e bille à la bille restante devant l'aimant !
+    // Pendule de Newton : transfère la vitesse réelle de la 2e bille à la bille restante devant l'aimant (s = 1.10) !
     const waiting = tile.runtime.waitingMarbles || [];
     const nextBall = waiting.pop();
     if (nextBall) {
       const vOut = vIn * 0.92;
       nextBall.state = 'track';
       nextBall.segment = seg;
-      nextBall.s = nextBall.cannonS ?? 1.06;
+      nextBall.s = nextBall.cannonS ?? 1.10;
       seg.sampleAt(nextBall.s, nextBall.pos, TMP_TAN);
       nextBall.speed = vOut;
       nextBall.vel.copy(TMP_TAN).multiplyScalar(vOut);
@@ -521,8 +524,8 @@ export class PhysicsEngine {
     const a = dirAngle(wd);
 
     // Rebond proportionnel à la vitesse réelle : trop lent -> trop court, trop rapide -> dépasse largement la cible !
-    const vh = 0.85 * vIn + 1.85;
-    const vy = Math.min(8.6, 4.15 + 0.85 * vIn);
+    const vh = 0.80 * vIn + 1.85;
+    const vy = Math.min(8.6, 4.15 + 0.82 * vIn);
 
     marble.vel.set(Math.cos(a) * vh, vy, Math.sin(a) * vh);
     marble.state = 'free';
@@ -555,14 +558,17 @@ export class PhysicsEngine {
     this._spawnSparks(marble.pos, 0x22c55e, 8);
   }
 
-  // Transition physique entre deux segments : projection réelle sur la nouvelle tangente (pertes aux ruptures de pente)
+  // Transition physique entre deux segments : projection sur la nouvelle tangente,
+  // avec perte supplémentaire de choc/glissement lorsqu'une bille attaque une rampe MONTANTE abrupte.
   _enterSegmentWithProjection(m, nextSeg, outSpeed, outTan) {
     const nextTan = new THREE.Vector3();
     nextSeg.sampleAt(0.001, TMP_POS, nextTan);
     const dot = Math.max(0, outTan.dot(nextTan));
+    const isUphillImpact = (nextTan.y > 0.05 && nextTan.y > outTan.y + 0.01);
+    const factor = isUphillImpact ? Math.pow(dot, 4.2) : dot;
     m.segment = nextSeg;
     m.s = 0.001;
-    m.speed = outSpeed * dot;
+    m.speed = outSpeed * factor;
     m.flippedThisSeg = false;
   }
 
@@ -999,6 +1005,27 @@ export class PhysicsEngine {
 
       if (horizDist < HEX_APOTHEM * 0.90 && m.vel.y <= 0.6 && m.pos.y <= ty + 0.22 && m.pos.y >= ty - 0.20) {
         if (this._catchMarbleOnTile(m, tile, horizDist)) return;
+      }
+    }
+
+    // Collision avec les plateaux transparents en hauteur (passe librement par le trou central r < 0.35 !)
+    const platforms = this.world.getPlatformsInColumn(q, r);
+    for (let i = platforms.length - 1; i >= 0; i--) {
+      const plat = platforms[i];
+      const deckTopY = (plat.baseHalf + plat.heightHalf) * 0.24 + BOARD_TOP_Y;
+      if (horizDist >= 0.35 && horizDist < HEX_APOTHEM * 0.96 &&
+          m.vel.y <= 0.1 && m.pos.y <= deckTopY + BALL_R && m.pos.y >= deckTopY - 0.12) {
+        m.pos.y = deckTopY + BALL_R;
+        if (m.vel.y < -0.9) {
+          m.vel.y = -m.vel.y * 0.42;
+          sound.bounce();
+        } else {
+          m.vel.y = 0;
+        }
+        const damp = Math.max(0, 1 - 1.6 * dt);
+        m.vel.x *= damp;
+        m.vel.z *= damp;
+        break;
       }
     }
 

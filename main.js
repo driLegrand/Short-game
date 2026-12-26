@@ -18,6 +18,7 @@ const state = {
   selectedTool: 'curve_60',
   placementRot: 0,
   startBallCount: 1,
+  platformManualHalf: null,
   connectorStartTileId: null,
   hoverHex: null,
   followMode: false,
@@ -116,7 +117,7 @@ function rebuildSceneMeshes() {
   connectorMeshes.clear();
 
   for (const item of world.items.values()) {
-    const mesh = buildItemMesh(item);
+    const mesh = buildItemMesh(item, world);
     itemsGroup.add(mesh);
     itemMeshes.set(item.id, mesh);
   }
@@ -153,12 +154,41 @@ function updateGhost(hex) {
   clearGhost();
   if (!hex || !isInsideBoard(hex.q, hex.r)) return;
   const def = PIECE_BY_ID[state.selectedTool];
-  if (!def || (def.kind !== 'tile' && def.kind !== 'block')) return;
+  if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return;
 
-  const col = world.getColumn(hex.q, hex.r);
-  const topItem = col.length ? col[col.length - 1] : null;
-  const blocked = (def.kind === 'tile' && topItem && topItem.kind === 'tile');
+  if (def.kind === 'platform') {
+    const targetHalf = world.resolvePlatformBaseHalf(def.id, hex.q, hex.r, state.platformManualHalf);
+    const cells = world.getPlatformFootprint(def.id, hex.q, hex.r);
+    const blocked = (targetHalf + def.heightHalf > 20) ||
+      cells.some(c => world.hasOverlap(c.q, c.r, targetHalf, def.heightHalf));
+
+    ghostGroup = new THREE.Group();
+    cells.forEach((c, idx) => {
+      const fakePlat = {
+        id: -1,
+        type: def.id,
+        kind: 'platform',
+        q: c.q,
+        r: c.r,
+        baseHalf: targetHalf,
+        heightHalf: def.heightHalf,
+        rot: 0,
+        isPillar: false,
+        isPlatformCenter: idx === 0,
+        meta: {}
+      };
+      const cellMesh = buildItemMesh(fakePlat, world);
+      applyGhostStyling(cellMesh, blocked);
+      ghostGroup.add(cellMesh);
+    });
+    helpersGroup.add(ghostGroup);
+    return;
+  }
+
   const baseHalf = world.getTopHalf(hex.q, hex.r);
+  const support = world.getSupportItemAt(hex.q, hex.r, baseHalf);
+  const blocked = (def.kind === 'tile' && support && support.kind === 'tile') ||
+                  (baseHalf + def.heightHalf > 20);
 
   const fakeItem = {
     id: -1,
@@ -173,7 +203,7 @@ function updateGhost(hex) {
     meta: {}
   };
 
-  ghostGroup = buildItemMesh(fakeItem);
+  ghostGroup = buildItemMesh(fakeItem, world);
   applyGhostStyling(ghostGroup, blocked);
   helpersGroup.add(ghostGroup);
 
@@ -346,10 +376,17 @@ function handleGridTap(clientX, clientY) {
     return;
   }
 
-  // Pose de bloc ou tuile
+  // Pose de bloc, plateau transparent ou tuile
   if (ud.q !== undefined && ud.r !== undefined) {
+    // Si l'utilisateur clique directement sur la case du plateau de base (ou une pièce basse) SOUS un plateau transparent flottant
+    const clickedLower = (def.kind !== 'platform') && (
+      ud.pickType === 'hex' && world.getPlatformsInColumn(ud.q, ud.r).length > 0 &&
+      world.getLowerFloorTopHalf(ud.q, ud.r) < world.getTopHalf(ud.q, ud.r)
+    );
     const res = world.addItem(def.id, ud.q, ud.r, state.placementRot, {
-      ballCount: state.startBallCount
+      ballCount: state.startBallCount,
+      manualHalf: def.kind === 'platform' ? state.platformManualHalf : undefined,
+      preferLowerFloor: clickedLower
     });
     if (res && res.error) {
       showToast(res.error);
@@ -380,6 +417,20 @@ const btnRotateCtx = document.getElementById('btn-rotate-ctx');
 const btnStartBalls = document.getElementById('btn-start-balls');
 const startBallsVal = document.getElementById('start-balls-val');
 const btnCancelCtx = document.getElementById('btn-cancel-ctx');
+const platformHeightCtrl = document.getElementById('platform-height-ctrl');
+const btnPlatDown = document.getElementById('btn-plat-down');
+const btnPlatMode = document.getElementById('btn-plat-mode');
+const btnPlatUp = document.getElementById('btn-plat-up');
+const platHeightVal = document.getElementById('plat-height-val');
+
+function syncPlatformHeightLabel() {
+  if (state.platformManualHalf === null) {
+    platHeightVal.textContent = 'Auto';
+  } else {
+    const lvl = state.platformManualHalf / 2;
+    platHeightVal.textContent = `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`;
+  }
+}
 const btnPlay = document.getElementById('btn-play');
 const btnPause = document.getElementById('btn-pause');
 const btnReset = document.getElementById('btn-reset');
@@ -446,6 +497,8 @@ function updateContextBar() {
   const showRot = def.kind === 'tile';
   btnRotateCtx.classList.toggle('hidden', !showRot);
   btnStartBalls.classList.toggle('hidden', def.id !== 'start');
+  platformHeightCtrl.classList.toggle('hidden', def.kind !== 'platform');
+  syncPlatformHeightLabel();
   btnCancelCtx.classList.toggle('hidden', !state.connectorStartTileId);
 }
 
@@ -485,6 +538,27 @@ btnCancelCtx.addEventListener('click', () => {
   state.connectorStartTileId = null;
   updateSelectRing();
   updateContextBar();
+});
+
+btnPlatDown.addEventListener('click', () => {
+  state.platformManualHalf = state.platformManualHalf === null ? 3 : Math.max(2, state.platformManualHalf - 1);
+  syncPlatformHeightLabel();
+  sound.rotate();
+  if (state.hoverHex) updateGhost(state.hoverHex);
+});
+
+btnPlatUp.addEventListener('click', () => {
+  state.platformManualHalf = state.platformManualHalf === null ? 5 : Math.min(18, state.platformManualHalf + 1);
+  syncPlatformHeightLabel();
+  sound.rotate();
+  if (state.hoverHex) updateGhost(state.hoverHex);
+});
+
+btnPlatMode.addEventListener('click', () => {
+  state.platformManualHalf = state.platformManualHalf === null ? 4 : null;
+  syncPlatformHeightLabel();
+  sound.rotate();
+  if (state.hoverHex) updateGhost(state.hoverHex);
 });
 
 // Contrôles de simulation

@@ -80,6 +80,28 @@ export const MATS = {
     color: 0xe2e8f0, roughness: 0.25, metalness: 0.12,
     transparent: true, opacity: 0.68
   }),
+  platformGlass: new THREE.MeshPhysicalMaterial({
+    color: 0xdff4ff,
+    roughness: 0.14,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false
+  }),
+  platformEdge: new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.25,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.78
+  }),
+  platformLeg: new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.22,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.62
+  }),
   pillarSeam: new THREE.MeshStandardMaterial({
     color: 0x64748b, roughness: 0.4, metalness: 0.25
   }),
@@ -209,6 +231,9 @@ function createHexRingGeometry(outerR, innerR, height) {
 }
 
 const RING_TILE_HOLE_GEO = createHexRingGeometry(HEX_R * 0.95, 0.34, TILE_DECK_Y);
+const PLATFORM_DECK_THICK = 0.075;
+const RING_PLATFORM_GEO = createHexRingGeometry(HEX_R * 0.97, 0.36, PLATFORM_DECK_THICK);
+const RING_PLATFORM_RIM_GEO = createHexRingGeometry(HEX_R * 0.99, HEX_R * 0.91, 0.038);
 
 // Construit le plateau hexagonal de base avec texture GraviTrax sur chaque alvéole
 export function buildBoardMesh() {
@@ -328,7 +353,7 @@ function quadPts(p0, p1, p2, n = 12) {
 }
 
 // Construit le mesh 3D complet d'un item (bloc de hauteur ou tuile)
-export function buildItemMesh(item) {
+export function buildItemMesh(item, world = null) {
   const group = new THREE.Group();
   const { x, z } = hexToWorld(item.q, item.r);
   const yBase = halfToY(item.baseHalf);
@@ -394,6 +419,72 @@ export function buildItemMesh(item) {
         group.add(innerHole);
       }
     }
+    tagPickable(group, item);
+    return group;
+  }
+
+  // =========================================================================
+  // 1b. PLATEAUX TRANSPARENTS EN HAUTEUR (dalle 1 hex ou plateau 7 hex)
+  // =========================================================================
+  if (item.kind === 'platform') {
+    const deckTopY = h;
+    const deckBaseY = deckTopY - PLATFORM_DECK_THICK;
+
+    // Dalle translucide en polycarbonate avec trou central (permet aux Chutes libres / Vortex de traverser !)
+    const plate = new THREE.Mesh(RING_PLATFORM_GEO, MATS.platformGlass);
+    plate.position.y = deckBaseY;
+    plate.receiveShadow = true;
+    plate.userData.isTrackVisual = true;
+    group.add(plate);
+
+    // Bordure biseautée bleu-glace pour une excellente lisibilité de la hauteur et des contours
+    const rim = new THREE.Mesh(RING_PLATFORM_RIM_GEO, MATS.platformEdge);
+    rim.position.y = deckTopY - 0.038;
+    rim.userData.isTrackVisual = true;
+    group.add(rim);
+
+    // Anneau moulé autour de l'ouverture centrale
+    const innerLip = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.022, 8, 24), MATS.platformEdge);
+    innerLip.rotation.x = Math.PI / 2;
+    innerLip.position.y = deckTopY - 0.012;
+    group.add(innerLip);
+
+    // Pieds transparents discrets aux angles (ne gênent jamais les billes en dessous)
+    const hasSupportDirectlyUnder = world ? !!world.getSupportItemAt(item.q, item.r, item.baseHalf) : false;
+    const shouldDrawLegs = (item.type === 'platform_small' && !hasSupportDirectlyUnder) ||
+                           (item.type === 'platform_large' && !item.isPlatformCenter && !hasSupportDirectlyUnder);
+
+    if (shouldDrawLegs && item.baseHalf > 0) {
+      // Calcule la hauteur de descente jusqu'au plateau de base (ou jusqu'au sommet d'un bloc dessous)
+      let floorY = BOARD_TOP_Y;
+      if (world) {
+        const below = world.getColumn(item.q, item.r).filter(it => it.baseHalf + it.heightHalf <= item.baseHalf);
+        if (below.length > 0) {
+          const highestBelow = below[below.length - 1];
+          // Si c'est une tuile en dessous, les colonnettes d'angle descendent autour jusqu'au sol (sans toucher la piste)
+          if (highestBelow.kind !== 'tile') {
+            floorY = halfToY(highestBelow.baseHalf + highestBelow.heightHalf);
+          }
+        }
+      }
+      const legH = Math.max(0.05, (yBase + deckBaseY) - floorY);
+      const legGeo = new THREE.CylinderGeometry(0.038, 0.044, legH, 8);
+      const footGeo = new THREE.CylinderGeometry(0.075, 0.085, 0.04, 8);
+
+      // Pour le plateau 7 hex : 2 pieds fins sur les coins extérieurs opposés au centre ; pour 1 hex : 3 pieds alternés
+      const cornerIndices = item.type === 'platform_small' ? [0, 2, 4] : [0, 3];
+      for (const ci of cornerIndices) {
+        const th = ci * (Math.PI / 3);
+        const lx = Math.sin(th) * HEX_R * 0.87;
+        const lz = Math.cos(th) * HEX_R * 0.87;
+        const leg = new THREE.Mesh(legGeo, MATS.platformLeg);
+        leg.position.set(lx, deckBaseY - legH * 0.5, lz);
+        const foot = new THREE.Mesh(footGeo, MATS.platformEdge);
+        foot.position.set(lx, deckBaseY - legH + 0.02, lz);
+        group.add(leg, foot);
+      }
+    }
+
     tagPickable(group, item);
     return group;
   }
@@ -898,8 +989,8 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const y0 = trackY(baseHalf) + 0.06;
   const wd = localToWorldDir(0, rot);
   const a = dirAngle(wd);
-  const vh = 3.85;
-  const vy = 6.15;
+  const vh = 3.92;
+  const vy = 6.27;
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const t = (i / 24) * (2 * vy / GRAVITY) * 1.05;

@@ -12,9 +12,9 @@ export const TRACK_OFFSET_Y = TILE_DECK_Y + BALL_R; // Centre de la bille posé 
 
 export const GRAVITY = 14.5;          // Accélération gravitationnelle
 export const ROLL_INERTIA = 5 / 7;    // Facteur d'inertie d'une sphère pleine roulant sans glisser
-export const ROLL_FRICTION = 0.54;    // Frottement de roulement réaliste dans une gouttière plastique (mu_r ~ 0.037)
-export const CURVE_WALL_FRICTION = 0.048; // Frottement latéral contre la paroi en virage (proportionnel à v²·κ)
-export const AIR_DRAG = 0.022;        // Résistance aérodynamique et micro-vibrations
+export const ROLL_FRICTION = 0.24;    // Frottement de roulement naturel bille acier sur rail lisse (mu_r ~ 0.016)
+export const CURVE_WALL_FRICTION = 0.040; // Frottement latéral contre la paroi en virage (proportionnel à v²·κ)
+export const AIR_DRAG = 0.016;        // Résistance aérodynamique légère
 export const START_LAUNCH_SPEED = 1.25;   // Impulsion douce réaliste du bloc de départ
 
 export const MARBLE_COLORS = [
@@ -121,6 +121,16 @@ export const PIECE_CATALOG = [
     id: 'block_half', name: 'Demi-bloc', cat: 'structure', icon: 'icon_block_half.svg', kind: 'block',
     heightHalf: 1, ports: [],
     hint: 'Ajoute +0,5 niveau pour affiner les pentes.'
+  },
+  {
+    id: 'platform_small', name: 'Dalle transp.', cat: 'structure', icon: 'icon_platform_small.svg', kind: 'platform',
+    heightHalf: 1, ports: [],
+    hint: 'Dalle transparente en hauteur (1 hex) permettant de construire au-dessus d\'un circuit.'
+  },
+  {
+    id: 'platform_large', name: 'Plateau 7 hex', cat: 'structure', icon: 'icon_platform_large.svg', kind: 'platform',
+    heightHalf: 1, ports: [], isMultiHex: true,
+    hint: 'Plateau transparent GraviTrax (7 hex) pour créer un étage complet au-dessus du circuit.'
   },
   {
     id: 'rail', name: 'Rail auto', cat: 'structure', icon: 'icon_rail.svg', kind: 'connector',

@@ -163,8 +163,57 @@ export class World {
     return this.getColumn(q, r).filter(it => it.kind === 'tile');
   }
 
+  // Vérifie si un bloc posé à baseHalf repose sur une tuile de la même pile contiguë
+  // (s'arrête s'il y a un espace vide ou un plateau transparent entre les deux)
   hasTileBelow(q, r, baseHalf) {
-    return this.getColumn(q, r).some(it => it.kind === 'tile' && it.baseHalf < baseHalf);
+    const col = this.getColumn(q, r);
+    let cursor = baseHalf;
+    for (let i = col.length - 1; i >= 0; i--) {
+      const it = col[i];
+      const top = it.baseHalf + it.heightHalf;
+      if (top > cursor) continue;
+      if (top < cursor) break; // Espace libre : nouvelle pile au-dessus
+      if (it.kind === 'platform') return false; // Repose sur un plateau transparent
+      if (it.kind === 'tile') return true;
+      cursor = it.baseHalf;
+    }
+    return false;
+  }
+
+  hasOverlap(q, r, baseHalf, heightHalf) {
+    const endHalf = baseHalf + heightHalf;
+    for (const it of this.getColumn(q, r)) {
+      const itEnd = it.baseHalf + it.heightHalf;
+      if (baseHalf < itEnd && endHalf > it.baseHalf) return true;
+    }
+    return false;
+  }
+
+  // Trouve l'item directement sous baseHalf (top === baseHalf)
+  getSupportItemAt(q, r, baseHalf) {
+    for (const it of this.getColumn(q, r)) {
+      if (it.baseHalf + it.heightHalf === baseHalf) return it;
+    }
+    return null;
+  }
+
+  // Hauteur libre la plus basse sur un hexagone (utile pour construire SOUS un plateau transparent flottant)
+  getLowerFloorTopHalf(q, r) {
+    const col = this.getColumn(q, r);
+    let top = 0;
+    for (const it of col) {
+      if (it.baseHalf === top) {
+        if (it.kind === 'platform') break;
+        top = it.baseHalf + it.heightHalf;
+      } else {
+        break;
+      }
+    }
+    return top;
+  }
+
+  getPlatformsInColumn(q, r) {
+    return this.getColumn(q, r).filter(it => it.kind === 'platform');
   }
 
   getPortBaseHalf(tile, worldDir) {
@@ -181,26 +230,94 @@ export class World {
     return def.ports.includes(localDir);
   }
 
+  // Retourne les hexagones valides d'un plateau transparent (1 hex ou 7 hex)
+  getPlatformFootprint(type, q, r) {
+    const cells = [{ q, r }];
+    if (type === 'platform_large') {
+      for (const d of HEX_DIRS) {
+        const nq = q + d.q;
+        const nr = r + d.r;
+        if (isInsideBoard(nq, nr)) cells.push({ q: nq, r: nr });
+      }
+    }
+    return cells;
+  }
+
+  // Calcule la hauteur cible d'un plateau transparent (Auto ou hauteur manuelle)
+  resolvePlatformBaseHalf(type, q, r, manualHalf = null) {
+    if (manualHalf !== null && manualHalf !== undefined) {
+      return Math.max(2, Math.min(18, manualHalf));
+    }
+    const top = this.getTopHalf(q, r);
+    // En mode Auto : s'accroche au sommet de la colonne si >= 1 bloc (2 demi-niveaux), sinon flotte à Niv. 2 (4 demi-niveaux)
+    return top >= 2 ? top : 4;
+  }
+
   addItem(type, q, r, rot = 0, meta = {}) {
     if (!isInsideBoard(q, r)) return null;
     const def = PIECE_BY_ID[type];
-    if (!def || (def.kind !== 'tile' && def.kind !== 'block')) return null;
+    if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return null;
 
-    const col = this.getColumn(q, r);
-    const topItem = col.length ? col[col.length - 1] : null;
-
-    // Empêche de poser une tuile directement sur une tuile sans bloc entretoise entre les deux
-    if (def.kind === 'tile' && topItem && topItem.kind === 'tile') {
-      return { error: 'Ajoutez d\'abord un Grand bloc sur cette tuile pour créer un étage.' };
+    // Cas spécial : Plateau transparent multi-hexagones (7 hex)
+    if (type === 'platform_large' && !meta._singleCell) {
+      const targetHalf = meta.forcedBaseHalf ?? this.resolvePlatformBaseHalf(type, q, r, meta.manualHalf);
+      if (targetHalf + def.heightHalf > 20) {
+        return { error: 'Hauteur maximale atteinte pour ce plateau.' };
+      }
+      const cells = this.getPlatformFootprint(type, q, r);
+      for (const c of cells) {
+        if (this.hasOverlap(c.q, c.r, targetHalf, def.heightHalf)) {
+          return { error: 'Une pièce occupe déjà cet étage sur l\'un des 7 hexagones.' };
+        }
+      }
+      const groupId = this.nextId++;
+      const created = [];
+      for (let i = 0; i < cells.length; i++) {
+        const c = cells[i];
+        const cellItem = this._insertItemRaw({
+          type,
+          kind: 'platform',
+          q: c.q,
+          r: c.r,
+          baseHalf: targetHalf,
+          heightHalf: def.heightHalf,
+          rot: 0,
+          isPillar: false,
+          platformGroupId: groupId,
+          isPlatformCenter: i === 0,
+          meta: { ...meta }
+        });
+        created.push(cellItem);
+      }
+      if (this.onChange) this.onChange();
+      return created[0];
     }
 
-    const baseHalf = this.getTopHalf(q, r);
+    // Calcul de baseHalf selon l'endroit cliqué (dessus de colonne, sous un plateau flottant, ou hauteur forcée)
+    let baseHalf;
+    if (meta.forcedBaseHalf !== undefined) {
+      baseHalf = meta.forcedBaseHalf;
+    } else if (def.kind === 'platform') {
+      baseHalf = this.resolvePlatformBaseHalf(type, q, r, meta.manualHalf);
+    } else if (meta.preferLowerFloor) {
+      baseHalf = this.getLowerFloorTopHalf(q, r);
+    } else {
+      baseHalf = this.getTopHalf(q, r);
+    }
+
     if (baseHalf + def.heightHalf > 20) {
       return { error: 'Hauteur maximale atteinte sur cet hexagone.' };
     }
+    if (this.hasOverlap(q, r, baseHalf, def.heightHalf)) {
+      return { error: 'Un plateau ou une pièce bloque cet emplacement à cette hauteur.' };
+    }
 
-    const item = {
-      id: this.nextId++,
+    const support = this.getSupportItemAt(q, r, baseHalf);
+    if (def.kind === 'tile' && support && support.kind === 'tile') {
+      return { error: 'Ajoutez d\'abord un Grand bloc ou un Plateau transparent pour créer un étage.' };
+    }
+
+    const item = this._insertItemRaw({
       type,
       kind: def.kind,
       q,
@@ -212,17 +329,25 @@ export class World {
       meta: {
         ballCount: type === 'start' ? (meta.ballCount ?? 1) : undefined,
         ...meta
-      },
-      // État dynamique de simulation (réinitialisé à chaque Reset)
-      runtime: {}
-    };
-
-    const key = hexKey(q, r);
-    if (!this.columns.has(key)) this.columns.set(key, []);
-    this.columns.get(key).push(item);
-    this.items.set(item.id, item);
+      }
+    });
 
     if (this.onChange) this.onChange();
+    return item;
+  }
+
+  _insertItemRaw(spec) {
+    const item = {
+      id: this.nextId++,
+      runtime: {},
+      ...spec
+    };
+    const key = hexKey(item.q, item.r);
+    if (!this.columns.has(key)) this.columns.set(key, []);
+    const col = this.columns.get(key);
+    col.push(item);
+    col.sort((a, b) => a.baseHalf - b.baseHalf);
+    this.items.set(item.id, item);
     return item;
   }
 
@@ -245,21 +370,35 @@ export class World {
   removeItem(id) {
     const item = this.items.get(id);
     if (!item) return false;
-    const key = hexKey(item.q, item.r);
-    const col = this.columns.get(key);
-    if (!col) return false;
 
-    // Retire l'item et tout ce qui reposait dessus
-    const idx = col.findIndex(it => it.id === id);
-    if (idx === -1) return false;
-    const removed = col.splice(idx);
-    const removedIds = new Set(removed.map(it => it.id));
-    for (const rId of removedIds) {
-      this.items.delete(rId);
+    // Si c'est un plateau transparent 7 hex, on retire toutes ses dalles liées
+    const seedItems = item.platformGroupId
+      ? Array.from(this.items.values()).filter(it => it.platformGroupId === item.platformGroupId)
+      : [item];
+
+    const removedIds = new Set();
+    for (const seed of seedItems) {
+      const key = hexKey(seed.q, seed.r);
+      const col = this.columns.get(key);
+      if (!col) continue;
+      const idx = col.findIndex(it => it.id === seed.id);
+      if (idx === -1) continue;
+
+      // Ne retire que la pile contiguë posée directement dessus (laisse intact un plateau flottant au-dessus !)
+      let topCursor = col[idx].baseHalf + col[idx].heightHalf;
+      let endIdx = idx + 1;
+      while (endIdx < col.length && col[endIdx].baseHalf === topCursor) {
+        topCursor = col[endIdx].baseHalf + col[endIdx].heightHalf;
+        endIdx++;
+      }
+      const removed = col.splice(idx, endIdx - idx);
+      for (const r of removed) {
+        removedIds.add(r.id);
+        this.items.delete(r.id);
+      }
+      if (col.length === 0) this.columns.delete(key);
     }
-    if (col.length === 0) this.columns.delete(key);
 
-    // Retire les connecteurs attachés
     for (const [cid, conn] of Array.from(this.connectors.entries())) {
       if (removedIds.has(conn.fromTileId) || removedIds.has(conn.toTileId)) {
         this.connectors.delete(cid);

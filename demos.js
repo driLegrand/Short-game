@@ -34,12 +34,10 @@ function buildStarterDemo(world) {
   const cannon = world.addItem('cannon', -1, 2, 1);
   world.addConnector('rail', c1.id, cannon.id);
 
-  // Rampe MONTANTE grâce à l'impulsion du canon ! Vers un Vortex à (-1, 4) posé AU-DESSUS d'un Splash !
+  // Rampe MONTANTE grâce à l'impulsion du canon ! Vers un Vortex posé sur un PLATEAU TRANSPARENT (7 hex) au-dessus du Splash !
   const splash = world.addItem('splash', -1, 4, 0); // Sorties vers 0, 2, 4
-  // Piliers ajourés au-dessus du Splash pour créer un 2e étage !
-  world.addItem('block_full', -1, 4);
-  world.addItem('block_half', -1, 4);
-  const vortex = world.addItem('vortex', -1, 4, 0);
+  world.addItem('platform_large', -1, 4, 0, { forcedBaseHalf: 3 }); // Plateau transparent 7 hex à Niv. 1.5 !
+  const vortex = world.addItem('vortex', -1, 4, 0); // Repose sur le plateau transparent à Niv. 2 (baseHalf=4)
   world.addConnector('rail', cannon.id, vortex.id);
 
   // Branche 1 du Splash (dir 0 -> (+1, 4)) -> Aiguillage (rot=0 : entrée 3, sorties 1 et 5)
@@ -56,8 +54,8 @@ function buildStarterDemo(world) {
   const finC = world.addItem('finish', -3, 6, 0);
   world.addConnector('rail', splash.id, finC.id);
 
-  // Branche 3 du Splash (dir 4 -> (-1, 3) ? Non, faisons (-1, 2) est pris, donc (-1, 3) libre !) -> Virage vers Arrivée
-  const curveBack = world.addItem('curve_60', -1, 3, 4); // rot 4 : local 3->1, local 1->5. Wait: entrée dir 1 -> local (1-4+6)%6 = 3, sortie local 1 -> world (1+4)%6 = 5!
+  // Branche 3 du Splash (passe SOUS le plateau transparent en (-1, 3) !) -> Virage vers Arrivée
+  const curveBack = world.addItem('curve_60', -1, 3, 4, { forcedBaseHalf: 0 }); // rot 4 : local 3->1, local 1->5. Wait: entrée dir 1 -> local (1-4+6)%6 = 3, sortie local 1 -> world (1+4)%6 = 5!
   world.addConnector('rail', splash.id, curveBack.id);
 
   const finD = world.addItem('finish', 1, 1, 0);
