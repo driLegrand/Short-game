@@ -4,7 +4,7 @@ import {
   BALL_R, COLORS, PIECE_BY_ID, GRAVITY
 } from './config.js';
 import {
-  allBoardHexes, hexToWorld, halfToY, trackY, dirAngle, getPortWorldPos, localToWorldDir
+  allBoardHexes, hexToWorld, halfToY, trackY, dirAngle, getPortWorldPos, localToWorldDir, sampleSpiralLocalPoints
 } from './hex.js';
 
 // --- Chargeur et cache des textures PNG () ---
@@ -640,34 +640,37 @@ export function buildItemMesh(item) {
     case 'spiral': {
       const hTotal = item.heightHalf * HALF_LEVEL_H;
       addTexturedTileBase();
-      // Colonne centrale verte
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, hTotal, 16), MATS.accentGreen);
+      // Colonne centrale fine et élégante (laisse tout l'espace à la rampe tangente)
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.23, hTotal, 18), MATS.accentGreen);
       core.position.y = hTotal * 0.5;
       core.castShadow = true;
       core.userData.isTrackVisual = true;
       group.add(core);
-      // Couronne haute
-      const topCap = new THREE.Mesh(createHexRingGeometry(HEX_R * 0.94, 0.52, 0.08), MATS.clearGlass);
-      topCap.position.y = hTotal - 0.12;
-      group.add(topCap);
 
-      // Piste hélicoïdale 3D alignée sur la hauteur exacte des billes
+      // Chapeau de colonne + 6 colonnettes transparentes aux angles (sans obstruer la rampe tangente)
+      const capKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.21, 0.07, 18), MATS.tileWhite);
+      capKnob.position.y = hTotal + 0.02;
+      group.add(capKnob);
+      const strutGeo = new THREE.CylinderGeometry(0.042, 0.042, hTotal - TILE_DECK_Y, 8);
+      for (let i = 0; i < 6; i++) {
+        const th = i * (Math.PI / 3);
+        const strut = new THREE.Mesh(strutGeo, MATS.pillarClear);
+        strut.position.set(Math.sin(th) * HEX_R * 0.85, TILE_DECK_Y + (hTotal - TILE_DECK_Y) * 0.5, Math.cos(th) * HEX_R * 0.85);
+        group.add(strut);
+      }
+
+      // Piste hélicoïdale 3D : exactement la MÊME courbe tangente que la physique !
       const yTop = HALF_LEVEL_H * 4 + deckY;
       const yBot = deckY;
-      const pts = [new THREE.Vector3(-HEX_APOTHEM * 0.94, yTop, 0)];
-      const rH = 0.56;
-      for (let i = 0; i <= 52; i++) {
-        const t = i / 52;
-        const a = Math.PI + t * Math.PI * 3;
-        pts.push(new THREE.Vector3(Math.cos(a) * rH, yTop + (yBot - yTop) * t, Math.sin(a) * rH));
-      }
-      pts.push(new THREE.Vector3(HEX_APOTHEM * 0.94, yBot, 0));
-      addTrackCurbs3D(group, pts, MATS.accentGreen, 0.24);
-      // Ruban métallique sous la piste hélicoïdale
+      const pts = sampleSpiralLocalPoints(yTop, yBot, 0.52);
+      addTrackCurbs3D(group, pts, MATS.accentGreen, 0.25);
+
+      // Ruban de roulement métallique sous la piste hélicoïdale
       const ribbon = new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.055, 6, false),
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 110, 0.056, 6, false),
         MATS.railSilver
       );
+      ribbon.castShadow = true;
       ribbon.userData.isTrackVisual = true;
       group.add(ribbon);
       break;
@@ -895,8 +898,8 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const y0 = trackY(baseHalf) + 0.06;
   const wd = localToWorldDir(0, rot);
   const a = dirAngle(wd);
-  const vh = 3.92;
-  const vy = 6.18;
+  const vh = 3.85;
+  const vy = 6.15;
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const t = (i / 24) * (2 * vy / GRAVITY) * 1.05;

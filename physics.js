@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BALL_R, BOARD_TOP_Y, GRAVITY, ROLL_INERTIA, ROLL_FRICTION, AIR_DRAG,
+  BALL_R, BOARD_TOP_Y, GRAVITY, ROLL_INERTIA, ROLL_FRICTION, CURVE_WALL_FRICTION, AIR_DRAG, START_LAUNCH_SPEED,
   MARBLE_COLORS, HEX_APOTHEM, PIECE_BY_ID
 } from './config.js';
 import {
@@ -253,7 +253,7 @@ export class PhysicsEngine {
         const mb = this._createMarble(p, ev.color, 'track');
         mb.segment = seg;
         mb.s = 0;
-        mb.speed = 2.1;
+        mb.speed = START_LAUNCH_SPEED;
         sound.place();
         this._emitStats();
       }
@@ -285,12 +285,18 @@ export class PhysicsEngine {
 
     seg.sampleAt(m.s, TMP_POS, TMP_TAN);
 
-    // Accélération physique réelle sur la pente + frottement de roulement
+    // Accélération physique réelle sur la pente + frottement de roulement + frottement latéral en virage
+    const kappaLocal = (m.s > 0.08 && m.s < seg.length - 0.08) ? seg.curvatureAt(m.s) : 0;
+    const aLatLocal = m.speed * m.speed * kappaLocal;
     let acc = -GRAVITY * TMP_TAN.y * ROLL_INERTIA;
     const horizFactor = Math.sqrt(Math.max(0, 1 - TMP_TAN.y * TMP_TAN.y));
-    if (Math.abs(m.speed) > 0.005) {
-      acc -= Math.sign(m.speed) * (ROLL_FRICTION * horizFactor + AIR_DRAG * m.speed * m.speed);
-    } else if (Math.abs(acc) < ROLL_FRICTION * 0.6) {
+    if (Math.abs(m.speed) > 0.015) {
+      acc -= Math.sign(m.speed) * (
+        ROLL_FRICTION * horizFactor +
+        CURVE_WALL_FRICTION * aLatLocal +
+        AIR_DRAG * m.speed * m.speed
+      );
+    } else if (Math.abs(acc) <= ROLL_FRICTION * horizFactor) {
       m.speed = 0;
       acc = 0;
     }
@@ -359,9 +365,7 @@ export class PhysicsEngine {
 
     // Déraillement réaliste par force centrifuge (Virage 120°, Spirale, etc.)
     if (m.s > 0.14 && m.s < seg.length - 0.14) {
-      const kappa = seg.curvatureAt(m.s);
-      const aLat = m.speed * m.speed * kappa;
-      if (aLat > seg.maxLateralAcc) {
+      if (aLatLocal > seg.maxLateralAcc) {
         seg.sampleAt(m.s, m.pos, TMP_TAN);
         m.vel.copy(TMP_TAN).multiplyScalar(m.speed);
         m.vel.y += 1.1;
@@ -414,7 +418,7 @@ export class PhysicsEngine {
     const waiting = tile.runtime.waitingMarbles || [];
     const front = waiting.pop();
     if (front) {
-      const vMag = 8.4;
+      const vMag = 8.8;
       const vOut = Math.sqrt(vIn * vIn + vMag * vMag);
       front.state = 'track';
       front.segment = seg;
@@ -517,8 +521,8 @@ export class PhysicsEngine {
     const a = dirAngle(wd);
 
     // Rebond proportionnel à la vitesse réelle : trop lent -> trop court, trop rapide -> dépasse largement la cible !
-    const vh = 0.72 * vIn + 0.90;
-    const vy = Math.min(8.6, 2.9 + 0.78 * vIn);
+    const vh = 0.85 * vIn + 1.85;
+    const vy = Math.min(8.6, 4.15 + 0.85 * vIn);
 
     marble.vel.set(Math.cos(a) * vh, vy, Math.sin(a) * vh);
     marble.state = 'free';
@@ -549,6 +553,17 @@ export class PhysicsEngine {
     marble.ignoreTileId = tile.id;
     marble.ignoreTimer = 0.24;
     this._spawnSparks(marble.pos, 0x22c55e, 8);
+  }
+
+  // Transition physique entre deux segments : projection réelle sur la nouvelle tangente (pertes aux ruptures de pente)
+  _enterSegmentWithProjection(m, nextSeg, outSpeed, outTan) {
+    const nextTan = new THREE.Vector3();
+    nextSeg.sampleAt(0.001, TMP_POS, nextTan);
+    const dot = Math.max(0, outTan.dot(nextTan));
+    m.segment = nextSeg;
+    m.s = 0.001;
+    m.speed = outSpeed * dot;
+    m.flippedThisSeg = false;
   }
 
   _handleSegmentExitForward(m, seg) {
@@ -669,9 +684,7 @@ export class PhysicsEngine {
       if (nextTile) {
         const nextSeg = this.world.buildTileSegment(nextTile, seg.meta.exitPort);
         if (nextSeg) {
-          m.segment = nextSeg;
-          m.s = 0.001;
-          m.flippedThisSeg = false;
+          this._enterSegmentWithProjection(m, nextSeg, m.speed, TMP_TAN);
           return;
         }
       }
@@ -700,10 +713,7 @@ export class PhysicsEngine {
       if (prevTile) {
         const nextSeg = this.world.buildTileSegment(prevTile, seg.meta.entryPort);
         if (nextSeg) {
-          m.segment = nextSeg;
-          m.s = 0.001;
-          m.speed = backSpeed;
-          m.flippedThisSeg = false;
+          this._enterSegmentWithProjection(m, nextSeg, backSpeed, TMP_TAN.clone().negate());
           return;
         }
       }
@@ -752,10 +762,7 @@ export class PhysicsEngine {
       } else {
         const nextSeg = this.world.buildConnectorSegment(conn, forward);
         if (nextSeg) {
-          m.segment = nextSeg;
-          m.s = 0.001;
-          m.speed = outSpeed;
-          m.flippedThisSeg = false;
+          this._enterSegmentWithProjection(m, nextSeg, outSpeed, outTan);
           return true;
         }
       }
@@ -766,10 +773,7 @@ export class PhysicsEngine {
     if (adj) {
       const nextSeg = this.world.buildTileSegment(adj.tile, adj.enterPort);
       if (nextSeg) {
-        m.segment = nextSeg;
-        m.s = 0.001;
-        m.speed = outSpeed;
-        m.flippedThisSeg = false;
+        this._enterSegmentWithProjection(m, nextSeg, outSpeed, outTan);
         return true;
       }
     }

@@ -104,22 +104,21 @@ function buildObstacleDemo(world) {
 
 // Démo 3 : Physique Hybride (Grande descente, Canon, Virage serré 120° à haute vitesse, et saut Trampoline!)
 function buildPhysicsDemo(world) {
-  // Départ 1 : Circuit rapide avec Canon -> Trampoline -> Arrivée
-  stack(world, -4, -1, 3);
+  // Départ 1 : Circuit rapide avec Canon -> Virage 120° -> Trampoline -> Arrivée
+  stack(world, -4, -1, 3, 1);
   const s1 = world.addItem('start', -4, -1, 0, { ballCount: 2 });
 
   stack(world, -2, -1, 1);
   const cannon = world.addItem('cannon', -2, -1, 0);
   world.addConnector('rail', s1.id, cannon.id);
 
-  // Virage serré 120° juste après le canon : la bille propulsée à 11.4 u/s va dérailler par force centrifuge !
-  // Tandis que la 2e bille (canon déjà tiré) passera tranquillement le virage et finira le parcours !
-  stack(world, 1, -1, 1);
+  // Virage serré 120° juste après le canon : la 1re bille (propulsée au canon) déraille par force centrifuge !
+  // La 2e bille (canon déjà vidé) passe tranquillement le virage et saute le trampoline jusqu'à l'arrivée.
+  stack(world, 1, -1, 0, 1);
   const tight = world.addItem('curve_120', 1, -1, 0); // entrée 3, sortie 2 (120°)
   world.addConnector('rail', cannon.id, tight.id);
 
-  // Suite du parcours pour la 2e bille (vers dir 2 -> (0, 0) -> (-1, 1))
-  stack(world, 0, 0, 0, 1);
+  // Suite du parcours pour la 2e bille (descente légère vers le trampoline)
   const tr = world.addItem('trampoline', 0, 0, 2); // entrée 5, saut vers dir 2 (-2, 2)
   world.addConnector('rail', tight.id, tr.id);
 

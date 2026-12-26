@@ -3,7 +3,7 @@ import { PIECE_BY_ID, HEX_APOTHEM, HALF_LEVEL_H } from './config.js';
 import {
   HEX_DIRS, dirAngle, oppositeDir, localToWorldDir, worldToLocalDir,
   hexToWorld, hexKey, isInsideBoard, getPortWorldPos, getAlignedDirection,
-  trackY
+  trackY, sampleSpiralLocalPoints
 } from './hex.js';
 
 // Courbe 3D paramétrée par longueur d'arc pour la physique analytique sans accrochage
@@ -553,15 +553,16 @@ export class World {
         return null;
       }
       case 'spiral': {
-        if (localEnter !== 3) return null;
-        return this._buildSpiralSegment(tile, worldEnterPort);
+        if (localEnter === 3) return this._buildSpiralSegment(tile, worldEnterPort, false);
+        if (localEnter === 0) return this._buildSpiralSegment(tile, worldEnterPort, true);
+        return null;
       }
       default:
         return null;
     }
   }
 
-  _buildSpiralSegment(tile, worldEnterPort) {
+  _buildSpiralSegment(tile, worldEnterPort, reversed = false) {
     const { x: cx, z: cz } = hexToWorld(tile.q, tile.r);
     const yTop = trackY(tile.baseHalf + 4);
     const yBot = trackY(tile.baseHalf);
@@ -569,39 +570,21 @@ export class World {
     const cosR = Math.cos(rotRad);
     const sinR = Math.sin(rotRad);
 
-    const toWorld = (lx, ly, lz) => new THREE.Vector3(
-      cx + lx * cosR + lz * sinR,
-      ly,
-      cz - lx * sinR + lz * cosR
-    );
+    const localPts = sampleSpiralLocalPoints(yTop, yBot, 0.52);
+    if (reversed) localPts.reverse();
 
-    const pts = [];
-    const rHelix = 0.56;
-    // Entrée depuis port 3 (-HEX_APOTHEM, yTop, 0) vers le début de l'hélice (-rHelix, yTop, 0)
-    pts.push(toWorld(-HEX_APOTHEM, yTop, 0));
-    pts.push(toWorld(-0.70, yTop - 0.01, 0.02));
-
-    // 1.5 tours complets (angle de PI à 4*PI = 0 mod 2PI)
-    const steps = 64;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const ang = Math.PI + t * Math.PI * 3;
-      const lx = Math.cos(ang) * rHelix;
-      const lz = Math.sin(ang) * rHelix;
-      const ly = yTop + (yBot - yTop) * t;
-      pts.push(toWorld(lx, ly, lz));
-    }
-
-    // Sortie vers port 0 (+HEX_APOTHEM, yBot, 0)
-    pts.push(toWorld(0.70, yBot, 0));
-    pts.push(toWorld(HEX_APOTHEM, yBot, 0));
+    const pts = localPts.map(p => new THREE.Vector3(
+      cx + p.x * cosR + p.z * sinR,
+      p.y,
+      cz - p.x * sinR + p.z * cosR
+    ));
 
     return new TrackSegment(pts, {
       kind: 'tile',
       tileId: tile.id,
       tileType: 'spiral',
       entryPort: worldEnterPort,
-      exitPort: localToWorldDir(0, tile.rot),
+      exitPort: localToWorldDir(reversed ? 3 : 0, tile.rot),
       maxLateralAcc: 95.0
     });
   }

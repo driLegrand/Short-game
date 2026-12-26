@@ -12,8 +12,10 @@ export const TRACK_OFFSET_Y = TILE_DECK_Y + BALL_R; // Centre de la bille posé 
 
 export const GRAVITY = 14.5;          // Accélération gravitationnelle
 export const ROLL_INERTIA = 5 / 7;    // Facteur d'inertie d'une sphère pleine roulant sans glisser
-export const ROLL_FRICTION = 0.14;    // Frottement de roulement très faible (bille acier sur plastique lisse)
-export const AIR_DRAG = 0.012;        // Résistance aérodynamique légère
+export const ROLL_FRICTION = 0.54;    // Frottement de roulement réaliste dans une gouttière plastique (mu_r ~ 0.037)
+export const CURVE_WALL_FRICTION = 0.048; // Frottement latéral contre la paroi en virage (proportionnel à v²·κ)
+export const AIR_DRAG = 0.022;        // Résistance aérodynamique et micro-vibrations
+export const START_LAUNCH_SPEED = 1.25;   // Impulsion douce réaliste du bloc de départ
 
 export const MARBLE_COLORS = [
   0xd8dee9, // Argent chromé

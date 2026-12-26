@@ -132,3 +132,59 @@ export function allBoardHexes() {
   }
   return list;
 }
+
+// Génère les points locaux 3D de la Spirale avec entrée ET sortie parfaitement tangentes (zéro angle vif !)
+// Utilisé à l'identique par la physique (world.js) et par le maillage 3D (meshes.js).
+export function sampleSpiralLocalPoints(yTop, yBot, rHelix = 0.52) {
+  const pts = [];
+  const dyIn = 0.08;
+  const dyOut = 0.08;
+  const yHTop = yTop - dyIn;
+  const yHBot = yBot + dyOut;
+
+  const sampleCubic = (p0, p1, p2, p3, steps, skipFirst = false) => {
+    for (let i = skipFirst ? 1 : 0; i <= steps; i++) {
+      const t = i / steps;
+      const mt = 1 - t;
+      pts.push(new THREE.Vector3(
+        mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x,
+        mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y,
+        mt * mt * mt * p0.z + 3 * mt * mt * t * p1.z + 3 * mt * t * t * p2.z + t * t * t * p3.z
+      ));
+    }
+  };
+
+  // 1. Rampe d'entrée courbe : port 3 (-HEX_APOTHEM, yTop, 0) tangente (+X) -> début hélice (0, yHTop, -rHelix) tangente (+X)
+  sampleCubic(
+    new THREE.Vector3(-HEX_APOTHEM, yTop, 0),
+    new THREE.Vector3(-HEX_APOTHEM * 0.48, yTop - dyIn * 0.25, 0),
+    new THREE.Vector3(-HEX_APOTHEM * 0.48, yTop - dyIn * 0.75, -rHelix),
+    new THREE.Vector3(0, yHTop, -rHelix),
+    22,
+    false
+  );
+
+  // 2. Hélice descendante : 2 tours complets (angle -PI/2 -> +3.5*PI, tangente (+X) aux deux extrémités !)
+  const helixSteps = 96;
+  for (let i = 1; i <= helixSteps; i++) {
+    const t = i / helixSteps;
+    const ang = -Math.PI / 2 + t * Math.PI * 4;
+    pts.push(new THREE.Vector3(
+      Math.cos(ang) * rHelix,
+      yHTop + (yHBot - yHTop) * t,
+      Math.sin(ang) * rHelix
+    ));
+  }
+
+  // 3. Rampe de sortie courbe : fin hélice (0, yHBot, -rHelix) tangente (+X) -> port 0 (+HEX_APOTHEM, yBot, 0) tangente (+X)
+  sampleCubic(
+    new THREE.Vector3(0, yHBot, -rHelix),
+    new THREE.Vector3(HEX_APOTHEM * 0.48, yHBot - dyOut * 0.25, -rHelix),
+    new THREE.Vector3(HEX_APOTHEM * 0.48, yHBot - dyOut * 0.75, 0),
+    new THREE.Vector3(HEX_APOTHEM, yBot, 0),
+    22,
+    true
+  );
+
+  return pts;
+}
