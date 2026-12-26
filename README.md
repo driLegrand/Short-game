@@ -33,3 +33,8 @@ Jeu de construction de circuits à billes 3D dans le navigateur, inspiré du jeu
 - **Construction :** clic court ou tap sur un hexagone pour poser/empiler. Pour **Rail**, **Pont** ou **Tyrolienne**, cliquez sur la tuile de départ puis sur la tuile d'arrivée alignée.
 - **Empilage vertical :** poser un Grand bloc ou Demi-bloc au-dessus d'une tuile crée automatiquement un pilier ajouré permettant de placer une *Chute libre* ou un *Vortex* directement au-dessus d'une autre tuile (par ex. un *Splash*).
 - **Raccourcis clavier (PC) :** `R` (tourner de 60°), `Espace` (Lancer/Pause), `Suppr` (outil Suppression), `F` (caméra de suivi), `Échap` (annuler la sélection).
+
+## Assets visuels inclus
+
+- `assets/textures/` : 20 textures PNG haute résolution (512×512) pour chaque type de tuile (canaux métalliques, flèches directionnelles, avertissements virage serré), les alvéoles du plateau, les flancs nervurés avec joints séparateurs des blocs de hauteur, et l'aluminium brossé des rails.
+- `assets/icons/` : 24 icônes vectorielles SVG dédiées pour la barre d'outils.
