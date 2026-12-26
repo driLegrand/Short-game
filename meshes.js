@@ -565,14 +565,14 @@ export function buildItemMesh(item) {
       addTexturedTileBase(MATS.tileWhite, true);
       // Entonnoir translucide
       const funnel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.84, 0.28, 0.28, 28, 1, true),
+        new THREE.CylinderGeometry(0.83, 0.26, 0.26, 28, 1, true),
         MATS.clearGlass
       );
-      funnel.position.y = deckY + 0.12;
+      funnel.position.y = deckY + 0.09;
       group.add(funnel);
-      const topLip = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.04, 10, 28), MATS.accentGreen);
+      const topLip = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.038, 10, 28), MATS.accentGreen);
       topLip.rotation.x = Math.PI / 2;
-      topLip.position.y = deckY + 0.26;
+      topLip.position.y = deckY + 0.22;
       topLip.userData.isTrackVisual = true;
       group.add(topLip);
       break;
@@ -835,29 +835,28 @@ export function buildConnectorMesh(conn, world) {
     group.add(bridgeGroup);
     group.userData.animParts = { slats };
   } else if (conn.type === 'zipline') {
-    const towerH = 1.05;
-    const cA = hexToWorld(tA.q, tA.r);
-    const cB = hexToWorld(tB.q, tB.r);
-    const topA = new THREE.Vector3(cA.x, trackY(hA) + towerH, cA.z);
-    const topB = new THREE.Vector3(cB.x, trackY(hB) + towerH, cB.z);
+    const towerH = 1.02;
+    // Portiques et câble ancrés exactement sur les ports pA et pB : zéro téléportation entrée/sortie !
+    const topA = new THREE.Vector3(pA.x, pA.y + towerH, pA.z);
+    const topB = new THREE.Vector3(pB.x, pB.y + towerH, pB.z);
 
-    const buildGantry = (cx, yBottom, cz, colorMat) => {
+    const buildGantry = (px, yBottom, pz, colorMat) => {
       const g = new THREE.Group();
-      g.position.set(cx, yBottom, cz);
+      g.position.set(px, yBottom, pz);
       g.rotation.y = -conn.fromPort * (Math.PI / 3);
-      const postGeo = new THREE.BoxGeometry(0.09, towerH + 0.12, 0.09);
+      const postGeo = new THREE.BoxGeometry(0.085, towerH + 0.14, 0.085);
       const pL = new THREE.Mesh(postGeo, colorMat);
-      pL.position.set(0, (towerH + 0.12) * 0.5, 0.44);
+      pL.position.set(0, (towerH + 0.14) * 0.5, 0.34);
       const pR = pL.clone();
-      pR.position.z = -0.44;
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.11, 0.98), MATS.tileWhite);
-      bar.position.set(0, towerH + 0.08, 0);
+      pR.position.z = -0.34;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 0.78), MATS.tileWhite);
+      bar.position.set(0, towerH + 0.10, 0);
       g.add(pL, pR, bar);
       return g;
     };
 
-    group.add(buildGantry(cA.x, trackY(hA) - 0.12, cA.z, MATS.accentGreen));
-    group.add(buildGantry(cB.x, trackY(hB) - 0.12, cB.z, MATS.ziplineCyan));
+    group.add(buildGantry(pA.x, pA.y - BALL_R, pA.z, MATS.accentGreen));
+    group.add(buildGantry(pB.x, pB.y - BALL_R, pB.z, MATS.ziplineCyan));
 
     const cableVec = new THREE.Vector3().subVectors(topB, topA);
     const cableLen = cableVec.length();
@@ -867,12 +866,12 @@ export function buildConnectorMesh(conn, world) {
     group.add(cable);
 
     const carriage = new THREE.Group();
-    const pulley = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.13, 0.19), MATS.ziplineCyan);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, towerH - 0.12, 6), MATS.railSilver);
-    stem.position.y = -(towerH - 0.12) * 0.5;
-    const cradle = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.038, 8, 16), MATS.accentGreen);
+    const pulley = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.18), MATS.ziplineCyan);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, towerH - 0.08, 6), MATS.railSilver);
+    stem.position.y = -(towerH - 0.08) * 0.5;
+    const cradle = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.036, 8, 16), MATS.accentGreen);
     cradle.rotation.x = Math.PI / 2;
-    cradle.position.y = -(towerH - 0.04);
+    cradle.position.y = -towerH;
     carriage.add(pulley, stem, cradle);
     carriage.position.copy(topA);
     carriage.rotation.y = -conn.fromPort * (Math.PI / 3);
@@ -897,7 +896,7 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const wd = localToWorldDir(0, rot);
   const a = dirAngle(wd);
   const vh = 3.92;
-  const vy = 6.45;
+  const vy = 6.18;
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const t = (i / 24) * (2 * vy / GRAVITY) * 1.05;

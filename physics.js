@@ -4,8 +4,7 @@ import {
   MARBLE_COLORS, HEX_APOTHEM, PIECE_BY_ID
 } from './config.js';
 import {
-  hexToWorld, worldToHex, trackY, dirAngle, localToWorldDir,
-  worldToLocalDir, oppositeDir, getPortWorldPos
+  hexToWorld, worldToHex, trackY, dirAngle, localToWorldDir
 } from './hex.js';
 import { buildMarbleMesh } from './meshes.js';
 import { sound } from './audio.js';
@@ -46,7 +45,6 @@ export class PhysicsEngine {
     this.totalFinished = 0;
     this.spawnQueue = [];
 
-    // Supprime les billes et particules existantes
     while (this.marbleGroup.children.length) {
       this.marbleGroup.remove(this.marbleGroup.children[0]);
     }
@@ -67,16 +65,18 @@ export class PhysicsEngine {
         }
       } else if (item.type === 'cannon') {
         item.runtime.fired = false;
+        item.runtime.secondFired = false;
         item.runtime.flashTimer = 0;
         item.runtime.waitingMarbles = [];
-        // Pré-charge 2 billes chromées devant l'aimant
+        // Pré-charge 2 billes en acier alignées exactement devant l'aimant (espacées de 2*BALL_R = 0.27)
         const seg = this.world.buildTileSegment(item, localToWorldDir(3, item.rot));
         if (seg) {
-          for (const frac of [0.64, 0.80]) {
+          for (const sPos of [1.06, 1.33]) {
             const p = new THREE.Vector3();
-            seg.sampleAt(seg.length * frac, p);
+            seg.sampleAt(sPos, p);
             const mb = this._createMarble(p, 0xe2e8f0, 'waiting');
             mb.ownerTileId = item.id;
+            mb.cannonS = sPos;
             item.runtime.waitingMarbles.push(mb);
           }
         }
@@ -84,17 +84,18 @@ export class PhysicsEngine {
         item.runtime.triggered = false;
         item.runtime.splashAnim = 0;
         item.runtime.waitingMarbles = [];
-        // Pré-charge 3 billes sur les 3 branches de sortie (0, 2, 4)
+        // Pré-charge 3 billes à distance exacte r = 0.38 sur les 3 branches (0, 2, 4) -> zéro téléportation au départ !
         const dirs = [0, 2, 4];
         const colors = [0xe11d48, 0x2563eb, 0xf59e0b];
         dirs.forEach((ld, idx) => {
           const wd = localToWorldDir(ld, item.rot);
           const { x, z } = hexToWorld(item.q, item.r);
           const a = dirAngle(wd);
-          const p = new THREE.Vector3(x + Math.cos(a) * 0.42, trackY(item.baseHalf), z + Math.sin(a) * 0.42);
+          const p = new THREE.Vector3(x + Math.cos(a) * 0.38, trackY(item.baseHalf), z + Math.sin(a) * 0.38);
           const mb = this._createMarble(p, colors[idx], 'waiting');
           mb.ownerTileId = item.id;
           mb.splashLocalDir = ld;
+          mb.splashStartS = 0.38;
           item.runtime.waitingMarbles.push(mb);
         });
       } else if (item.type === 'trampoline') {
@@ -109,7 +110,7 @@ export class PhysicsEngine {
         const count = item.meta.ballCount ?? 1;
         for (let i = 0; i < count; i++) {
           this.spawnQueue.push({
-            time: i * 0.55,
+            time: i * 0.60,
             tileId: item.id,
             color: MARBLE_COLORS[(this.totalLaunched + i) % MARBLE_COLORS.length]
           });
@@ -120,7 +121,14 @@ export class PhysicsEngine {
 
     // Réarme tous les connecteurs (ponts et tyroliennes)
     for (const conn of this.world.connectors.values()) {
-      conn.runtime = { fired: false, maxDeployed: 0, ballProgress: -1 };
+      conn.runtime = {
+        fired: false,
+        emptyRelease: false,
+        emptyS: 0,
+        emptySpeed: 0,
+        maxDeployed: 0,
+        ballProgress: -1
+      };
       const cm = this.connectorMeshes.get(conn.id);
       if (conn.type === 'bridge' && cm?.userData.animParts?.slats) {
         for (const slat of cm.userData.animParts.slats) {
@@ -163,11 +171,12 @@ export class PhysicsEngine {
       flippedThisSeg: false,
       ignoreTileId: null,
       ignoreTimer: 0,
-      // États spéciaux
+      // États spéciaux physiques
       vortexTileId: null,
       vortexR: 0,
       vortexAng: 0,
-      vortexOmega: 0,
+      vortexVr: 0,
+      vortexVTheta: 0,
       transferTileId: null,
       transferT: 0,
       savedSpeed: 0,
@@ -206,6 +215,7 @@ export class PhysicsEngine {
     for (let step = 0; step < subSteps; step++) {
       this.elapsed += subDt;
       this._processSpawnQueue();
+      this._stepEmptyZiplines(subDt);
 
       for (const m of this.marbles) {
         if (m.ignoreTimer > 0) {
@@ -224,7 +234,6 @@ export class PhysicsEngine {
       this._resolveCollisions();
     }
 
-    // Synchronise les meshes 3D
     for (const m of this.marbles) {
       m.mesh.position.copy(m.pos);
     }
@@ -244,10 +253,29 @@ export class PhysicsEngine {
         const mb = this._createMarble(p, ev.color, 'track');
         mb.segment = seg;
         mb.s = 0;
-        mb.speed = 2.1; // Impulsion initiale du bouton de départ
+        mb.speed = 2.1;
         sound.place();
         this._emitStats();
       }
+    }
+  }
+
+  // Si une bille trop rapide bouscule une nacelle de tyrolienne sans s'y accrocher, la nacelle glisse seule
+  _stepEmptyZiplines(dt) {
+    for (const conn of this.world.connectors.values()) {
+      if (conn.type !== 'zipline' || !conn.runtime.emptyRelease) continue;
+      const cm = this.connectorMeshes.get(conn.id);
+      if (!cm?.userData.animParts) continue;
+      const { carriage, topA, topB } = cm.userData.animParts;
+      const cableVec = new THREE.Vector3().subVectors(topB, topA);
+      const cableLen = Math.max(0.1, cableVec.length());
+      const slopeSin = Math.max(0.05, -cableVec.y / cableLen);
+
+      conn.runtime.emptySpeed += (GRAVITY * slopeSin * 0.72 - 0.14 * conn.runtime.emptySpeed) * dt;
+      conn.runtime.emptyS += conn.runtime.emptySpeed * dt;
+      const frac = Math.min(1, conn.runtime.emptyS / cableLen);
+      carriage.position.lerpVectors(topA, topB, frac);
+      if (frac >= 1) conn.runtime.emptyRelease = false;
     }
   }
 
@@ -267,16 +295,40 @@ export class PhysicsEngine {
       acc = 0;
     }
 
-    // Attraction magnétique dans le Canon
-    if (seg.meta.isCannonForward) {
+    // Physique réelle du Canon magnétique (attraction en 1/d² + pendule de Newton sans téléportation !)
+    if (seg.meta.tileType === 'cannon') {
       const tile = this.world.items.get(seg.meta.tileId);
-      if (tile && !tile.runtime.fired && m.speed >= 0) {
-        if (m.s > seg.length * 0.15 && m.s < seg.length * 0.55) {
-          acc += 32.0; // Force d'attraction magnétique croissante
-        }
-        if (m.s >= seg.length * 0.42) {
-          this._fireCannon(tile, seg, m);
-          return;
+      if (tile) {
+        if (seg.meta.isCannonForward && m.speed >= 0) {
+          if (!tile.runtime.fired) {
+            if (m.s > 0.14 && m.s < 0.54) {
+              const dist = Math.max(0.06, 0.60 - m.s);
+              acc += Math.min(58.0, 1.4 / (dist * dist + 0.04));
+            }
+            if (m.s >= 0.54) {
+              this._fireCannon(tile, seg, m);
+              return;
+            }
+          } else if (!tile.runtime.secondFired) {
+            // 2e bille arrivant derrière la bille déjà collée : transfert d'impulsion type pendule de Newton !
+            if (m.s >= 0.27) {
+              this._fireCannonSecondary(tile, seg, m);
+              return;
+            }
+          } else if (m.s >= 0.20) {
+            // Canon déjà vidé et bouché par 2 billes collées : rebond élastique !
+            m.s = 0.20;
+            m.speed = -Math.abs(m.speed) * 0.72;
+            sound.collide();
+          }
+        } else if (!seg.meta.isCannonForward && m.speed > 0) {
+          // Entrée à contresens (par l'avant du canon) : rebond sur les billes ou l'aimant !
+          const barrierS = !tile.runtime.fired ? (seg.length - 1.33 - BALL_R * 2) : (seg.length - 1.06 - BALL_R * 2);
+          if (m.s >= Math.max(0.15, barrierS)) {
+            m.s = Math.max(0.15, barrierS);
+            m.speed = -Math.abs(m.speed) * 0.75;
+            sound.collide();
+          }
         }
       }
     }
@@ -305,18 +357,18 @@ export class PhysicsEngine {
       }
     }
 
-    // Vérification de déraillement par force centrifuge dans les virages serrés
+    // Déraillement réaliste par force centrifuge (Virage 120°, Spirale, etc.)
     if (m.s > 0.14 && m.s < seg.length - 0.14) {
       const kappa = seg.curvatureAt(m.s);
       const aLat = m.speed * m.speed * kappa;
       if (aLat > seg.maxLateralAcc) {
         seg.sampleAt(m.s, m.pos, TMP_TAN);
         m.vel.copy(TMP_TAN).multiplyScalar(m.speed);
-        m.vel.y += 1.2; // Petit saut réaliste par-dessus la bordure
+        m.vel.y += 1.1;
         m.state = 'free';
         m.segment = null;
         m.ignoreTileId = seg.meta.tileId ?? null;
-        m.ignoreTimer = 0.22;
+        m.ignoreTimer = 0.24;
         sound.bounce();
         return;
       }
@@ -332,13 +384,10 @@ export class PhysicsEngine {
       }
     }
 
-    // Fin de segment vers l'avant
     if (m.s >= seg.length) {
       this._handleSegmentExitForward(m, seg);
       return;
     }
-
-    // Retour en arrière (bille n'ayant pas assez d'élan sur une montée)
     if (m.s < 0 && m.speed < 0) {
       this._handleSegmentExitBackward(m, seg);
       return;
@@ -353,128 +402,257 @@ export class PhysicsEngine {
     tile.runtime.flashTimer = 0.35;
     sound.cannon();
 
-    // La bille entrante reste collée derrière l'aimant
-    seg.sampleAt(seg.length * 0.36, incomingMarble.pos);
+    const vIn = Math.abs(incomingMarble.speed);
+    // La bille entrante s'arrête exactement contre la face arrière de l'aimant (s = 0.54, zéro téléportation)
+    seg.sampleAt(0.54, incomingMarble.pos);
+    incomingMarble.s = 0.54;
     incomingMarble.state = 'locked';
     incomingMarble.speed = 0;
     incomingMarble.segment = null;
 
-    // Éjecte la bille de tête à grande vitesse !
+    // Éjecte la bille de tête depuis sa position exacte (s = 1.33) avec conservation d'énergie + impulsion magnétique !
     const waiting = tile.runtime.waitingMarbles || [];
-    const front = waiting[waiting.length - 1];
+    const front = waiting.pop();
     if (front) {
+      const vMag = 8.4;
+      const vOut = Math.sqrt(vIn * vIn + vMag * vMag);
       front.state = 'track';
       front.segment = seg;
-      front.s = seg.length * 0.80;
-      front.speed = 11.4;
+      front.s = front.cannonS ?? 1.33;
+      seg.sampleAt(front.s, front.pos, TMP_TAN);
+      front.speed = vOut;
+      front.vel.copy(TMP_TAN).multiplyScalar(vOut);
       front.flippedThisSeg = false;
-      this.totalLaunched += 0; // Déjà compté dans la logique globale ou bille bonus
       this._spawnSparks(front.pos, 0xfef08a, 10);
       this._emitStats();
     }
   }
 
-  _triggerSplash(tile, incomingMarble) {
+  _fireCannonSecondary(tile, seg, incomingMarble) {
+    tile.runtime.secondFired = true;
+    sound.collide();
+
+    const vIn = Math.abs(incomingMarble.speed);
+    seg.sampleAt(0.27, incomingMarble.pos);
+    incomingMarble.s = 0.27;
+    incomingMarble.state = 'locked';
+    incomingMarble.speed = 0;
+    incomingMarble.segment = null;
+
+    // Pendule de Newton : transfère la vitesse réelle de la 2e bille à la bille restante devant l'aimant !
+    const waiting = tile.runtime.waitingMarbles || [];
+    const nextBall = waiting.pop();
+    if (nextBall) {
+      const vOut = vIn * 0.92;
+      nextBall.state = 'track';
+      nextBall.segment = seg;
+      nextBall.s = nextBall.cannonS ?? 1.06;
+      seg.sampleAt(nextBall.s, nextBall.pos, TMP_TAN);
+      nextBall.speed = vOut;
+      nextBall.vel.copy(TMP_TAN).multiplyScalar(vOut);
+      nextBall.flippedThisSeg = false;
+      this._emitStats();
+    }
+  }
+
+  _triggerSplash(tile, incomingMarble, impactSpeed = 3.5) {
     if (tile.runtime.triggered) {
-      incomingMarble.state = 'locked';
+      // Déjà déclenché : rebondit légèrement au lieu de se téléporter
+      incomingMarble.vel.y = Math.abs(incomingMarble.vel.y) * 0.35;
+      incomingMarble.vel.x *= 0.5;
+      incomingMarble.vel.z *= 0.5;
       return;
     }
     tile.runtime.triggered = true;
     tile.runtime.splashAnim = 1.0;
     sound.splash();
 
+    // La bille entrante reste dans le puits central (sans téléportation si elle y est déjà)
     const { x, z } = hexToWorld(tile.q, tile.r);
-    incomingMarble.pos.set(x, trackY(tile.baseHalf) + 0.05, z);
+    incomingMarble.pos.lerp(new THREE.Vector3(x, trackY(tile.baseHalf) + 0.04, z), 0.35);
     incomingMarble.state = 'locked';
+    incomingMarble.speed = 0;
+    incomingMarble.vel.set(0, 0, 0);
     incomingMarble.segment = null;
-    this._spawnSparks(incomingMarble.pos, 0x6dc21d, 14);
+    this._spawnSparks(incomingMarble.pos, 0x6dc21d, 12);
 
-    // Libère les 3 billes dans les 3 directions (0, 2, 4)
+    // Vitesse de libération proportionnelle à l'énergie réelle d'impact + déclenchement mécanique
+    const launchSpeed = Math.max(2.2, Math.min(5.2, 1.8 + 0.42 * impactSpeed));
     const waiting = tile.runtime.waitingMarbles || [];
     for (const wm of waiting) {
       const seg = this.world.buildTileSegment(tile, localToWorldDir(3, tile.rot), wm.splashLocalDir);
       if (seg) {
         wm.state = 'track';
         wm.segment = seg;
-        wm.s = seg.length * 0.45;
-        wm.speed = 4.2;
+        // Départ à sa position exacte de repos (0.38) -> zéro téléportation !
+        wm.s = Math.min(seg.length - 0.02, wm.splashStartS ?? 0.38);
+        seg.sampleAt(wm.s, wm.pos, TMP_TAN);
+        wm.speed = launchSpeed;
+        wm.vel.copy(TMP_TAN).multiplyScalar(launchSpeed);
         wm.flippedThisSeg = false;
         this.totalLaunched += 1;
       }
     }
-    // Compense la bille entrante qui reste dans le hub du Splash
     this.totalLaunched = Math.max(this.totalFinished, this.totalLaunched - 1);
     this._emitStats();
   }
 
-  _triggerTrampoline(tile, marble) {
+  _triggerTrampolineFromTrack(tile, marble) {
+    const vIn = Math.abs(marble.speed);
+    // Si la bille arrive quasiment à l'arrêt, elle roule mollement sur la toile sans s'envoler !
+    if (vIn < 0.35) {
+      marble.state = 'free';
+      marble.segment = null;
+      marble.vel.multiplyScalar(0.5);
+      marble.ignoreTileId = tile.id;
+      marble.ignoreTimer = 0.25;
+      return;
+    }
+
     sound.trampoline();
-    tile.runtime.bounceAnim = 1.0;
-    const { x, z } = hexToWorld(tile.q, tile.r);
-    const y0 = trackY(tile.baseHalf) + 0.06;
+    tile.runtime.bounceAnim = Math.min(1.0, 0.35 + vIn * 0.14);
+
+    // Départ depuis la position EXACTE de la bille (zéro téléportation)
     const wd = localToWorldDir(0, tile.rot);
     const a = dirAngle(wd);
 
-    // Vitesse calibrée pour franchir 1 hexagone vide et retomber sur la tuile à 2 hexagones
-    const inSpeed = Math.min(8, Math.hypot(marble.vel.x, marble.vel.z) || Math.abs(marble.speed));
-    const vh = 3.85 + Math.min(0.45, inSpeed * 0.04);
-    const vy = 6.35 + Math.min(0.45, inSpeed * 0.03);
+    // Rebond proportionnel à la vitesse réelle : trop lent -> trop court, trop rapide -> dépasse largement la cible !
+    const vh = 0.72 * vIn + 0.90;
+    const vy = Math.min(8.6, 2.9 + 0.78 * vIn);
 
-    marble.pos.set(x, y0, z);
     marble.vel.set(Math.cos(a) * vh, vy, Math.sin(a) * vh);
     marble.state = 'free';
     marble.segment = null;
     marble.ignoreTileId = tile.id;
-    marble.ignoreTimer = 0.25;
+    marble.ignoreTimer = 0.26;
+    this._spawnSparks(marble.pos, 0x22c55e, 8);
+  }
+
+  _triggerTrampolineFromAir(tile, marble) {
+    sound.trampoline();
+    tile.runtime.bounceAnim = Math.min(1.0, 0.3 + marble.vel.length() * 0.12);
+
+    // Vraie réflexion élastique 3D sur la membrane inclinée à 14° (zéro téléportation, vitesse conservée !)
+    const wd = localToWorldDir(0, tile.rot);
+    const a = dirAngle(wd);
+    const tilt = 0.24; // ~14° vers l'avant
+    const normal = new THREE.Vector3(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt)).normalize();
+
+    const vn = marble.vel.dot(normal);
+    if (vn < 0) {
+      const restitution = 0.88;
+      marble.vel.addScaledVector(normal, -(1 + restitution) * vn);
+      // Légère énergie élastique de la membrane tendue
+      marble.vel.addScaledVector(normal, 0.85);
+    }
+    marble.pos.y = Math.max(marble.pos.y, trackY(tile.baseHalf) + 0.04);
+    marble.ignoreTileId = tile.id;
+    marble.ignoreTimer = 0.24;
     this._spawnSparks(marble.pos, 0x22c55e, 8);
   }
 
   _handleSegmentExitForward(m, seg) {
     seg.sampleAt(seg.length, m.pos, TMP_TAN);
+    m.vel.copy(TMP_TAN).multiplyScalar(m.speed);
 
-    // Événements spéciaux en bout de segment interne d'une tuile
     if (seg.meta.finishesAtEnd) {
+      // Si la bille déboule beaucoup trop vite dans l'arrivée sans ralentir, elle peut rebondir / sauter dehors !
+      if (Math.abs(m.speed) > 10.5) {
+        m.state = 'free';
+        m.segment = null;
+        m.vel.y += 1.6;
+        m.ignoreTileId = seg.meta.tileId;
+        m.ignoreTimer = 0.25;
+        sound.bounce();
+        return;
+      }
       this._finishMarble(m);
       return;
     }
-    if (seg.meta.dropsAtEnd) {
-      const tile = this.world.items.get(seg.meta.tileId);
-      const { x, z } = hexToWorld(tile.q, tile.r);
-      m.pos.set(x, trackY(tile.baseHalf) - 0.08, z);
-      m.vel.set(0, -1.0, 0);
-      m.state = 'free';
-      m.segment = null;
-      m.ignoreTileId = tile.id;
-      m.ignoreTimer = 0.22;
+
+    if (seg.meta.bouncesBackAtEnd) {
+      m.s = seg.length - 0.01;
+      m.speed = -Math.abs(m.speed) * 0.55;
+      sound.collide();
       return;
     }
+
+    if (seg.meta.dropsAtEnd) {
+      // Chute libre : quitte le bord du trou (r=0.34) avec sa VRAIE vitesse (zéro téléportation !).
+      // À vitesse normale elle tombe dans le trou ; à très haute vitesse elle saute PAR-DESSUS le trou !
+      m.state = 'free';
+      m.segment = null;
+      // On n'ignore PAS la tuile freefall afin que la paroi cylindrique du trou guide la chute !
+      m.ignoreTileId = null;
+      m.ignoreTimer = 0;
+      return;
+    }
+
     if (seg.meta.entersVortex) {
       const tile = this.world.items.get(seg.meta.tileId);
       const { x, z } = hexToWorld(tile.q, tile.r);
+      const vIn = Math.abs(m.speed);
+
+      // Si la bille arrive trop vite (> 9.3 u/s), la force centrifuge l'éjecte par-dessus le rebord du vortex !
+      if (vIn > 9.3) {
+        m.state = 'free';
+        m.segment = null;
+        m.vel.copy(TMP_TAN).multiplyScalar(vIn);
+        m.vel.y += 1.5;
+        m.ignoreTileId = tile.id;
+        m.ignoreTimer = 0.28;
+        sound.bounce();
+        return;
+      }
+
+      // Entrée continue à la position exacte (r ≈ 0.76, y = trackY -> zéro téléportation !)
       m.state = 'vortex';
       m.segment = null;
       m.vortexTileId = tile.id;
-      m.vortexR = Math.max(0.55, Math.hypot(m.pos.x - x, m.pos.z - z));
+      m.vortexR = Math.hypot(m.pos.x - x, m.pos.z - z);
       m.vortexAng = Math.atan2(m.pos.z - z, m.pos.x - x);
-      m.vortexOmega = Math.max(5.5, Math.min(11, Math.abs(m.speed) / m.vortexR + 2.5));
+      m.vortexVTheta = Math.max(0.4, vIn * 0.92);
+      m.vortexVr = -vIn * 0.18;
       return;
     }
+
     if (seg.meta.triggersSplash) {
       const tile = this.world.items.get(seg.meta.tileId);
-      this._triggerSplash(tile, m);
+      this._triggerSplash(tile, m, Math.abs(m.speed));
       return;
     }
+
     if (seg.meta.triggersTrampoline) {
       const tile = this.world.items.get(seg.meta.tileId);
-      this._triggerTrampoline(tile, m);
+      this._triggerTrampolineFromTrack(tile, m);
       return;
     }
+
     if (seg.meta.entersTransfer) {
+      const vIn = Math.abs(m.speed);
+      // Si la bille arrive trop vite (> 6.4 u/s), le 1er bras basculant ne peut pas la capter -> envol libre !
+      if (vIn > 6.4) {
+        m.state = 'free';
+        m.segment = null;
+        m.vel.copy(TMP_TAN).multiplyScalar(vIn * 0.95);
+        m.vel.y += 1.5 + 0.12 * vIn;
+        m.ignoreTileId = seg.meta.tileId;
+        m.ignoreTimer = 0.28;
+        sound.bounce();
+        return;
+      }
+      // Si elle arrive quasiment arrêtée, elle ne bascule pas le bras
+      if (vIn < 0.25) {
+        m.speed = 0;
+        m.s = seg.length - 0.005;
+        return;
+      }
+      // Entrée continue exactement au 1er bras (lx = -0.54 -> zéro téléportation !)
       m.state = 'transfer';
       m.segment = null;
       m.transferTileId = seg.meta.tileId;
       m.transferT = 0;
-      m.savedSpeed = Math.abs(m.speed);
+      m.savedSpeed = vIn;
       sound.transfer();
       return;
     }
@@ -487,10 +665,8 @@ export class PhysicsEngine {
         if (this._tryEnterNextFromTilePort(m, tile, exitPort, m.speed, TMP_TAN)) return;
       }
     } else {
-      // Sortie d'un connecteur (rail / pont) vers la tuile cible
       const nextTile = this.world.items.get(seg.meta.exitTileId);
       if (nextTile) {
-        // Si une tyrolienne part de cette tuile dans la même direction, vérifier si on traverse d'abord
         const nextSeg = this.world.buildTileSegment(nextTile, seg.meta.exitPort);
         if (nextSeg) {
           m.segment = nextSeg;
@@ -501,7 +677,7 @@ export class PhysicsEngine {
       }
     }
 
-    // Extrémité ouverte : bascule en trajectoire balistique 3D libre !
+    // Extrémité ouverte : bascule en trajectoire balistique 3D libre
     m.vel.copy(TMP_TAN).multiplyScalar(m.speed);
     m.state = 'free';
     m.segment = null;
@@ -541,17 +717,34 @@ export class PhysicsEngine {
   }
 
   _tryEnterNextFromTilePort(m, tile, exitPort, outSpeed, outTan) {
-    // 1. Connecteur attaché au port (Rail, Pont ou Tyrolienne)
+    // 1. Connecteur attaché exactement à ce port (Rail, Pont ou Tyrolienne)
     const connHit = this.world.findConnectorAt(tile.id, exitPort);
     if (connHit) {
       const { conn, forward } = connHit;
       if (conn.type === 'zipline') {
         if (forward && !conn.runtime.fired) {
+          // Si la bille arrive trop vite (> 7.8 u/s), elle passe à travers / saute hors de la nacelle !
+          if (outSpeed > 7.8) {
+            conn.runtime.fired = true;
+            conn.runtime.emptyRelease = true;
+            conn.runtime.emptyS = 0;
+            conn.runtime.emptySpeed = 2.0;
+            m.state = 'free';
+            m.segment = null;
+            m.vel.copy(outTan).multiplyScalar(outSpeed * 0.92);
+            m.vel.y += 1.0;
+            m.ignoreTileId = tile.id;
+            m.ignoreTimer = 0.22;
+            sound.bounce();
+            return true;
+          }
+          // Couplage continu sur la nacelle située exactement au port pA (zéro téléportation !)
+          // Conservation de la quantité de mouvement : m_b / (m_b + m_nacelle) ≈ 0.65
           m.state = 'zipline';
           m.segment = null;
           m.zipConnId = conn.id;
           m.zipS = 0;
-          m.zipSpeed = Math.max(1.8, outSpeed * 0.55);
+          m.zipSpeed = outSpeed * 0.65;
           conn.runtime.fired = true;
           sound.zipline();
           return true;
@@ -581,54 +774,93 @@ export class PhysicsEngine {
       }
     }
 
-    // 3. Vérifier s'il y a une tyrolienne ancrée sur cette tuile dans un autre port (cas d'arrivée directe)
-    for (const conn of this.world.connectors.values()) {
-      if (conn.type === 'zipline' && conn.fromTileId === tile.id && !conn.runtime.fired) {
-        m.state = 'zipline';
-        m.segment = null;
-        m.zipConnId = conn.id;
-        m.zipS = 0;
-        m.zipSpeed = Math.max(1.8, outSpeed * 0.55);
-        conn.runtime.fired = true;
-        sound.zipline();
-        return true;
-      }
-    }
-
     return false;
   }
 
+  // Physique réelle en coordonnées polaires dans l'entonnoir Vortex
   _stepVortex(m, dt) {
     const tile = this.world.items.get(m.vortexTileId);
     if (!tile) { m.state = 'free'; return; }
     const { x, z } = hexToWorld(tile.q, tile.r);
 
-    m.vortexR -= 0.44 * dt;
-    m.vortexOmega = Math.min(18, 3.6 / Math.max(0.18, m.vortexR));
-    m.vortexAng += m.vortexOmega * dt;
-
-    const y = trackY(tile.baseHalf) + Math.max(0, (m.vortexR - 0.22)) * 0.26;
-    m.pos.set(
-      x + Math.cos(m.vortexAng) * Math.max(0, m.vortexR),
-      y,
-      z + Math.sin(m.vortexAng) * Math.max(0, m.vortexR)
-    );
-
-    // Chute centrale au fond du tourbillon
-    if (m.vortexR <= 0.20) {
-      m.pos.set(x, trackY(tile.baseHalf) - 0.1, z);
-      m.vel.set(0, -1.3, 0);
+    // Si vitesse tangentielle excessive contre le bord extérieur -> éjection par-dessus le rebord !
+    if (m.vortexVTheta > 9.4 && m.vortexR >= 0.77) {
+      const cosA = Math.cos(m.vortexAng);
+      const sinA = Math.sin(m.vortexAng);
+      m.vel.set(
+        -sinA * m.vortexVTheta + cosA * Math.max(0.5, m.vortexVr),
+        1.5,
+        cosA * m.vortexVTheta + sinA * Math.max(0.5, m.vortexVr)
+      );
       m.state = 'free';
       m.ignoreTileId = tile.id;
-      m.ignoreTimer = 0.24;
+      m.ignoreTimer = 0.28;
+      sound.bounce();
+      return;
+    }
+
+    // Pente conique/hyperbolique réaliste du bol du Vortex
+    const slope = 0.34 + 0.45 * Math.max(0, (0.78 - m.vortexR) / 0.56);
+    const phi = Math.atan(slope);
+    const aIn = GRAVITY * Math.sin(phi) * Math.cos(phi) * ROLL_INERTIA;
+    const aCent = (m.vortexVTheta * m.vortexVTheta) / Math.max(0.16, m.vortexR);
+
+    const aR = aCent - aIn - 3.6 * m.vortexVr;
+    m.vortexVr += aR * dt;
+    m.vortexR += m.vortexVr * dt;
+
+    // Frottement de roulement + frottement de paroi normal contre le bord extérieur (r = 0.78)
+    let fric = 0.42 + 0.24 * m.vortexVTheta;
+    if (m.vortexR >= 0.78) {
+      m.vortexR = 0.78;
+      if (m.vortexVr > 0) m.vortexVr = 0;
+      fric += 0.28 * (m.vortexVTheta * m.vortexVTheta) / m.vortexR;
+    }
+
+    // Conservation du moment cinétique : dv_theta/dt = -(v_r * v_theta)/r - friction
+    m.vortexVTheta += (-(m.vortexVr * m.vortexVTheta) / Math.max(0.18, m.vortexR) - fric) * dt;
+    m.vortexVTheta = Math.max(0.15, m.vortexVTheta);
+
+    const omega = m.vortexVTheta / Math.max(0.18, m.vortexR);
+    m.vortexAng += omega * dt;
+
+    // Hauteur parfaitement continue avec trackY au bord (r=0.78) et plongeant de -0.15 vers le trou (r=0.22)
+    const depth = Math.max(0, (0.78 - m.vortexR) / 0.56) * 0.15;
+    const y = trackY(tile.baseHalf) - depth;
+    const cosA = Math.cos(m.vortexAng);
+    const sinA = Math.sin(m.vortexAng);
+    m.pos.set(x + cosA * m.vortexR, y, z + sinA * m.vortexR);
+
+    // Rotation visuelle de la bille
+    const ds = m.vortexVTheta * dt;
+    TMP_TAN.set(-sinA, 0, cosA);
+    TMP_AXIS.crossVectors(UP, TMP_TAN);
+    if (TMP_AXIS.lengthSq() > 1e-6) {
+      TMP_AXIS.normalize();
+      TMP_QUAT.setFromAxisAngle(TMP_AXIS, ds / BALL_R);
+      m.mesh.quaternion.premultiply(TMP_QUAT);
+    }
+
+    // Chute par le trou central en conservant la vraie vitesse résiduelle (zéro téléportation !)
+    if (m.vortexR <= 0.22) {
+      m.vel.set(
+        -sinA * m.vortexVTheta * 0.55 + cosA * m.vortexVr,
+        -0.9 - Math.abs(m.vortexVr) * 0.4,
+        cosA * m.vortexVTheta * 0.55 + sinA * m.vortexVr
+      );
+      m.state = 'free';
+      m.ignoreTileId = tile.id;
+      m.ignoreTimer = 0.26;
     }
   }
 
+  // Transfert continu du 1er bras (-0.54) au 3e bras (+0.54) puis sortie sur segment de piste (zéro téléportation !)
   _stepTransfer(m, dt) {
     const tile = this.world.items.get(m.transferTileId);
     if (!tile) { m.state = 'free'; return; }
 
-    m.transferT += dt * 1.12;
+    const rate = 0.85 + Math.min(0.65, m.savedSpeed * 0.12);
+    m.transferT += dt * rate;
     tile.runtime.armPhase = m.transferT;
 
     const { x: cx, z: cz } = hexToWorld(tile.q, tile.r);
@@ -637,30 +869,35 @@ export class PhysicsEngine {
     const cosR = Math.cos(rotRad);
     const sinR = Math.sin(rotRad);
 
-    // Trajectoire en 3 petits bonds portés par les 3 bras basculants
     const t = Math.min(1, m.transferT);
-    const lx = -HEX_APOTHEM + t * (2 * HEX_APOTHEM);
-    const hop = Math.abs(Math.sin(t * Math.PI * 3)) * 0.26;
-    const ly = yBase + 0.08 + hop;
+    // Continu exactement de -0.54 (fin du segment d'entrée) à +0.54 (début du segment de sortie) !
+    const lx = -0.54 + t * 1.08;
+    const hop = Math.abs(Math.sin(t * Math.PI * 3)) * 0.22;
+    const ly = yBase + hop;
 
     m.pos.set(cx + lx * cosR, ly, cz - lx * sinR);
 
     if (m.transferT >= 1.0) {
       tile.runtime.armPhase = 0;
-      const exitPort = localToWorldDir(0, tile.rot);
-      const exitSpeed = Math.max(m.savedSpeed, 3.6);
-      const a = dirAngle(exitPort);
-      const outTan = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      m.state = 'track';
-      if (!this._tryEnterNextFromTilePort(m, tile, exitPort, exitSpeed, outTan)) {
+      const exitSpeed = Math.max(2.6, Math.min(4.8, m.savedSpeed * 0.55 + 1.45));
+      const exitSeg = this.world.buildTileSegment(tile, localToWorldDir(3, tile.rot), 0);
+      if (exitSeg) {
+        m.state = 'track';
+        m.segment = exitSeg;
+        m.s = 0.001;
+        m.speed = exitSpeed;
+        m.flippedThisSeg = false;
+      } else {
+        const a = dirAngle(localToWorldDir(0, tile.rot));
         m.state = 'free';
-        m.vel.copy(outTan).multiplyScalar(exitSpeed);
+        m.vel.set(Math.cos(a) * exitSpeed, 0, Math.sin(a) * exitSpeed);
         m.ignoreTileId = tile.id;
         m.ignoreTimer = 0.16;
       }
     }
   }
 
+  // Tyrolienne continue port-à-port (pA -> pB) avec vraie gravité sur câble et zéro téléportation !
   _stepZipline(m, dt) {
     const conn = this.world.connectors.get(m.zipConnId);
     const cm = this.connectorMeshes.get(m.zipConnId);
@@ -671,32 +908,34 @@ export class PhysicsEngine {
     const cableLen = Math.max(0.1, cableVec.length());
     const cableDir = cableVec.clone().normalize();
 
-    const slopeSin = Math.max(0.2, -cableDir.y);
-    m.zipSpeed += (GRAVITY * slopeSin * 0.68 - 0.18 * m.zipSpeed) * dt;
+    const slopeSin = Math.max(0.05, -cableDir.y);
+    m.zipSpeed += (GRAVITY * slopeSin * 0.72 - 0.14 * m.zipSpeed) * dt;
+    m.zipSpeed = Math.max(0.2, m.zipSpeed);
     m.zipS += m.zipSpeed * dt;
 
     const frac = Math.min(1, m.zipS / cableLen);
     carriage.position.lerpVectors(topA, topB, frac);
     m.pos.copy(carriage.position);
-    m.pos.y -= (towerH - 0.04);
+    m.pos.y -= towerH; // Exactement aligné sur pA -> pB !
 
     if (frac >= 1.0) {
       const toTile = this.world.items.get(conn.toTileId);
-      const outSpeed = Math.max(3.8, m.zipSpeed * 0.95);
+      // Conserve la vraie vitesse de glisse (aucun plancher artificiel !)
+      const outSpeed = m.zipSpeed * 0.94;
       if (toTile) {
         const nextSeg = this.world.buildTileSegment(toTile, conn.toPort);
         if (nextSeg) {
           m.state = 'track';
           m.segment = nextSeg;
-          m.s = 0.01;
+          m.s = 0.001;
           m.speed = outSpeed;
           m.flippedThisSeg = false;
           sound.place();
           return;
         }
-        // Si la tuile d'arrivée est un trampoline / arrivée / splash etc.
         if (toTile.type === 'trampoline') {
-          this._triggerTrampoline(toTile, m);
+          m.speed = outSpeed;
+          this._triggerTrampolineFromTrack(toTile, m);
           return;
         }
         if (toTile.type === 'finish') {
@@ -714,21 +953,48 @@ export class PhysicsEngine {
     m.vel.y -= GRAVITY * dt;
     m.pos.addScaledVector(m.vel, dt);
 
-    // Vérifie si la bille retombe sur une tuile
     const { q, r } = worldToHex(m.pos.x, m.pos.z);
     const tiles = this.world.getTilesInColumn(q, r);
     const { x: hx, z: hz } = hexToWorld(q, r);
-    const horizDist = Math.hypot(m.pos.x - hx, m.pos.z - hz);
+    const dx = m.pos.x - hx;
+    const dz = m.pos.z - hz;
+    const horizDist = Math.hypot(dx, dz);
 
-    if (horizDist < HEX_APOTHEM * 0.92 && m.vel.y <= 0.8) {
-      // Parcourt du haut vers le bas
-      for (let i = tiles.length - 1; i >= 0; i--) {
-        const tile = tiles[i];
-        if (tile.id === m.ignoreTileId) continue;
-        const ty = trackY(tile.baseHalf);
-        if (m.pos.y <= ty + 0.28 && m.pos.y >= ty - 0.24) {
-          if (this._catchMarbleOnTile(m, tile, horizDist)) return;
+    // Parcourt les tuiles de la colonne du haut vers le bas
+    for (let i = tiles.length - 1; i >= 0; i--) {
+      const tile = tiles[i];
+      if (tile.id === m.ignoreTileId) continue;
+      const ty = trackY(tile.baseHalf);
+
+      // Physique dédiée au cylindre du trou de Chute libre (rebond sur la paroi intérieure si la bille tombe dedans,
+      // mais franchissement libre si elle va suffisamment vite !)
+      if (tile.type === 'freefall' && horizDist < 0.36 && m.pos.y <= ty + 0.06 && m.pos.y >= ty - 0.28) {
+        const maxInnerR = 0.34 - BALL_R; // 0.205
+        if (horizDist > maxInnerR) {
+          const nx = dx / horizDist;
+          const nz = dz / horizDist;
+          const vRad = m.vel.x * nx + m.vel.z * nz;
+          if (vRad > 0) {
+            if (m.pos.y < ty - 0.055) {
+              // La bille est bien descendue dans le trou : rebond amorti contre la paroi cylindrique vers le bas !
+              m.pos.x = hx + nx * maxInnerR;
+              m.pos.z = hz + nz * maxInnerR;
+              m.vel.x -= 1.32 * vRad * nx;
+              m.vel.z -= 1.32 * vRad * nz;
+              sound.bounce();
+            } else {
+              // La bille arrive trop vite et frôle le bord supérieur opposé : elle franchit le trou !
+              m.vel.y = Math.max(m.vel.y, 0.35 * vRad);
+              m.ignoreTileId = tile.id;
+              m.ignoreTimer = 0.14;
+            }
+          }
         }
+        continue;
+      }
+
+      if (horizDist < HEX_APOTHEM * 0.90 && m.vel.y <= 0.6 && m.pos.y <= ty + 0.22 && m.pos.y >= ty - 0.20) {
+        if (this._catchMarbleOnTile(m, tile, horizDist)) return;
       }
     }
 
@@ -742,13 +1008,11 @@ export class PhysicsEngine {
       } else {
         m.vel.y = 0;
       }
-      // Frottement sur le plateau plat
       const damp = Math.max(0, 1 - 1.9 * dt);
       m.vel.x *= damp;
       m.vel.z *= damp;
     }
 
-    // Hors du monde
     if (m.pos.y < -10) {
       m.state = 'lost';
       m.mesh.visible = false;
@@ -756,65 +1020,144 @@ export class PhysicsEngine {
     }
   }
 
+  // Capture physique réaliste depuis le vol libre (zéro téléportation, vitesse conservée, rebond si trop rapide !)
   _catchMarbleOnTile(m, tile, horizDist) {
-    if (tile.type === 'freefall' && horizDist < 0.34) {
-      return false; // Passe directement par le trou central
+    const ty = trackY(tile.baseHalf);
+    const hSpeed = Math.hypot(m.vel.x, m.vel.z);
+
+    if (tile.type === 'freefall' && horizDist < 0.35) {
+      return false;
     }
+
     if (tile.type === 'trampoline') {
-      this._triggerTrampoline(tile, m);
+      if (horizDist <= 0.52) {
+        this._triggerTrampolineFromAir(tile, m);
+        return true;
+      }
+      // En dehors de la membrane élastique : simple rebond sur le plastique
+      m.pos.y = ty + 0.04;
+      m.vel.y = Math.abs(m.vel.y) * 0.42;
+      sound.bounce();
       return true;
     }
+
     if (tile.type === 'splash') {
-      this._triggerSplash(tile, m);
+      // Doit frapper le déclencheur central (r < 0.40) sans filer à l'horizontale trop vite
+      if (horizDist <= 0.40 && hSpeed < 6.0) {
+        this._triggerSplash(tile, m, m.vel.length());
+        return true;
+      }
+      m.pos.y = ty + 0.04;
+      m.vel.y = Math.abs(m.vel.y) * 0.45;
+      sound.bounce();
       return true;
     }
+
     if (tile.type === 'finish') {
+      // Si la bille survole l'arrivée beaucoup trop vite horizontalement, elle rebondit au lieu de se figer !
+      if (hSpeed > 7.4 || horizDist > 0.65) {
+        m.pos.y = ty + 0.04;
+        m.vel.y = Math.max(0.8, Math.abs(m.vel.y) * 0.42);
+        m.vel.x *= 0.82;
+        m.vel.z *= 0.82;
+        m.ignoreTileId = tile.id;
+        m.ignoreTimer = 0.22;
+        sound.bounce();
+        return true;
+      }
       this._finishMarble(m);
       return true;
     }
+
     if (tile.type === 'vortex') {
+      if (hSpeed > 9.2) {
+        // Trop rapide : rebondit sur le bord du vortex !
+        m.pos.y = ty + 0.08;
+        m.vel.y = Math.max(1.2, Math.abs(m.vel.y) * 0.5);
+        m.ignoreTileId = tile.id;
+        m.ignoreTimer = 0.22;
+        sound.bounce();
+        return true;
+      }
       const { x, z } = hexToWorld(tile.q, tile.r);
+      const r = Math.max(0.24, Math.min(0.76, horizDist));
+      const ang = Math.atan2(m.pos.z - z, m.pos.x - x);
+      const cosA = Math.cos(ang), sinA = Math.sin(ang);
+      const vR = m.vel.x * cosA + m.vel.z * sinA;
+      const vTh = -m.vel.x * sinA + m.vel.z * cosA;
       m.state = 'vortex';
       m.vortexTileId = tile.id;
-      m.vortexR = Math.max(0.38, Math.min(0.75, horizDist));
-      m.vortexAng = Math.atan2(m.pos.z - z, m.pos.x - x);
-      m.vortexOmega = 6.5;
+      m.vortexR = r;
+      m.vortexAng = ang;
+      m.vortexVr = vR * 0.4 - 0.5;
+      m.vortexVTheta = Math.max(0.8, Math.abs(vTh) + Math.abs(m.vel.y) * 0.25);
       return true;
     }
 
-    // Capture intelligente sur une piste standard (ex: réception de trampoline ou chute libre)
+    // Capture sur une piste standard : projection EXACTE sur la gouttière (zéro téléportation !)
     const def = PIECE_BY_ID[tile.type];
     if (!def || !def.ports || def.ports.length === 0) return false;
 
-    const hSpeed = Math.hypot(m.vel.x, m.vel.z);
-    const energySpeed = Math.max(2.6, Math.min(7.5, hSpeed * 0.85 + Math.abs(m.vel.y) * 0.32));
+    // Cherche le segment de la tuile le plus proche de la position actuelle et le mieux aligné avec la vitesse
+    let bestSeg = null;
+    let bestProj = null;
+    let bestScore = Infinity;
 
-    // Choisit le port d'entrée le mieux aligné avec la direction d'arrivée
-    let bestPort = localToWorldDir(def.ports[0], tile.rot);
-    if (hSpeed > 0.35) {
-      let bestDot = -Infinity;
-      const inDirX = -m.vel.x / hSpeed;
-      const inDirZ = -m.vel.z / hSpeed;
-      for (const lp of def.ports) {
-        const wp = localToWorldDir(lp, tile.rot);
-        const a = dirAngle(wp);
-        const dot = Math.cos(a) * inDirX + Math.sin(a) * inDirZ;
-        if (dot > bestDot) {
-          bestDot = dot;
-          bestPort = wp;
-        }
+    for (const lp of def.ports) {
+      const wp = localToWorldDir(lp, tile.rot);
+      const seg = this.world.buildTileSegment(tile, wp);
+      if (!seg) continue;
+      const proj = seg.closestPoint(m.pos);
+      if (proj.dist > 0.34) continue;
+
+      seg.sampleAt(proj.s, TMP_POS, TMP_TAN);
+      const vt = m.vel.x * TMP_TAN.x + m.vel.z * TMP_TAN.z;
+      // Favorise le sens de parcours aligné avec la vitesse horizontale
+      const dirPenalty = hSpeed > 0.4 ? (vt >= 0 ? 0 : 0.4) : 0;
+      const score = proj.dist + dirPenalty;
+      if (score < bestScore) {
+        bestScore = score;
+        bestSeg = seg;
+        bestProj = proj;
       }
-    } else if (def.ports.includes(3)) {
-      bestPort = localToWorldDir(3, tile.rot);
     }
 
-    const seg = this.world.buildTileSegment(tile, bestPort);
-    if (!seg) return false;
+    if (!bestSeg || !bestProj) {
+      // Hors gouttière : rebond réaliste sur le plastique de la tuile
+      m.pos.y = ty + 0.02;
+      m.vel.y = Math.abs(m.vel.y) * 0.42;
+      sound.bounce();
+      return true;
+    }
 
+    bestSeg.sampleAt(bestProj.s, TMP_POS, TMP_TAN);
+    const vt = m.vel.x * TMP_TAN.x + m.vel.z * TMP_TAN.z;
+    const vxPerp = m.vel.x - vt * TMP_TAN.x;
+    const vzPerp = m.vel.z - vt * TMP_TAN.z;
+    const vPerp = Math.hypot(vxPerp, vzPerp);
+
+    // Si la bille arrive trop vite en travers de la piste ou trop violemment -> elle rebondit hors de la gouttière !
+    if (vPerp > 3.4 || hSpeed > 9.5 || m.vel.y < -10.5) {
+      m.pos.y = ty + 0.03;
+      m.vel.y = Math.max(0.6, Math.abs(m.vel.y) * 0.45);
+      m.vel.x *= 0.85;
+      m.vel.z *= 0.85;
+      m.ignoreTileId = tile.id;
+      m.ignoreTimer = 0.16;
+      sound.bounce();
+      return true;
+    }
+
+    // Capture propre à l'abscisse exacte bestProj.s (zéro téléportation !) en conservant la vraie vitesse tangentielle !
     m.state = 'track';
-    m.segment = seg;
-    m.s = seg.length * 0.45;
-    m.speed = energySpeed;
+    m.segment = bestSeg;
+    m.s = bestProj.s;
+    if (Math.abs(vt) > 0.45) {
+      m.speed = vt;
+    } else {
+      // Chute quasi verticale depuis un étage supérieur : légère conversion de l'énergie de chute le long du canal
+      m.speed = Math.min(3.4, Math.abs(vt) + Math.abs(m.vel.y) * 0.28);
+    }
     m.flippedThisSeg = false;
     sound.place();
     return true;
@@ -823,6 +1166,7 @@ export class PhysicsEngine {
   _finishMarble(m) {
     m.state = 'finished';
     m.speed = 0;
+    m.vel.set(0, 0, 0);
     m.segment = null;
     this.totalFinished += 1;
     sound.finish();
@@ -842,7 +1186,6 @@ export class PhysicsEngine {
         const dSq = a.pos.distanceToSquared(b.pos);
         if (dSq >= minDistSq || dSq < 1e-8) continue;
 
-        // Collision élastique 1D sur le même segment
         if (a.state === 'track' && b.state === 'track' &&
             a.segment?.meta.tileId === b.segment?.meta.tileId &&
             a.segment?.meta.connectorId === b.segment?.meta.connectorId) {
@@ -860,7 +1203,6 @@ export class PhysicsEngine {
           if (diff >= 0) { a.s -= push; b.s += push; }
           else { a.s += push; b.s -= push; }
         } else if (a.state === 'free' && b.state === 'free') {
-          // Collision élastique 3D libre
           const dist = Math.sqrt(dSq);
           const n = new THREE.Vector3().subVectors(b.pos, a.pos).divideScalar(dist);
           const relVel = new THREE.Vector3().subVectors(b.vel, a.vel).dot(n);
@@ -908,8 +1250,7 @@ export class PhysicsEngine {
       p.mesh.position.addScaledVector(p.vel, dt);
       p.mesh.rotation.x += 6 * dt;
       p.mesh.rotation.y += 5 * dt;
-      const sc = Math.max(0.01, p.life);
-      p.mesh.scale.setScalar(sc);
+      p.mesh.scale.setScalar(Math.max(0.01, p.life));
     }
   }
 
@@ -952,7 +1293,6 @@ export class PhysicsEngine {
       }
     }
 
-    // Déploiement des lamelles du Pont (Obstacle)
     for (const conn of this.world.connectors.values()) {
       if (conn.type !== 'bridge') continue;
       const cm = this.connectorMeshes.get(conn.id);

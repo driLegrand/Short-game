@@ -60,6 +60,35 @@ export class TrackSegment {
     return new THREE.Vector3().lerpVectors(this.points[lo], this.points[hi], t);
   }
 
+
+  // Projette une position 3D sur le point le plus proche du segment (zéro téléportation)
+  closestPoint(pos) {
+    let bestDistSq = Infinity;
+    let bestS = 0;
+    const ab = new THREE.Vector3();
+    const ap = new THREE.Vector3();
+    const proj = new THREE.Vector3();
+
+    for (let i = 0; i < this.points.length - 1; i++) {
+      const a = this.points[i];
+      const b = this.points[i + 1];
+      ab.subVectors(b, a);
+      const lenSq = ab.lengthSq();
+      let t = 0;
+      if (lenSq > 1e-10) {
+        ap.subVectors(pos, a);
+        t = Math.max(0, Math.min(1, ap.dot(ab) / lenSq));
+      }
+      proj.copy(a).addScaledVector(ab, t);
+      const dSq = proj.distanceToSquared(pos);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestS = this.cumLen[i] + t * (this.cumLen[i + 1] - this.cumLen[i]);
+      }
+    }
+    return { s: bestS, dist: Math.sqrt(bestDistSq) };
+  }
+
   curvatureAt(s) {
     const ds = 0.09;
     if (this.length < 0.2) return 0;
@@ -482,12 +511,15 @@ export class World {
       }
       case 'freefall': {
         const pIn = portPos(localEnter);
-        return makeSeg(sampleLine(pIn, center, 10), null, { dropsAtEnd: true });
+        const rimDir = new THREE.Vector3().subVectors(pIn, center).normalize();
+        const holeRim = center.clone().addScaledVector(rimDir, 0.34);
+        return makeSeg(sampleLine(pIn, holeRim, 8), null, { dropsAtEnd: true });
       }
       case 'vortex': {
         const pIn = portPos(localEnter);
-        const rimPt = new THREE.Vector3().lerpVectors(pIn, center, 0.25);
-        return makeSeg(sampleLine(pIn, rimPt, 6), null, { entersVortex: true });
+        const rimDir = new THREE.Vector3().subVectors(pIn, center).normalize();
+        const rimPt = center.clone().addScaledVector(rimDir, 0.76);
+        return makeSeg(sampleLine(pIn, rimPt, 5), null, { entersVortex: true });
       }
       case 'splash': {
         if (preferredLocalExit !== null) {
@@ -501,13 +533,22 @@ export class World {
         return makeSeg(sampleLine(pIn, center, 10), null, { triggersTrampoline: true });
       }
       case 'transfer': {
+        const rotRad = -tile.rot * (Math.PI / 3);
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+        const cupStart = new THREE.Vector3(cx - 0.54 * cosR, y, cz + 0.54 * sinR);
+        const cupEnd = new THREE.Vector3(cx + 0.54 * cosR, y, cz - 0.54 * sinR);
+        if (preferredLocalExit === 0) {
+          // Segment de sortie continue depuis le 3e bras (+0.54) jusqu'au port 0 (+0.866)
+          return makeSeg(sampleLine(cupEnd, portPos(0), 6), 0);
+        }
         if (localEnter === 3) {
-          const pIn = portPos(3);
-          const near = new THREE.Vector3().lerpVectors(pIn, center, 0.18);
-          return makeSeg(sampleLine(pIn, near, 5), 0, { entersTransfer: true });
+          // Segment d'entrée continue du port 3 (-0.866) jusqu'au 1er bras (-0.54)
+          return makeSeg(sampleLine(portPos(3), cupStart, 6), 0, { entersTransfer: true });
         }
         if (localEnter === 0) {
-          return makeSeg(sampleLine(portPos(0), portPos(3), 12), 3);
+          // Entrée à contresens : bute physiquement contre le 3e bras et rebondit
+          return makeSeg(sampleLine(portPos(0), cupEnd, 6), null, { bouncesBackAtEnd: true });
         }
         return null;
       }
@@ -561,7 +602,7 @@ export class World {
       tileType: 'spiral',
       entryPort: worldEnterPort,
       exitPort: localToWorldDir(0, tile.rot),
-      maxLateralAcc: 999
+      maxLateralAcc: 95.0
     });
   }
 }
