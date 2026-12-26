@@ -2,260 +2,120 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#080b0f" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>STRATE ZÉRO</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='28' fill='%230b1015'/%3E%3Crect x='54' y='24' width='84' height='92' rx='8' fill='%23232c33' stroke='%23d9933b' stroke-width='5'/%3E%3Cpolygon points='54,116 138,116 96,174' fill='%235a6870' stroke='%23d9933b' stroke-width='4'/%3E%3Cline x1='54' y1='56' x2='138' y2='56' stroke='%23d9933b' stroke-width='3'/%3E%3Cline x1='54' y1='86' x2='138' y2='86' stroke='%23d9933b' stroke-width='3'/%3E%3C/svg%3E" />
-  <link rel="manifest" href="manifest.json?v=sz15" />
-  <link rel="stylesheet" href="css/style.css?v=sz15" />
-  <link rel="preload" as="image" href="assets/ui/relay_icons.png" />
-  <link rel="preload" as="image" href="assets/ui/console_rail.png" />
-  <link rel="preload" as="image" href="assets/ui/relay_plate.png" />
-  <link rel="preload" as="image" href="assets/ui/steel_beam.png" />
-  <link rel="preload" as="image" href="assets/ui/steel_plate_9slice.png" />
-  <link rel="preload" as="image" href="assets/ui/steel_brushed_tile.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>GraviTrack 3D — Bac à sable</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <!-- 100% FULLSCREEN INTERACTIVE 2D CANVAS (Hangar / Carte / Foreuse 2D) -->
-    <canvas id="world-canvas" class="world-canvas"></canvas>
+  <div id="canvas-container"></div>
 
-    <!-- ================================================================
-         OVERLAY 1: HANGAR POLAIRE (Menu Principal)
-         ================================================================ -->
-    <header id="hud-hangar-top" class="hangar-top">
-      <div class="hangar-brand-row">
-        <div>
-          <div class="rivet-kicker">BASE POLAIRE · PUITS 00</div>
-          <h1 class="hangar-title">STRATE ZÉRO</h1>
-        </div>
-        <div class="hud-right-btns">
-          <button class="steel-btn icon" id="btn-base-help" aria-label="Guide">?</button>
-          <button class="steel-btn icon" id="btn-base-sound" aria-label="Son">♪</button>
-          <button class="steel-btn icon" id="btn-base-sys" aria-label="Système">⚙</button>
-        </div>
-      </div>
-      <div class="hangar-metrics">
-        <span class="gauge-chip amber" id="base-cores">◆ 0 CAROTTES</span>
-        <span class="gauge-chip" id="base-record">RECORD 0 m</span>
-        <span class="gauge-chip green" id="base-wins">0 VICTOIRE</span>
-      </div>
-    </header>
-
-    <footer id="hud-hangar-bottom" class="hangar-bottom">
-      <div id="base-resume-box" class="resume-plate hidden">
-        <div class="resume-plate-info">
-          <strong id="resume-title">EXPÉDITION EN COURS</strong>
-          <span id="resume-sub">Strate I · 0 m</span>
-        </div>
-        <div style="display:flex;gap:5px;">
-          <button class="plate-btn green sm" id="btn-resume-run">REPRENDRE</button>
-          <button class="plate-btn red sm" id="btn-abandon-run" title="Abandonner">✕</button>
-        </div>
-      </div>
-
-      <button id="hangar-keepsake-row" class="keepsake-bar hidden" type="button">
-        <span class="ks-lbl">SOUVENIR DE DÉPART</span>
-        <strong class="ks-val" id="val-hangar-ks">AUCUN</strong>
-        <span class="ks-act">CHOISIR ▸</span>
-      </button>
-
-      <div class="chassis-plaque" id="chassis-plaque">
-        <div class="plaque-head">
-          <span class="plaque-name" id="plaque-name">L'ENCLUME</span>
-          <span class="plaque-tag" id="plaque-tag">BLINDAGE &amp; RÉPARATION</span>
-        </div>
-        <div class="plaque-desc" id="plaque-desc"></div>
-        <div class="plaque-specs" id="plaque-specs"></div>
-      </div>
-
-      <div class="hangar-dock">
-        <button class="plate-btn steel hangar-side" id="btn-hangar-pressure">
-          <span class="hs-lbl">PRESSION</span>
-          <strong class="hs-val amber" id="val-hangar-p">P1</strong>
-        </button>
-        <button class="plate-btn launch-lever" id="btn-start-run">
-          <span class="lever-main" id="launch-main">OUVRIR LE PUITS</span>
-          <span class="lever-sub" id="launch-sub">DESCENDRE EN STRATE I</span>
-        </button>
-        <button class="plate-btn steel hangar-side" id="btn-hangar-bench">
-          <span class="hs-lbl">ÉTABLI</span>
-          <strong class="hs-val green" id="val-hangar-bench">PLANS</strong>
-          <span class="bench-dot hidden" id="bench-dot"></span>
-        </button>
-      </div>
-    </footer>
-
-    <!-- ================================================================
-         OVERLAY 1B: TABLE À DESSIN BLUEPRINT (Hades Mechanic Unlocks)
-         ================================================================ -->
-    <header id="hud-bp-top" class="bp-hud-top hidden">
-      <div class="hud-r1">
-        <div class="hud-left-meta">
-          <button class="steel-btn" id="btn-bp-back">◀ HANGAR</button>
-          <span class="stratum-plate">ÉTABLI · DÉBLOCAGES</span>
-        </div>
-        <div class="hud-right-btns">
-          <span class="gauge-chip amber" id="bp-cores">◆ 0</span>
-        </div>
-      </div>
-      <div class="bp-asc-row" id="bp-asc-row"></div>
-    </header>
-
-    <footer id="hud-bp-bottom" class="bp-hud-bottom hidden">
-      <div class="bp-inspect-plate" id="bp-inspect-plate">
-        <div class="bpi-head">
-          <strong class="plaque-name" id="bpi-name">VANNE DE PURGE</strong>
-          <span class="brass-tag" id="bpi-lv">NIV 0 / 1</span>
-        </div>
-        <div class="bpi-desc" id="bpi-desc">Touchez un nœud sur le plan bleu pour inspecter et débloquer une mécanique permanente.</div>
-        <div class="bpi-actions">
-          <div class="bpi-pips" id="bpi-pips"></div>
-          <button class="plate-btn green" id="btn-bp-buy">DÉBLOQUER</button>
-        </div>
-      </div>
-    </footer>
-
-    <!-- ================================================================
-         OVERLAY 2: COUPE GÉOLOGIQUE MAP HUD
-         ================================================================ -->
-    <header id="hud-map-top" class="map-hud-top hidden">
-      <div class="hud-r1">
-        <div class="hud-left-meta">
-          <span class="stratum-plate" id="map-stratum">STRATE I</span>
-          <span class="depth-readout" id="map-depth">0 m</span>
-          <span class="turn-readout" id="map-asc">P1</span>
-        </div>
-        <div class="hud-right-btns">
-          <button class="steel-btn" id="btn-map-deck" title="Voir votre Chargeur de Relais">▤<span id="map-deck-count">10</span></button>
-          <button class="steel-btn" id="btn-map-rig">RIG</button>
-          <button class="steel-btn" id="btn-map-relics">◈<span id="map-relic-count">0</span></button>
-          <button class="steel-btn icon" id="btn-map-help">?</button>
-          <button class="steel-btn icon" id="btn-map-sys">⚙</button>
-        </div>
-      </div>
-      <div class="hud-r2" id="map-stats-bar"></div>
-    </header>
-
-    <footer id="hud-map-bottom" class="map-hud-bottom hidden">
-      <div class="map-target-plate" id="map-target-plate">
-        <div class="mtp-info">
-          <strong id="mtp-title">SONDE GÉOLOGIQUE</strong>
-          <span id="mtp-sub">Touchez une cavité éclairée en ambre pour inspecter ou descendre.</span>
-        </div>
-        <button class="plate-btn green hidden" id="btn-map-enter">DESCENDRE</button>
-      </div>
-    </footer>
-
-    <!-- ================================================================
-         OVERLAY 3: DRILLING DECKBUILDER HUD
-         ================================================================ -->
-    <header id="hud-top" class="hud-top hidden">
-      <div class="hud-r1">
-        <div class="hud-left-meta">
-          <span class="stratum-plate" id="hud-stratum">STRATE I</span>
-          <span class="depth-readout" id="hud-depth">0 / 42 m</span>
-          <span class="turn-readout" id="hud-turn">T1</span>
-        </div>
-        <div class="hud-right-btns">
-          <button class="steel-btn" id="btn-deck-view" title="Chargeur complet">▤<span id="hud-deck-count">10</span></button>
-          <button class="steel-btn" id="btn-relics" title="Reliques">◈<span id="hud-relic-count">0</span></button>
-          <button class="steel-btn" id="btn-crew-info" title="Équipage &amp; Ponts">♦<span id="hud-crew-count">4</span></button>
-          <button class="steel-btn icon" id="btn-help" title="Guide">?</button>
-          <button class="steel-btn icon" id="btn-sound" title="Audio">♪</button>
-          <button class="steel-btn icon" id="btn-sys" title="Système">⚙</button>
-        </div>
-      </div>
-
-      <div class="depth-bar-track" aria-label="Progression de perçage">
-        <div class="depth-bar-fill" id="depth-bar-fill"></div>
-        <div class="depth-ms-mark" id="depth-ms-0" style="left:50%;"></div>
-        <div class="depth-ms-mark boss hidden" id="depth-ms-1" style="left:66%;"></div>
-      </div>
-
-      <div class="hud-r2">
-        <div class="stat-gauge" id="pill-hull" title="Coque actuelle (+Bouclier ce tour)">
-          <span class="sg-lbl">COQUE</span>
-          <strong class="sg-val green" id="val-hull">26/26</strong>
-          <span class="sg-arm hidden" id="val-armor">+0🛡</span>
-        </div>
-        <div class="stat-gauge" title="Multiplicateur de forage actif">
-          <span class="sg-lbl">MULT</span>
-          <strong class="sg-val" id="val-mult">×1</strong>
-        </div>
-        <div class="stat-gauge">
-          <span class="sg-lbl">FER</span>
-          <strong class="sg-val" id="val-scrap">20</strong>
-        </div>
-        <div class="stat-gauge">
-          <span class="sg-lbl">◆</span>
-          <strong class="sg-val amber" id="val-cores">0</strong>
-        </div>
-      </div>
-
-      <div class="threat-plate clickable" id="threat-strip" role="button" tabindex="0">
-        <div class="threat-head">
-          <span class="led red" id="threat-led"></span>
-          <span class="threat-sector" id="threat-sector">GALERIE</span>
-          <span class="threat-preview" id="threat-preview">Poche : 21 m</span>
-          <span class="threat-more">DÉTAIL ▸</span>
-        </div>
-        <div class="threat-chips" id="threat-chips"></div>
-      </div>
-    </header>
-
-    <!-- Floating Toast Notifications -->
-    <div id="toast-box" class="toast-box"></div>
-
-    <!-- Contextual Selected Deck Sheet -->
-    <div id="deck-sheet" class="deck-sheet hidden">
-      <div class="deck-sheet-head">
-        <div class="deck-sheet-title-row">
-          <span class="led amber" id="ds-dot"></span>
-          <strong id="ds-name">PONT</strong>
-          <span class="brass-tag" id="ds-lv">NIV 1</span>
-        </div>
-        <button class="steel-btn icon sm" id="ds-close">✕</button>
-      </div>
-      <div class="deck-sheet-body" id="ds-body"></div>
+  <!-- Barre supérieure -->
+  <header id="top-bar">
+    <div class="brand">
+      <span class="brand-hex">⬡</span>
+      <span class="brand-name">GraviTrack <strong>3D</strong></span>
     </div>
 
-    <!-- Fixed Bottom Deckbuilder Hand Dock -->
-    <footer id="hud-bottom" class="hud-bottom hidden">
-      <div class="hand-toolbar">
-        <div class="hand-tools-left">
-          <div class="steam-orb" id="orb-steam" title="Vapeur disponible ce tour">⚡ 3/3</div>
-          <button class="steel-btn sm" id="btn-pile-draw" title="Chargeur / Retour">▤ <span id="val-draw">6</span> · ↺ <span id="val-disc">0</span></button>
-          <button class="plate-btn ice sm hidden" id="btn-purge" title="Purger 1 pont 🔥 CHAUD (1×/tour)">PURGE 🔥</button>
-        </div>
-        <div class="hand-tools-right">
-          <span class="move-pill" id="pill-moves" title="Touchez un spécialiste puis un pont pour le déplacer">♦ 1 MVT</span>
-          <button class="plate-btn sm end-turn-btn" id="btn-end-turn">FIN DU TOUR ▶</button>
-        </div>
-      </div>
-      <div class="card-hand" id="card-hand"></div>
-    </footer>
+    <div class="sim-controls">
+      <button id="btn-play" class="btn btn-primary" title="Lancer / Reprendre (Espace)">
+        <span class="icon">▶</span><span class="label">Lancer</span>
+      </button>
+      <button id="btn-pause" class="btn" title="Pause (Espace)" disabled>
+        <span class="icon">⏸</span><span class="label">Pause</span>
+      </button>
+      <button id="btn-reset" class="btn" title="Réinitialiser les billes et mécanismes">
+        <span class="icon">↺</span><span class="label">Réinit.</span>
+      </button>
+      <button id="btn-follow" class="btn" title="Suivre une bille (F)">
+        <span class="icon">🎥</span><span class="label">Suivre</span>
+      </button>
+    </div>
 
-    <!-- ================================================================
-         RIVETED STEEL & BLUEPRINT MODALS
-         ================================================================ -->
-    <div id="modal-backdrop" class="modal-backdrop hidden">
-      <div class="modal-plate" id="modal-card">
-        <div class="modal-head">
-          <strong class="modal-title" id="modal-title">APPAREIL</strong>
-          <button class="steel-btn icon sm" id="modal-close">✕</button>
+    <div class="right-controls">
+      <select id="demo-select" class="select-demo" aria-label="Choisir un circuit">
+        <option value="starter">Démo 1 : Starter</option>
+        <option value="obstacle">Démo 2 : Obstacle</option>
+        <option value="physics">Démo 3 : Défi Physique</option>
+        <option value="empty">Plateau vide</option>
+      </select>
+      <div id="score-pill" class="score-pill" title="Billes arrivées / lancées">
+        🏁 <span id="score-finished">0</span>/<span id="score-total">0</span>
+      </div>
+      <button id="btn-sound" class="btn btn-icon" title="Activer / couper le son">🔊</button>
+      <button id="btn-help" class="btn btn-icon" title="Aide et raccourcis">?</button>
+    </div>
+  </header>
+
+  <!-- Bandeau contextuel d'aide à la pose -->
+  <div id="context-bar">
+    <span id="context-piece-name" class="context-title">Virage 60°</span>
+    <span id="context-hint" class="context-hint">Cliquez sur un hexagone pour poser.</span>
+    <div class="context-actions">
+      <button id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de 60° (R)">↻ 60°</button>
+      <button id="btn-start-balls" class="btn btn-sm hidden" title="Nombre de billes au départ">Billes : <span id="start-balls-val">1</span></button>
+      <button id="btn-cancel-ctx" class="btn btn-sm hidden" title="Annuler (Échap)">✕ Annuler</button>
+    </div>
+  </div>
+
+  <!-- Toast de notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Palette de construction en bas -->
+  <footer id="toolbar">
+    <div class="toolbar-tabs">
+      <button class="tab-btn active" data-cat="base">Tuiles de base</button>
+      <button class="tab-btn" data-cat="structure">Blocs &amp; Rails</button>
+      <button class="tab-btn" data-cat="action">Pièces d'action</button>
+      <button class="tab-btn" data-cat="tools">Outils</button>
+      <button id="btn-toggle-toolbar" class="tab-collapse" title="Réduire / agrandir la barre">▾</button>
+    </div>
+    <div id="palette-items" class="palette-items"></div>
+  </footer>
+
+  <!-- Modale d'aide -->
+  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Guide rapide — GraviTrack 3D</h2>
+        <button id="btn-close-help" class="btn btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="help-grid">
+          <div>
+            <h3>Caméra (PC &amp; Mobile)</h3>
+            <ul>
+              <li><strong>Rotation :</strong> glisser à 1 doigt ou clic gauche maintenu.</li>
+              <li><strong>Zoom :</strong> pincer à 2 doigts ou molette souris.</li>
+              <li><strong>Déplacement :</strong> glisser à 2 doigts ou clic droit maintenu.</li>
+              <li><strong>Suivi bille :</strong> bouton 🎥 (ou touche <code>F</code>) pour suivre une bille active.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Construction</h3>
+            <ul>
+              <li><strong>Poser / Empiler :</strong> clic court ou tap sur un hexagone.</li>
+              <li><strong>Tourner (60°) :</strong> bouton <code>↻ 60°</code> ou touche <code>R</code>.</li>
+              <li><strong>Rails, Pont &amp; Tyrolienne :</strong> cliquez sur la tuile de départ puis sur une tuile alignée (1 à 4 hexagones d'écart, jusqu'à 5 pour la tyrolienne).</li>
+              <li><strong>Superposition (Chute libre / Vortex) :</strong> posez un bloc de hauteur sur une tuile pour créer un pilier ajouré et construire par-dessus.</li>
+            </ul>
+          </div>
         </div>
-        <div class="modal-body" id="modal-body"></div>
+        <div class="help-physics">
+          <h3>Physique hybride</h3>
+          <p>Les billes accélèrent réellement selon la pente, se percutent élastiquement, sont propulsées par le <strong>Canon magnétique</strong>, sautent en parabole sur le <strong>Trampoline</strong>, et peuvent même <strong>dérailler</strong> si elles arrivent trop vite dans un <strong>Virage serré 120°</strong> !</p>
+        </div>
       </div>
     </div>
   </div>
 
-  <script src="js/audio.js?v=sz15"></script>
-  <script src="js/data.js?v=sz15"></script>
-  <script src="js/engine.js?v=sz15"></script>
-  <script src="js/render.js?v=sz16"></script>
-  <script src="js/ui.js?v=sz15"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

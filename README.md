@@ -1,61 +1,35 @@
-# STRATE ZÉRO — Foreuse Abyssale
+# GraviTrack 3D — Bac à sable Web (PC & Mobile)
 
-**STRATE ZÉRO** est un jeu web roguelite tactique au tour par tour en coupe 2D verticale, jouable sur mobile (PWA portrait) et ordinateur, sans dépendance externe ni étape de build.
+Jeu de construction de circuits à billes 3D dans le navigateur, inspiré du jeu physique **GraviTrax** (coffrets *Starter* et *Obstacle*). Entièrement statique, conçu pour un déploiement direct sur **GitHub Pages** sans aucune étape de compilation.
 
-Vous commandez une foreuse polaire à 5 ponts empilés qui plonge sous la banquise à travers **4 strates géologiques** jusqu'au *Verrou de Strate Zéro*. À chaque tour, vous répartissez votre **Vapeur**, déployez vos **Spécialistes** et exploitez la **physique verticale** (la chaleur monte ▲, l'eau coule vers le bas ▼, les ponts s'amplifient entre étages) pour contrer les menaces télégraphiées et percer chaque secteur.
+## Déploiement sur GitHub Pages
 
----
+1. Décompressez cette archive à la racine de votre dépôt GitHub (ou dans un dossier `/docs`).
+2. Vérifiez que `index.html` se trouve bien à la racine choisie.
+3. Dans votre dépôt GitHub : **Settings → Pages → Build and deployment** → sélectionnez votre branche (`main`) et le dossier (`/` ou `/docs`), puis enregistrez.
+4. Ouvrez l'URL générée sur PC ou smartphone.
 
-## Contenu du jeu
+> Pour tester en local, servez simplement le dossier via un petit serveur HTTP (les modules ES nécessitent HTTP/HTTPS) :
+> ```bash
+> python3 -m http.server 8000
+> ```
+> Puis ouvrez `http://localhost:8000`.
 
-- **3 Châssis asymétriques** : *L'Enclume* (blindage & réparation), *La Salamandre* (surcharge thermique), *L'Astrolabe* (sonar & économie).
-- **14 Ponts uniques (28 spécialisations A/B)** : Foreuse, Chaudière, Pompes, Dortoir, Atelier, Sonar, Échangeur Cryo, Serre Thermique, Chambre Surcharge, Sas de Pression, Turbine Cinétique, Extracteur de Veine, Infirmerie, Relais de Commande.
-- **36 Reliques d'ingénierie** modifiant les règles (inversion thermique, vapeur vive, siphon de cale, condensateur écho, noyau cryogénique, etc.).
-- **5 Classes de spécialistes & 16 Traits combinables** avec gestion de la fatigue, du moral et du bonus *Reposé*.
-- **4 Strates géologiques** (*Banquise Basse*, *Pergélisol Fracturé*, *Veines Hydrothermales*, *L'Abîme*), **24 menaces variées** et **4 Boss multi-phases**.
-- **12 Événements de camp d'expédition** sans répétition au cours d'une descente, **Ateliers souterrains** (réagencement gratuit des ponts avec aperçu des synergies, réparations, repos d'équipage, reliques et spécialisations Niv.2) et **Table à dessin Blueprint** (8 améliorations permanentes + 5 paliers de Pression P1–P5).
-- **Audio procédural Web Audio API** (forage, vapeur, purges, bouclier, alarmes, victoire/défaite) et **Manuel / Archives intégrés** (Guide, 14 Ponts, 36 Reliques).
+## Pièces disponibles
 
----
+- **Structure & Connexions :** Grand bloc (+1 niveau), Demi-bloc (+0,5 niveau), Rail automatique (court, moyen, long), Pont (*Obstacle*), Tyrolienne (*Obstacle*).
+- **Tuiles de base :** Départ (1 à 3 billes), Arrivée, Ligne droite, Virage 60°, Virage serré 120°, Double virage, Croisement 3 voies, Collecteur 3-en-1, Aiguillage alternant, Chute libre, Vortex, Splash.
+- **Pièces d'action :** Canon magnétique, Trampoline (avec aperçu parabolique), Spirale (2 niveaux), Transfert à bras basculants (*Obstacle*).
 
-## Lancer le jeu en local
+## Physique hybride 3D
 
-Le projet est 100 % statique (HTML / CSS / JS Vanilla). Ouvrez simplement un serveur HTTP local à la racine du dépôt :
+- **Dans les pistes et rails :** guidage analytique continu sans accrochage sur les raccords, régi par la gravité réelle, l'inertie de rotation d'une sphère pleine ($5/7\,g\sin\theta$), les frottements et la force centrifuge.
+- **Hors piste & en l'air :** bascule automatique en trajectoire balistique 3D libre (chute libre, vortex, trampoline, fin de rail ouverte, ou déraillement par vitesse excessive dans un virage serré 120°).
+- **Interactions :** collisions élastiques bille-bille, propulsion magnétique du canon, bascule mécanique du transfert, déploiement du pont et glisse de la nacelle de tyrolienne.
 
-```bash
-python3 -m http.server 8080
-```
+## Commandes
 
-Puis ouvrez `http://localhost:8080` dans votre navigateur.
-
----
-
-## Architecture du répertoire
-
-```text
-.
-├── index.html          # Point d'entrée HTML & overlays HUD
-├── manifest.json       # Manifeste PWA (installation mobile portrait)
-├── css/
-│   └── style.css       # Interface acier riveté, cuivre et glace
-├── js/
-│   ├── audio.js        # Synthétiseur Web Audio procédural
-│   ├── data.js         # Registre d'assets, châssis, ponts, reliques, strates & événements
-│   ├── engine.js       # Moteur tactique, physique verticale, simulation exacte & sauvegardes
-│   ├── render.js       # Rendu Canvas 2D (Hangar, Plans, Carte géologique, Coupe 2D & VFX)
-│   └── ui.js           # Contrôleur HUD, modales, Archives/Codex & raccourcis clavier
-└── assets/
-    ├── bg/             # Décors Hangar, Carte, Table Blueprint & 4 Strates
-    ├── crew/           # Portraits & spritesheets animés (4 frames) des 5 spécialistes
-    ├── decks/          # Intérieurs peints des ponts
-    ├── fx/             # Flipbooks & spritesheets peints (flammes, vapeur, étincelles, eau, machinerie des ponts, menaces/bouclier, cristaux parallaxe)
-    ├── rigs/           # 3 Châssis & tête de foreuse multicouche (collier blindé + tarière hélicoïdale 12 frames)
-    └── scenes/         # Bannières Boss, Ateliers, Camps, Victoire & Défaite
-```
-
----
-
-## Commandes & raccourcis
-
-- **Tactile / Souris** : touchez `+`/`−` sur un pont pour doser la Vapeur, touchez le badge **VAP** pour réinitialiser la répartition, touchez un spécialiste puis un pont pour le déplacer (les ponts `★ MÉTIER` s'illuminent), touchez le bandeau de menaces pour la prévision exacte du tour.
-- **Clavier (ordinateur)** : `←` / `→` change de châssis dans le Hangar, `Échap` ferme les modales et panneaux.
+- **Caméra :** glisser à 1 doigt / clic gauche maintenu (rotation), pincer à 2 doigts / molette (zoom), glisser à 2 doigts / clic droit (déplacement).
+- **Construction :** clic court ou tap sur un hexagone pour poser/empiler. Pour **Rail**, **Pont** ou **Tyrolienne**, cliquez sur la tuile de départ puis sur la tuile d'arrivée alignée.
+- **Empilage vertical :** poser un Grand bloc ou Demi-bloc au-dessus d'une tuile crée automatiquement un pilier ajouré permettant de placer une *Chute libre* ou un *Vortex* directement au-dessus d'une autre tuile (par ex. un *Splash*).
+- **Raccourcis clavier (PC) :** `R` (tourner de 60°), `Espace` (Lancer/Pause), `Suppr` (outil Suppression), `F` (caméra de suivi), `Échap` (annuler la sélection).
