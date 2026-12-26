@@ -34,7 +34,6 @@ Jeu de construction de circuits à billes 3D dans le navigateur, inspiré du jeu
 - **Empilage vertical :** poser un Grand bloc ou Demi-bloc au-dessus d'une tuile crée automatiquement un pilier ajouré permettant de placer une *Chute libre* ou un *Vortex* directement au-dessus d'une autre tuile (par ex. un *Splash*).
 - **Raccourcis clavier (PC) :** `R` (tourner de 60°), `Espace` (Lancer/Pause), `Suppr` (outil Suppression), `F` (caméra de suivi), `Échap` (annuler la sélection).
 
-## Assets visuels inclus
+## Structure plate (prête pour GitHub Pages)
 
-- `assets/textures/` : 20 textures PNG haute résolution (512×512) pour chaque type de tuile (canaux métalliques, flèches directionnelles, avertissements virage serré), les alvéoles du plateau, les flancs nervurés avec joints séparateurs des blocs de hauteur, et l'aluminium brossé des rails.
-- `assets/icons/` : 24 icônes vectorielles SVG dédiées pour la barre d'outils.
+Tous les fichiers (`index.html`, `style.css`, modules `.js`, textures `tile_*.png` / `block_*.png` et icônes `icon_*.svg`) sont placés **directement à la racine** de l'archive : il suffit de tout sélectionner et de glisser-déposer dans votre dépôt GitHub sans gérer de sous-dossiers.
