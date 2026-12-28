@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { PIECE_CATALOG, PIECE_BY_ID } from './config.js';
-import { hexToWorld, isInsideBoard, halfToY } from './hex.js';
+import { hexToWorld, isInsideBoard, halfToY, getAlignedDirection, oppositeDir } from './hex.js';
 import { World } from './world.js';
 import {
   buildBoardMesh, buildItemMesh, buildConnectorMesh,
@@ -20,10 +20,20 @@ const state = {
   startBallCount: 'auto',
   platformManualHalf: null,
   connectorStartTileId: null,
+  movingItemId: null,
+  underPlatformMode: false,
+  altHeld: false,
+  hoverHit: null,
   hoverHex: null,
+  lastPointerPos: null,
   followMode: false,
   followIndex: 0
 };
+
+// --- Historique Undo / Redo ---
+const MAX_UNDO = 40;
+const undoStack = [];
+const redoStack = [];
 
 // --- Initialisation Three.js ---
 const container = document.getElementById('canvas-container');
@@ -93,7 +103,7 @@ scene.add(itemsGroup, connectorsGroup, helpersGroup);
 const itemMeshes = new Map();
 const connectorMeshes = new Map();
 
-// Anneau de sélection pour la première tuile d'un connecteur (rail / pont / tyrolienne)
+// Anneau de sélection (départ de connecteur ou pièce en cours de déplacement)
 const selectRing = new THREE.Mesh(
   new THREE.RingGeometry(0.86, 1.04, 6),
   MATS.selectHighlight
@@ -103,8 +113,25 @@ selectRing.rotation.z = Math.PI / 6;
 selectRing.visible = false;
 helpersGroup.add(selectRing);
 
+// Anneau de survol sur pièce existante (PC : feedback visuel immédiat)
+const hoverRingMat = new THREE.MeshBasicMaterial({
+  color: 0x0284c7,
+  transparent: true,
+  opacity: 0.72,
+  side: THREE.DoubleSide
+});
+const hoverRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.88, 1.03, 6),
+  hoverRingMat
+);
+hoverRing.rotation.x = -Math.PI / 2;
+hoverRing.rotation.z = Math.PI / 6;
+hoverRing.visible = false;
+helpersGroup.add(hoverRing);
+
 let ghostGroup = null;
 let trampArcPreview = null;
+let connectorGhost = null;
 
 // --- Moteur physique ---
 const physics = new PhysicsEngine(world, scene, itemMeshes, connectorMeshes);
@@ -138,6 +165,156 @@ function rebuildSceneMeshes() {
 
 world.onChange = rebuildSceneMeshes;
 
+// --- Helpers Undo / Redo ---
+function pushUndo() {
+  undoStack.push(world.exportSnapshot());
+  if (undoStack.length > MAX_UNDO) undoStack.shift();
+  redoStack.length = 0;
+  syncUndoButtons();
+}
+
+function clearUndoHistory() {
+  undoStack.length = 0;
+  redoStack.length = 0;
+  syncUndoButtons();
+}
+
+function performUndo() {
+  if (!undoStack.length) return;
+  if (physics.running) {
+    physics.pause();
+    syncSimButtons();
+  }
+  redoStack.push(world.exportSnapshot());
+  const snap = undoStack.pop();
+  state.connectorStartTileId = null;
+  state.movingItemId = null;
+  hideContextMenu();
+  world.importSnapshot(snap);
+  sound.rotate();
+  syncUndoButtons();
+  updateContextBar();
+  refreshHoverFromLastPointer();
+}
+
+function performRedo() {
+  if (!redoStack.length) return;
+  if (physics.running) {
+    physics.pause();
+    syncSimButtons();
+  }
+  undoStack.push(world.exportSnapshot());
+  const snap = redoStack.pop();
+  state.connectorStartTileId = null;
+  state.movingItemId = null;
+  hideContextMenu();
+  world.importSnapshot(snap);
+  sound.rotate();
+  syncUndoButtons();
+  updateContextBar();
+  refreshHoverFromLastPointer();
+}
+
+// --- Mode Sous dalle (passage à travers les plaques transparentes) ---
+function isUnderPlatformActive() {
+  return state.underPlatformMode || state.altHeld;
+}
+
+function syncUnderPlatformVisuals() {
+  const active = isUnderPlatformActive();
+  if (MATS.platformGlass) {
+    MATS.platformGlass.opacity = active ? 0.16 : 0.48;
+    MATS.platformGlass.needsUpdate = true;
+  }
+  btnUnderPlatform.classList.toggle('btn-under-active', active);
+  refreshHoverFromLastPointer();
+}
+
+function getMovingIgnoreIds() {
+  if (!state.movingItemId) return null;
+  const item = world.items.get(state.movingItemId);
+  if (!item) return null;
+  if (item.platformGroupId) {
+    const ids = new Set();
+    for (const it of world.items.values()) {
+      if (it.platformGroupId === item.platformGroupId) ids.add(it.id);
+    }
+    return ids;
+  }
+  return new Set([item.id]);
+}
+
+// --- Résolution unifiée de la hauteur de pose (dessus, dessous ou entre plaques transparentes) ---
+function resolvePlacementInfo(hit, typeId, ignoreIds = null) {
+  if (!hit || !hit.object || hit.object.userData.q === undefined) return null;
+  const ud = hit.object.userData;
+  const { q, r } = ud;
+  if (!isInsideBoard(q, r)) return null;
+  const def = PIECE_BY_ID[typeId];
+  if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return null;
+
+  if (def.kind === 'platform') {
+    let baseHalf;
+    if (state.platformManualHalf !== null) {
+      baseHalf = world.resolvePlatformBaseHalf(def.id, q, r, state.platformManualHalf, ignoreIds);
+    } else if (isUnderPlatformActive()) {
+      // Si mode sous-dalle actif en Auto : propose de poser au-dessus du sol inférieur
+      const lower = world.getLowerFloorTopHalf(q, r, ignoreIds);
+      baseHalf = Math.max(2, lower);
+    } else {
+      baseHalf = world.resolvePlatformBaseHalf(def.id, q, r, null, ignoreIds);
+    }
+    const check = world.canPlaceItemAt(def.id, q, r, baseHalf, { ignoreIds });
+    const hasAbove = world.getPlatformsInColumn(q, r).some(
+      p => (!ignoreIds || !ignoreIds.has(p.id)) && p.baseHalf > baseHalf
+    );
+    return {
+      q, r, baseHalf,
+      blocked: !check.ok,
+      error: check.error || null,
+      isUnderPlatform: hasAbove
+    };
+  }
+
+  // Pour tuiles et blocs : détermine la bande d'étage exacte selon l'objet touché
+  let refHalf;
+  if (isUnderPlatformActive()) {
+    refHalf = 0;
+    if (ud.pickType === 'item') {
+      const hitItem = world.items.get(ud.itemId);
+      if (hitItem && (!ignoreIds || !ignoreIds.has(hitItem.id))) {
+        refHalf = hitItem.baseHalf;
+      }
+    }
+  } else if (ud.pickType === 'hex') {
+    refHalf = 0;
+  } else if (ud.pickType === 'item') {
+    const hitItem = world.items.get(ud.itemId);
+    if (hitItem && (!ignoreIds || !ignoreIds.has(hitItem.id))) {
+      refHalf = hitItem.kind === 'platform'
+        ? (hitItem.baseHalf + hitItem.heightHalf)
+        : hitItem.baseHalf;
+    } else {
+      refHalf = world.getTopHalf(q, r, ignoreIds);
+    }
+  } else {
+    refHalf = world.getTopHalf(q, r, ignoreIds);
+  }
+
+  const baseHalf = world.getFloorTopHalfForRef(q, r, refHalf, ignoreIds);
+  const check = world.canPlaceItemAt(def.id, q, r, baseHalf, { ignoreIds });
+  const isUnderPlatform = world.getPlatformsInColumn(q, r).some(
+    p => (!ignoreIds || !ignoreIds.has(p.id)) && p.baseHalf >= baseHalf
+  );
+
+  return {
+    q, r, baseHalf,
+    blocked: !check.ok,
+    error: check.error || null,
+    isUnderPlatform
+  };
+}
+
 // --- Aperçu fantôme 3D ---
 function clearGhost() {
   if (ghostGroup) {
@@ -148,20 +325,169 @@ function clearGhost() {
     helpersGroup.remove(trampArcPreview);
     trampArcPreview = null;
   }
+  if (connectorGhost) {
+    helpersGroup.remove(connectorGhost);
+    connectorGhost = null;
+  }
+  hoverRing.visible = false;
 }
 
-function updateGhost(hex) {
+function updateCursorClass(modeClass = '') {
+  container.classList.remove(
+    'cursor-place', 'cursor-action', 'cursor-move', 'cursor-delete', 'cursor-blocked'
+  );
+  if (modeClass) container.classList.add(modeClass);
+}
+
+function getHoveredTileForConnector(hit) {
+  if (!hit || !hit.object) return null;
+  const ud = hit.object.userData;
+  if (ud.pickType === 'item') {
+    const it = world.items.get(ud.itemId);
+    if (it && it.kind === 'tile') return it;
+  }
+  if (ud.q !== undefined) {
+    const tiles = world.getTilesInColumn(ud.q, ud.r);
+    if (!tiles.length) return null;
+    if (isUnderPlatformActive()) {
+      const plats = world.getPlatformsInColumn(ud.q, ud.r);
+      if (plats.length) {
+        const minPlat = plats[0].baseHalf;
+        const lowerTiles = tiles.filter(t => t.baseHalf < minPlat);
+        if (lowerTiles.length) return lowerTiles[lowerTiles.length - 1];
+      }
+    }
+    return tiles[tiles.length - 1];
+  }
+  return null;
+}
+
+function updateGhostFromHit(hit) {
   clearGhost();
-  if (!hex || !isInsideBoard(hex.q, hex.r)) return;
+  if (!hit || !hit.object) {
+    updateCursorClass('');
+    return;
+  }
+
+  const ud = hit.object.userData;
+
+  // Mode déplacement en cours (une pièce est saisie)
+  if (state.movingItemId) {
+    const movingItem = world.items.get(state.movingItemId);
+    if (!movingItem) {
+      state.movingItemId = null;
+      updateSelectRing();
+      updateContextBar();
+      return;
+    }
+    const ignoreIds = getMovingIgnoreIds();
+    const info = resolvePlacementInfo(hit, movingItem.type, ignoreIds);
+    if (!info) {
+      updateCursorClass('cursor-move');
+      return;
+    }
+    renderGhostPiece(movingItem.type, info, state.placementRot);
+    updateCursorClass(info.blocked ? 'cursor-blocked' : 'cursor-move');
+    return;
+  }
+
   const def = PIECE_BY_ID[state.selectedTool];
-  if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return;
+  if (!def) return;
+
+  // Outils interactifs (Déplacer, Tourner, Supprimer) -> anneau de survol coloré
+  if (def.kind === 'tool') {
+    if (ud.pickType === 'item') {
+      const it = world.items.get(ud.itemId);
+      if (it) {
+        const { x, z } = hexToWorld(it.q, it.r);
+        hoverRing.position.set(x, halfToY(it.baseHalf) + 0.04, z);
+        if (def.id === 'delete_tool') {
+          hoverRingMat.color.setHex(0xef4444);
+          updateCursorClass('cursor-delete');
+        } else if (def.id === 'rotate_tool') {
+          hoverRingMat.color.setHex(it.kind === 'tile' ? 0x6dc21d : 0x94a3b8);
+          updateCursorClass(it.kind === 'tile' ? 'cursor-action' : 'cursor-blocked');
+        } else if (def.id === 'move_tool') {
+          hoverRingMat.color.setHex(0x0284c7);
+          updateCursorClass('cursor-move');
+        }
+        hoverRing.visible = true;
+        return;
+      }
+    } else if (ud.pickType === 'connector' && def.id === 'delete_tool') {
+      updateCursorClass('cursor-delete');
+      return;
+    }
+    updateCursorClass('');
+    return;
+  }
+
+  // Outils Connecteurs (Rail / Pont / Tyrolienne) -> aperçu live de la connexion !
+  if (def.kind === 'connector') {
+    const targetTile = getHoveredTileForConnector(hit);
+    if (targetTile) {
+      const { x, z } = hexToWorld(targetTile.q, targetTile.r);
+      hoverRing.position.set(x, halfToY(targetTile.baseHalf) + 0.04, z);
+      hoverRingMat.color.setHex(0x6dc21d);
+      hoverRing.visible = true;
+      updateCursorClass('cursor-action');
+
+      if (state.connectorStartTileId && state.connectorStartTileId !== targetTile.id) {
+        const startTile = world.items.get(state.connectorStartTileId);
+        if (startTile) {
+          const aligned = getAlignedDirection(startTile.q, startTile.r, targetTile.q, targetTile.r);
+          if (aligned) {
+            const fromPort = aligned.dir;
+            const toPort = oppositeDir(fromPort);
+            const hA = world.getPortBaseHalf(startTile, fromPort);
+            const hB = world.getPortBaseHalf(targetTile, toPort);
+            const validDist = aligned.dist >= def.minDist && aligned.dist <= def.maxDist;
+            const validPorts = world.tileHasPort(startTile, fromPort) && world.tileHasPort(targetTile, toPort);
+            const validZipline = def.id !== 'zipline' || hA > hB;
+            const valid = validDist && validPorts && validZipline;
+
+            const fakeConn = {
+              id: -1,
+              type: def.id,
+              fromTileId: startTile.id,
+              fromPort,
+              toTileId: targetTile.id,
+              toPort,
+              dist: aligned.dist,
+              runtime: {}
+            };
+            connectorGhost = buildConnectorMesh(fakeConn, world);
+            if (connectorGhost) {
+              applyGhostStyling(connectorGhost, !valid);
+              helpersGroup.add(connectorGhost);
+            }
+            hoverRingMat.color.setHex(valid ? 0x6dc21d : 0xef4444);
+            updateCursorClass(valid ? 'cursor-action' : 'cursor-blocked');
+          }
+        }
+      }
+    } else {
+      updateCursorClass('');
+    }
+    return;
+  }
+
+  // Pose de bloc, plateau transparent ou tuile
+  const info = resolvePlacementInfo(hit, def.id);
+  if (!info) {
+    updateCursorClass('');
+    return;
+  }
+  renderGhostPiece(def.id, info, state.placementRot);
+  updateCursorClass(info.blocked ? 'cursor-blocked' : 'cursor-place');
+}
+
+function renderGhostPiece(typeId, info, rot) {
+  const def = PIECE_BY_ID[typeId];
+  if (!def) return;
 
   if (def.kind === 'platform') {
-    const targetHalf = world.resolvePlatformBaseHalf(def.id, hex.q, hex.r, state.platformManualHalf);
-    const cells = world.getPlatformFootprint(def.id, hex.q, hex.r);
-    const blocked = (targetHalf + def.heightHalf > 20) ||
-      cells.some(c => world.hasOverlap(c.q, c.r, targetHalf, def.heightHalf));
-
+    const cells = world.getPlatformFootprint(def.id, info.q, info.r);
     ghostGroup = new THREE.Group();
     cells.forEach((c, idx) => {
       const fakePlat = {
@@ -170,7 +496,7 @@ function updateGhost(hex) {
         kind: 'platform',
         q: c.q,
         r: c.r,
-        baseHalf: targetHalf,
+        baseHalf: info.baseHalf,
         heightHalf: def.heightHalf,
         rot: 0,
         isPillar: false,
@@ -178,58 +504,55 @@ function updateGhost(hex) {
         meta: {}
       };
       const cellMesh = buildItemMesh(fakePlat, world);
-      applyGhostStyling(cellMesh, blocked);
+      applyGhostStyling(cellMesh, info.blocked);
       ghostGroup.add(cellMesh);
     });
     helpersGroup.add(ghostGroup);
     return;
   }
 
-  const baseHalf = world.getTopHalf(hex.q, hex.r);
-  const support = world.getSupportItemAt(hex.q, hex.r, baseHalf);
-  const blocked = (def.kind === 'tile' && support && support.kind === 'tile') ||
-                  (baseHalf + def.heightHalf > 20);
-
   const fakeItem = {
     id: -1,
     type: def.id,
     kind: def.kind,
-    q: hex.q,
-    r: hex.r,
-    baseHalf,
+    q: info.q,
+    r: info.r,
+    baseHalf: info.baseHalf,
     heightHalf: def.heightHalf,
-    rot: state.placementRot,
-    isPillar: def.kind === 'block' && world.hasTileBelow(hex.q, hex.r, baseHalf),
+    rot,
+    isPillar: def.kind === 'block' && world.hasTileBelow(info.q, info.r, info.baseHalf),
     meta: {}
   };
 
   ghostGroup = buildItemMesh(fakeItem, world);
-  applyGhostStyling(ghostGroup, blocked);
+  applyGhostStyling(ghostGroup, info.blocked);
   helpersGroup.add(ghostGroup);
 
-  if (def.id === 'trampoline' && !blocked) {
-    trampArcPreview = buildTrampolineArcPreview(hex.q, hex.r, baseHalf, state.placementRot);
+  if (def.id === 'trampoline' && !info.blocked) {
+    trampArcPreview = buildTrampolineArcPreview(info.q, info.r, info.baseHalf, rot);
     helpersGroup.add(trampArcPreview);
   }
 }
 
 function updateSelectRing() {
-  if (!state.connectorStartTileId) {
+  const activeId = state.movingItemId || state.connectorStartTileId;
+  if (!activeId) {
     selectRing.visible = false;
     return;
   }
-  const tile = world.items.get(state.connectorStartTileId);
-  if (!tile) {
+  const item = world.items.get(activeId);
+  if (!item) {
     state.connectorStartTileId = null;
+    state.movingItemId = null;
     selectRing.visible = false;
     return;
   }
-  const { x, z } = hexToWorld(tile.q, tile.r);
-  selectRing.position.set(x, halfToY(tile.baseHalf) + 0.03, z);
+  const { x, z } = hexToWorld(item.q, item.r);
+  selectRing.position.set(x, halfToY(item.baseHalf) + 0.03, z);
   selectRing.visible = true;
 }
 
-// --- Raycasting & Interaction PC / Mobile (distinction propre tap court vs drag caméra) ---
+// --- Raycasting & Interaction PC / Mobile ---
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
@@ -239,41 +562,117 @@ function setNDC(clientX, clientY) {
   pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 }
 
+function shouldSkipHitInUnderPlatformMode(hit) {
+  const ud = hit.object?.userData;
+  if (!ud) return false;
+
+  if (ud.pickType === 'item') {
+    const it = world.items.get(ud.itemId);
+    if (!it) return false;
+    if (it.kind === 'platform') return true;
+    const plats = world.getPlatformsInColumn(it.q, it.r);
+    if (plats.length && it.baseHalf >= plats[0].baseHalf) return true;
+    return false;
+  }
+
+  if (ud.pickType === 'connector') {
+    const conn = world.connectors.get(ud.connectorId);
+    if (!conn) return false;
+    const tA = world.items.get(conn.fromTileId);
+    const tB = world.items.get(conn.toTileId);
+    const aAbove = tA && world.getPlatformsInColumn(tA.q, tA.r).some(p => tA.baseHalf >= p.baseHalf);
+    const bAbove = tB && world.getPlatformsInColumn(tB.q, tB.r).some(p => tB.baseHalf >= p.baseHalf);
+    if (aAbove || bAbove) return true;
+  }
+
+  return false;
+}
+
 function raycastScene(clientX, clientY) {
   setNDC(clientX, clientY);
   raycaster.setFromCamera(pointerNDC, camera);
   const targets = [...connectorsGroup.children, ...itemsGroup.children, ...boardPickMeshes];
   const hits = raycaster.intersectObjects(targets, true);
-  return hits.length ? hits[0] : null;
+  if (!hits.length) return null;
+
+  const ignoreMoveIds = getMovingIgnoreIds();
+  const skipPlatforms = isUnderPlatformActive();
+
+  for (const h of hits) {
+    const ud = h.object?.userData;
+    if (ignoreMoveIds && ud?.pickType === 'item' && ignoreMoveIds.has(ud.itemId)) {
+      continue;
+    }
+    if (skipPlatforms && shouldSkipHitInUnderPlatformMode(h)) {
+      continue;
+    }
+    return h;
+  }
+  return null;
 }
 
-let pointerDownPos = null;
-let pointerDownTime = 0;
+function refreshHoverFromLastPointer() {
+  if (!state.lastPointerPos) return;
+  const hit = raycastScene(state.lastPointerPos.x, state.lastPointerPos.y);
+  state.hoverHit = hit;
+  if (hit && hit.object.userData.q !== undefined) {
+    state.hoverHex = { q: hit.object.userData.q, r: hit.object.userData.r };
+  } else {
+    state.hoverHex = null;
+  }
+  updateGhostFromHit(hit);
+  updateHeightBadge();
+}
+
+// --- Pointeur Souris / Tactile ---
+let leftDownPos = null;
+let leftDownTime = 0;
+let rightDownPos = null;
+let rightDownTime = 0;
 let activePointers = 0;
 
+renderer.domElement.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  // Ferme le menu contextuel dès qu'on clique sur la scène
+  hideContextMenu();
+
+  // Clic molette (button === 1) : Pipette rapide
+  if (e.button === 1) {
+    e.preventDefault();
+    const hit = raycastScene(e.clientX, e.clientY);
+    if (hit) pickEyedropper(hit);
+    return;
+  }
+
   activePointers++;
   if (activePointers === 1 && e.button === 0) {
-    pointerDownPos = { x: e.clientX, y: e.clientY };
-    pointerDownTime = performance.now();
+    leftDownPos = { x: e.clientX, y: e.clientY };
+    leftDownTime = performance.now();
   } else {
-    pointerDownPos = null;
+    leftDownPos = null;
+  }
+
+  if (e.button === 2) {
+    rightDownPos = { x: e.clientX, y: e.clientY };
+    rightDownTime = performance.now();
   }
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
-  if (e.pointerType === 'mouse' && activePointers === 0) {
-    const hit = raycastScene(e.clientX, e.clientY);
-    if (hit && hit.object.userData.q !== undefined) {
-      const { q, r } = hit.object.userData;
-      if (!state.hoverHex || state.hoverHex.q !== q || state.hoverHex.r !== r) {
-        state.hoverHex = { q, r };
-        updateGhost(state.hoverHex);
-        updateHeightBadge();
+  if (e.pointerType === 'mouse') {
+    state.lastPointerPos = { x: e.clientX, y: e.clientY };
+    if (activePointers === 0) {
+      const hit = raycastScene(e.clientX, e.clientY);
+      state.hoverHit = hit;
+      if (hit && hit.object.userData.q !== undefined) {
+        state.hoverHex = { q: hit.object.userData.q, r: hit.object.userData.r };
+      } else {
+        state.hoverHex = null;
       }
-    } else if (state.hoverHex) {
-      state.hoverHex = null;
-      clearGhost();
+      updateGhostFromHit(hit);
       updateHeightBadge();
     }
   }
@@ -282,70 +681,194 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 renderer.domElement.addEventListener('pointerup', (e) => {
   const wasSingle = activePointers === 1;
   activePointers = Math.max(0, activePointers - 1);
-  if (!wasSingle || !pointerDownPos || e.button !== 0) return;
 
-  const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
-  const dur = performance.now() - pointerDownTime;
-  pointerDownPos = null;
+  // Clic droit court (PC) : annule une action en cours ou ouvre le menu contextuel sur la pièce
+  if (e.button === 2 && rightDownPos) {
+    const dist = Math.hypot(e.clientX - rightDownPos.x, e.clientY - rightDownPos.y);
+    rightDownPos = null;
+    if (dist < 6) {
+      if (state.movingItemId || state.connectorStartTileId) {
+        cancelActiveModes();
+        showToast('Action annulée.');
+        return;
+      }
+      const hit = raycastScene(e.clientX, e.clientY);
+      if (hit && (hit.object.userData.pickType === 'item' || hit.object.userData.pickType === 'connector')) {
+        openContextMenuForHit(hit, e.clientX, e.clientY);
+      }
+    }
+    return;
+  }
 
-  // Si l'utilisateur a peu bougé (< 8px) et rapidement (< 350ms), c'est un clic/tap de construction
-  if (dist < 8 && dur < 350) {
+  if (!wasSingle || !leftDownPos || e.button !== 0) return;
+
+  const dist = Math.hypot(e.clientX - leftDownPos.x, e.clientY - leftDownPos.y);
+  leftDownPos = null;
+
+  // Clic sans glissement (< 8px) = action de construction (un glissement >= 8px est une rotation caméra)
+  if (dist < 8) {
     handleGridTap(e.clientX, e.clientY);
   }
 });
 
 renderer.domElement.addEventListener('pointercancel', () => {
   activePointers = 0;
-  pointerDownPos = null;
+  leftDownPos = null;
+  rightDownPos = null;
 });
+
+function ensurePausedForEdit() {
+  if (physics.running) {
+    physics.pause();
+    syncSimButtons();
+  }
+}
+
+function cancelActiveModes() {
+  state.connectorStartTileId = null;
+  state.movingItemId = null;
+  updateSelectRing();
+  updateContextBar();
+  refreshHoverFromLastPointer();
+}
+
+function selectTool(toolId, switchTab = false) {
+  const def = PIECE_BY_ID[toolId];
+  if (!def) return;
+  state.selectedTool = toolId;
+  state.connectorStartTileId = null;
+  state.movingItemId = null;
+  if (switchTab && def.cat) {
+    state.activeCat = def.cat;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.cat === def.cat));
+  }
+  updateSelectRing();
+  renderPalette();
+  syncQuickToolButtons();
+  updateContextBar();
+  refreshHoverFromLastPointer();
+}
+
+function startMoveItem(itemId) {
+  const item = world.items.get(itemId);
+  if (!item) return;
+  state.connectorStartTileId = null;
+  state.movingItemId = item.id;
+  state.placementRot = item.rot || 0;
+  updateSelectRing();
+  updateContextBar();
+  sound.rotate();
+  refreshHoverFromLastPointer();
+}
+
+function pickEyedropper(hit) {
+  const ud = hit?.object?.userData;
+  if (!ud) return;
+  if (ud.pickType === 'item') {
+    const it = world.items.get(ud.itemId);
+    if (!it) return;
+    state.placementRot = it.rot || 0;
+    selectTool(it.type, true);
+    sound.rotate();
+    showToast(`Pipette : ${PIECE_BY_ID[it.type]?.name || it.type}`);
+  } else if (ud.pickType === 'connector') {
+    const conn = world.connectors.get(ud.connectorId);
+    if (!conn) return;
+    selectTool(conn.type, true);
+    sound.rotate();
+    showToast(`Pipette : ${PIECE_BY_ID[conn.type]?.name || conn.type}`);
+  }
+}
 
 function handleGridTap(clientX, clientY) {
   const hit = raycastScene(clientX, clientY);
   if (!hit) return;
 
   const ud = hit.object.userData;
+
+  // 1. Dépose d'une pièce en cours de déplacement
+  if (state.movingItemId) {
+    const movingItem = world.items.get(state.movingItemId);
+    if (!movingItem) {
+      cancelActiveModes();
+      return;
+    }
+    const ignoreIds = getMovingIgnoreIds();
+    const info = resolvePlacementInfo(hit, movingItem.type, ignoreIds);
+    if (!info) return;
+    if (info.blocked) {
+      showToast(info.error || 'Emplacement bloqué.');
+      return;
+    }
+    ensurePausedForEdit();
+    pushUndo();
+    const res = world.moveItem(movingItem.id, info.q, info.r, state.placementRot, {
+      forcedBaseHalf: info.baseHalf
+    });
+    if (res && res.error) {
+      undoStack.pop();
+      syncUndoButtons();
+      showToast(res.error);
+    } else {
+      sound.place();
+      state.movingItemId = null;
+      updateSelectRing();
+      updateContextBar();
+      refreshHoverFromLastPointer();
+    }
+    return;
+  }
+
   const def = PIECE_BY_ID[state.selectedTool];
   if (!def) return;
 
-  // Si la simulation tourne, on met en pause lors d'une modification
-  if (physics.running) {
-    physics.pause();
-    syncSimButtons();
+  // 2. Outil Déplacer (saisie d'une pièce existante)
+  if (def.id === 'move_tool') {
+    if (ud.pickType === 'item') {
+      startMoveItem(ud.itemId);
+    } else {
+      showToast('Cliquez sur une pièce posée pour la déplacer.');
+    }
+    return;
   }
 
-  // Outil Supprimer
+  ensurePausedForEdit();
+
+  // 3. Outil Supprimer
   if (def.id === 'delete_tool') {
     if (ud.pickType === 'connector') {
+      pushUndo();
       world.removeConnector(ud.connectorId);
       sound.remove();
+      refreshHoverFromLastPointer();
     } else if (ud.pickType === 'item') {
+      pushUndo();
       world.removeItem(ud.itemId);
       sound.remove();
+      refreshHoverFromLastPointer();
     }
     return;
   }
 
-  // Outil Tourner une tuile existante
+  // 4. Outil Tourner une tuile existante
   if (def.id === 'rotate_tool') {
     if (ud.pickType === 'item') {
-      const ok = world.rotateItem(ud.itemId, 1);
-      if (ok) sound.rotate();
-      else showToast('Seules les tuiles peuvent pivoter.');
+      const it = world.items.get(ud.itemId);
+      if (it && it.kind === 'tile') {
+        pushUndo();
+        world.rotateItem(ud.itemId, 1);
+        sound.rotate();
+        refreshHoverFromLastPointer();
+      } else {
+        showToast('Seules les tuiles peuvent pivoter.');
+      }
     }
     return;
   }
 
-  // Outils Connecteurs (Rail / Pont / Tyrolienne)
+  // 5. Outils Connecteurs (Rail / Pont / Tyrolienne)
   if (def.kind === 'connector') {
-    let clickedTile = null;
-    if (ud.pickType === 'item') {
-      const it = world.items.get(ud.itemId);
-      if (it && it.kind === 'tile') clickedTile = it;
-    }
-    if (!clickedTile && ud.q !== undefined) {
-      const tiles = world.getTilesInColumn(ud.q, ud.r);
-      if (tiles.length) clickedTile = tiles[tiles.length - 1];
-    }
+    const clickedTile = getHoveredTileForConnector(hit);
     if (!clickedTile) {
       showToast('Cliquez sur une tuile pour démarrer la connexion.');
       return;
@@ -361,40 +884,163 @@ function handleGridTap(clientX, clientY) {
         state.connectorStartTileId = null;
         updateSelectRing();
         updateContextBar();
+        refreshHoverFromLastPointer();
         return;
       }
+      pushUndo();
       const res = world.addConnector(def.id, state.connectorStartTileId, clickedTile.id);
       if (res && res.error) {
+        undoStack.pop();
+        syncUndoButtons();
         showToast(res.error);
       } else {
         sound.place();
         state.connectorStartTileId = null;
         updateSelectRing();
         updateContextBar();
+        refreshHoverFromLastPointer();
       }
     }
     return;
   }
 
-  // Pose de bloc, plateau transparent ou tuile
-  if (ud.q !== undefined && ud.r !== undefined) {
-    // Si l'utilisateur clique directement sur la case du plateau de base (ou une pièce basse) SOUS un plateau transparent flottant
-    const clickedLower = (def.kind !== 'platform') && (
-      ud.pickType === 'hex' && world.getPlatformsInColumn(ud.q, ud.r).length > 0 &&
-      world.getLowerFloorTopHalf(ud.q, ud.r) < world.getTopHalf(ud.q, ud.r)
-    );
-    const res = world.addItem(def.id, ud.q, ud.r, state.placementRot, {
-      ballCount: state.startBallCount,
-      manualHalf: def.kind === 'platform' ? state.platformManualHalf : undefined,
-      preferLowerFloor: clickedLower
-    });
-    if (res && res.error) {
-      showToast(res.error);
-    } else if (res) {
-      sound.place();
-      if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
-    }
+  // 6. Pose de bloc, plateau transparent ou tuile (gère dessus, dessous et entre dalles !)
+  const info = resolvePlacementInfo(hit, def.id);
+  if (!info) return;
+  if (info.blocked) {
+    showToast(info.error || 'Emplacement bloqué.');
+    return;
   }
+
+  pushUndo();
+  const res = world.addItem(def.id, info.q, info.r, state.placementRot, {
+    ballCount: state.startBallCount,
+    forcedBaseHalf: info.baseHalf
+  });
+  if (res && res.error) {
+    undoStack.pop();
+    syncUndoButtons();
+    showToast(res.error);
+  } else if (res) {
+    sound.place();
+    refreshHoverFromLastPointer();
+  }
+}
+
+// --- Menu contextuel rapide (clic droit court PC) ---
+const pieceCtxMenu = document.getElementById('piece-context-menu');
+
+function hideContextMenu() {
+  pieceCtxMenu.classList.add('hidden');
+  pieceCtxMenu.innerHTML = '';
+}
+
+function openContextMenuForHit(hit, clientX, clientY) {
+  const ud = hit.object.userData;
+  pieceCtxMenu.innerHTML = '';
+
+  const addHeader = (title, metaText = '') => {
+    const h = document.createElement('div');
+    h.className = 'ctx-menu-header';
+    h.innerHTML = `<span>${title}</span><span>${metaText}</span>`;
+    pieceCtxMenu.appendChild(h);
+  };
+
+  const addAction = (label, kbd, onClick, isDanger = false) => {
+    const btn = document.createElement('button');
+    btn.className = 'ctx-menu-item' + (isDanger ? ' danger' : '');
+    btn.innerHTML = `<span>${label}</span>${kbd ? `<span class="ctx-menu-kbd">${kbd}</span>` : ''}`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideContextMenu();
+      onClick();
+    });
+    pieceCtxMenu.appendChild(btn);
+  };
+
+  if (ud.pickType === 'item') {
+    const item = world.items.get(ud.itemId);
+    if (!item) return;
+    const def = PIECE_BY_ID[item.type];
+    const lvl = item.baseHalf / 2;
+    addHeader(def?.name || item.type, `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`);
+
+    if (item.kind === 'tile') {
+      addAction('↻ Tourner +60°', 'E', () => {
+        ensurePausedForEdit();
+        pushUndo();
+        world.rotateItem(item.id, 1);
+        sound.rotate();
+        refreshHoverFromLastPointer();
+      });
+      addAction('↺ Tourner −60°', 'Maj+E', () => {
+        ensurePausedForEdit();
+        pushUndo();
+        world.rotateItem(item.id, -1);
+        sound.rotate();
+        refreshHoverFromLastPointer();
+      });
+    }
+
+    if (item.type === 'start') {
+      const cur = item.meta?.ballCount ?? 'auto';
+      const nextMap = { auto: 3, 3: 2, 2: 1, 1: 'auto' };
+      const curLabel = cur === 'auto' ? 'Auto' : String(cur);
+      addAction(`⚽ Billes : ${curLabel} → Suivant`, '', () => {
+        ensurePausedForEdit();
+        pushUndo();
+        const nextVal = nextMap[cur] ?? 'auto';
+        world.setStartBallCount(item.id, nextVal);
+        sound.rotate();
+        showToast(`Départ réglé sur : ${nextVal === 'auto' ? 'Auto' : nextVal + ' bille(s)'}`);
+      });
+    }
+
+    addAction('✋ Déplacer', 'M', () => {
+      startMoveItem(item.id);
+    });
+
+    addAction('🧪 Copier (Pipette)', 'I', () => {
+      state.placementRot = item.rot || 0;
+      selectTool(item.type, true);
+      sound.rotate();
+    });
+
+    addAction('🗑 Supprimer', 'Suppr', () => {
+      ensurePausedForEdit();
+      pushUndo();
+      world.removeItem(item.id);
+      sound.remove();
+      refreshHoverFromLastPointer();
+    }, true);
+  } else if (ud.pickType === 'connector') {
+    const conn = world.connectors.get(ud.connectorId);
+    if (!conn) return;
+    const def = PIECE_BY_ID[conn.type];
+    addHeader(def?.name || conn.type, `${conn.dist} hex`);
+
+    addAction('🧪 Copier (Pipette)', 'I', () => {
+      selectTool(conn.type, true);
+      sound.rotate();
+    });
+
+    addAction('🗑 Supprimer', 'Suppr', () => {
+      ensurePausedForEdit();
+      pushUndo();
+      world.removeConnector(conn.id);
+      sound.remove();
+      refreshHoverFromLastPointer();
+    }, true);
+  } else {
+    return;
+  }
+
+  pieceCtxMenu.classList.remove('hidden');
+  const rect = pieceCtxMenu.getBoundingClientRect();
+  const x = Math.min(clientX + 6, window.innerWidth - rect.width - 10);
+  const y = Math.min(clientY + 6, window.innerHeight - rect.height - 10);
+  pieceCtxMenu.style.left = `${Math.max(8, x)}px`;
+  pieceCtxMenu.style.top = `${Math.max(8, y)}px`;
 }
 
 // --- Interface utilisateur (HUD) ---
@@ -402,17 +1048,8 @@ const paletteEl = document.getElementById('palette-items');
 const ctxNameEl = document.getElementById('context-piece-name');
 const ctxHintEl = document.getElementById('context-hint');
 const ctxHeightEl = document.getElementById('context-height');
-
-function updateHeightBadge() {
-  if (!ctxHeightEl) return;
-  if (!state.hoverHex || !isInsideBoard(state.hoverHex.q, state.hoverHex.r)) {
-    ctxHeightEl.classList.add('hidden');
-    return;
-  }
-  const lvl = world.getTopHalf(state.hoverHex.q, state.hoverHex.r) / 2;
-  ctxHeightEl.textContent = `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`;
-  ctxHeightEl.classList.remove('hidden');
-}
+const btnUnderPlatform = document.getElementById('btn-under-platform');
+const btnRotateCcwCtx = document.getElementById('btn-rotate-ccw-ctx');
 const btnRotateCtx = document.getElementById('btn-rotate-ctx');
 const btnStartBalls = document.getElementById('btn-start-balls');
 const startBallsVal = document.getElementById('start-balls-val');
@@ -422,6 +1059,51 @@ const btnPlatDown = document.getElementById('btn-plat-down');
 const btnPlatMode = document.getElementById('btn-plat-mode');
 const btnPlatUp = document.getElementById('btn-plat-up');
 const platHeightVal = document.getElementById('plat-height-val');
+const btnPlay = document.getElementById('btn-play');
+const btnPause = document.getElementById('btn-pause');
+const btnReset = document.getElementById('btn-reset');
+const btnFollow = document.getElementById('btn-follow');
+const btnUndo = document.getElementById('btn-undo');
+const btnRedo = document.getElementById('btn-redo');
+const btnSound = document.getElementById('btn-sound');
+const demoSelect = document.getElementById('demo-select');
+const scoreFinishedEl = document.getElementById('score-finished');
+const scoreTotalEl = document.getElementById('score-total');
+const toastEl = document.getElementById('toast');
+const quickToolBtns = document.querySelectorAll('.quick-tool-btn');
+
+function updateHeightBadge() {
+  if (!ctxHeightEl) return;
+  if (!state.hoverHit || !state.hoverHex || !isInsideBoard(state.hoverHex.q, state.hoverHex.r)) {
+    ctxHeightEl.classList.add('hidden');
+    ctxHeightEl.classList.remove('under-floor');
+    return;
+  }
+
+  const activeType = state.movingItemId
+    ? world.items.get(state.movingItemId)?.type
+    : state.selectedTool;
+  const def = PIECE_BY_ID[activeType];
+
+  if (def && ['tile', 'block', 'platform'].includes(def.kind)) {
+    const info = resolvePlacementInfo(state.hoverHit, def.id, getMovingIgnoreIds());
+    if (info) {
+      const lvl = info.baseHalf / 2;
+      const lvlStr = Number.isInteger(lvl) ? lvl : lvl.toFixed(1);
+      ctxHeightEl.textContent = info.isUnderPlatform
+        ? `Niv. ${lvlStr} (Sous dalle)`
+        : `Niv. ${lvlStr}`;
+      ctxHeightEl.classList.toggle('under-floor', info.isUnderPlatform);
+      ctxHeightEl.classList.remove('hidden');
+      return;
+    }
+  }
+
+  const lvl = world.getTopHalf(state.hoverHex.q, state.hoverHex.r) / 2;
+  ctxHeightEl.textContent = `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`;
+  ctxHeightEl.classList.remove('under-floor');
+  ctxHeightEl.classList.remove('hidden');
+}
 
 function syncPlatformHeightLabel() {
   if (state.platformManualHalf === null) {
@@ -431,15 +1113,17 @@ function syncPlatformHeightLabel() {
     platHeightVal.textContent = `Niv. ${Number.isInteger(lvl) ? lvl : lvl.toFixed(1)}`;
   }
 }
-const btnPlay = document.getElementById('btn-play');
-const btnPause = document.getElementById('btn-pause');
-const btnReset = document.getElementById('btn-reset');
-const btnFollow = document.getElementById('btn-follow');
-const btnSound = document.getElementById('btn-sound');
-const demoSelect = document.getElementById('demo-select');
-const scoreFinishedEl = document.getElementById('score-finished');
-const scoreTotalEl = document.getElementById('score-total');
-const toastEl = document.getElementById('toast');
+
+function syncUndoButtons() {
+  btnUndo.disabled = undoStack.length === 0;
+  btnRedo.disabled = redoStack.length === 0;
+}
+
+function syncQuickToolButtons() {
+  quickToolBtns.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tool === state.selectedTool);
+  });
+}
 
 let toastTimer = null;
 function showToast(msg) {
@@ -466,36 +1150,48 @@ function renderPalette() {
       if (p.id === 'clear_all') {
         if (confirm('Vider tout le plateau ?')) {
           physics.pause();
+          pushUndo();
           world.clear();
           demoSelect.value = 'empty';
           syncSimButtons();
-          showToast('Plateau vidé.');
+          showToast('Plateau vidé (Ctrl+Z pour annuler).');
         }
         return;
       }
-      state.selectedTool = p.id;
-      state.connectorStartTileId = null;
-      updateSelectRing();
-      renderPalette();
-      updateContextBar();
-      if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
+      selectTool(p.id, false);
     });
     paletteEl.appendChild(card);
   }
 }
 
 function updateContextBar() {
+  if (state.movingItemId) {
+    const movingItem = world.items.get(state.movingItemId);
+    const mDef = movingItem ? PIECE_BY_ID[movingItem.type] : null;
+    ctxNameEl.textContent = `Déplacer : ${mDef?.name || 'Pièce'}`;
+    ctxHintEl.textContent = 'Cliquez pour reposer (R / Maj+R pour pivoter, Tab pour sous dalle, Échap pour annuler).';
+    const isTile = movingItem?.kind === 'tile';
+    btnRotateCtx.classList.toggle('hidden', !isTile);
+    btnRotateCcwCtx.classList.toggle('hidden', !isTile);
+    btnStartBalls.classList.add('hidden');
+    platformHeightCtrl.classList.toggle('hidden', movingItem?.kind !== 'platform');
+    syncPlatformHeightLabel();
+    btnCancelCtx.classList.remove('hidden');
+    return;
+  }
+
   const def = PIECE_BY_ID[state.selectedTool];
   if (!def) return;
   ctxNameEl.textContent = def.name;
   if (def.kind === 'connector' && state.connectorStartTileId) {
-    ctxHintEl.textContent = 'Cliquez maintenant sur la tuile d\'arrivée alignée.';
+    ctxHintEl.textContent = 'Cliquez maintenant sur la tuile d\'arrivée alignée (clic droit ou Échap pour annuler).';
   } else {
     ctxHintEl.textContent = def.hint || '';
   }
 
   const showRot = def.kind === 'tile';
   btnRotateCtx.classList.toggle('hidden', !showRot);
+  btnRotateCcwCtx.classList.toggle('hidden', !showRot);
   btnStartBalls.classList.toggle('hidden', def.id !== 'start');
   platformHeightCtrl.classList.toggle('hidden', def.kind !== 'platform');
   syncPlatformHeightLabel();
@@ -518,14 +1214,36 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
   });
 });
 
+// Outils rapides dans la barre d'onglets
+quickToolBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    selectTool(btn.dataset.tool, false);
+  });
+});
+
 document.getElementById('btn-toggle-toolbar').addEventListener('click', () => {
   document.getElementById('toolbar').classList.toggle('collapsed');
+});
+
+btnUnderPlatform.addEventListener('click', () => {
+  state.underPlatformMode = !state.underPlatformMode;
+  syncUnderPlatformVisuals();
+  sound.rotate();
+  showToast(state.underPlatformMode
+    ? 'Mode Sous dalle activé : le curseur traverse les plaques transparentes.'
+    : 'Mode Sous dalle désactivé.');
 });
 
 btnRotateCtx.addEventListener('click', () => {
   state.placementRot = (state.placementRot + 1) % 6;
   sound.rotate();
-  if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
+  refreshHoverFromLastPointer();
+});
+
+btnRotateCcwCtx.addEventListener('click', () => {
+  state.placementRot = (state.placementRot + 5) % 6;
+  sound.rotate();
+  refreshHoverFromLastPointer();
 });
 
 const START_BALL_MODES = ['auto', 3, 2, 1];
@@ -537,36 +1255,38 @@ btnStartBalls.addEventListener('click', () => {
 });
 
 btnCancelCtx.addEventListener('click', () => {
-  state.connectorStartTileId = null;
-  updateSelectRing();
-  updateContextBar();
+  cancelActiveModes();
 });
 
 btnPlatDown.addEventListener('click', () => {
   state.platformManualHalf = state.platformManualHalf === null ? 3 : Math.max(2, state.platformManualHalf - 1);
   syncPlatformHeightLabel();
   sound.rotate();
-  if (state.hoverHex) updateGhost(state.hoverHex);
+  refreshHoverFromLastPointer();
 });
 
 btnPlatUp.addEventListener('click', () => {
   state.platformManualHalf = state.platformManualHalf === null ? 5 : Math.min(18, state.platformManualHalf + 1);
   syncPlatformHeightLabel();
   sound.rotate();
-  if (state.hoverHex) updateGhost(state.hoverHex);
+  refreshHoverFromLastPointer();
 });
 
 btnPlatMode.addEventListener('click', () => {
   state.platformManualHalf = state.platformManualHalf === null ? 4 : null;
   syncPlatformHeightLabel();
   sound.rotate();
-  if (state.hoverHex) updateGhost(state.hoverHex);
+  refreshHoverFromLastPointer();
 });
+
+// Undo / Redo boutons
+btnUndo.addEventListener('click', performUndo);
+btnRedo.addEventListener('click', performRedo);
 
 // Contrôles de simulation
 btnPlay.addEventListener('click', () => {
-  state.connectorStartTileId = null;
-  updateSelectRing();
+  cancelActiveModes();
+  hideContextMenu();
   clearGhost();
   physics.start();
   syncSimButtons();
@@ -592,11 +1312,13 @@ btnFollow.addEventListener('click', () => {
     }
     state.followMode = true;
     state.followIndex = 0;
-  } else if (active.length > 1) {
-    state.followIndex = (state.followIndex + 1) % active.length;
+    showToast(`Suivi bille 1/${active.length}`);
+  } else if (active.length > 1 && state.followIndex + 1 < active.length) {
+    state.followIndex++;
     showToast(`Suivi bille ${state.followIndex + 1}/${active.length}`);
   } else {
     state.followMode = false;
+    showToast('Suivi caméra désactivé.');
   }
   syncSimButtons();
 });
@@ -609,7 +1331,9 @@ btnSound.addEventListener('click', () => {
 demoSelect.addEventListener('change', () => {
   physics.pause();
   state.followMode = false;
-  state.connectorStartTileId = null;
+  cancelActiveModes();
+  hideContextMenu();
+  clearUndoHistory();
   loadDemo(world, demoSelect.value);
   physics.reset();
   syncSimButtons();
@@ -624,31 +1348,177 @@ helpModal.addEventListener('click', (e) => {
   if (e.target === helpModal) helpModal.classList.add('hidden');
 });
 
-// Raccourcis clavier PC
+// Ferme le menu contextuel si on clique ailleurs dans le document
+document.addEventListener('pointerdown', (e) => {
+  if (!pieceCtxMenu.classList.contains('hidden') && !pieceCtxMenu.contains(e.target)) {
+    hideContextMenu();
+  }
+});
+
+// --- Raccourcis clavier PC ---
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if (e.key === 'r' || e.key === 'R') {
-    state.placementRot = (state.placementRot + 1) % 6;
-    sound.rotate();
-    if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
-  } else if (e.code === 'Space') {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+
+  // Maintenir Alt = mode Sous dalle temporaire
+  if (e.key === 'Alt' && !state.altHeld) {
+    state.altHeld = true;
+    syncUnderPlatformVisuals();
+    return;
+  }
+
+  // Undo / Redo (Ctrl+Z / Ctrl+Y / Ctrl+Maj+Z)
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      performUndo();
+      return;
+    }
+    if (k === 'y' || (k === 'z' && e.shiftKey)) {
+      e.preventDefault();
+      performRedo();
+      return;
+    }
+  }
+
+  // Tab : bascule mode Sous dalle
+  if (e.key === 'Tab') {
     e.preventDefault();
-    if (physics.running) physics.pause();
-    else { clearGhost(); physics.start(); }
+    state.underPlatformMode = !state.underPlatformMode;
+    syncUnderPlatformVisuals();
+    sound.rotate();
+    showToast(state.underPlatformMode ? 'Mode Sous dalle activé (Tab)' : 'Mode Sous dalle désactivé');
+    return;
+  }
+
+  const key = e.key.toLowerCase();
+
+  // R / Maj+R : tourne l'aperçu (ou la tuile survolée si outil Tourner actif)
+  if (key === 'r') {
+    const delta = e.shiftKey ? 5 : 1;
+    if (state.selectedTool === 'rotate_tool' && !state.movingItemId && state.hoverHit?.object?.userData?.pickType === 'item') {
+      const it = world.items.get(state.hoverHit.object.userData.itemId);
+      if (it && it.kind === 'tile') {
+        ensurePausedForEdit();
+        pushUndo();
+        world.rotateItem(it.id, e.shiftKey ? -1 : 1);
+        sound.rotate();
+        refreshHoverFromLastPointer();
+        return;
+      }
+    }
+    state.placementRot = (state.placementRot + delta) % 6;
+    sound.rotate();
+    refreshHoverFromLastPointer();
+    return;
+  }
+
+  // E / Maj+E : tourne directement la tuile posée sous le curseur sans changer d'outil !
+  if (key === 'e') {
+    const ud = state.hoverHit?.object?.userData;
+    if (ud?.pickType === 'item') {
+      const it = world.items.get(ud.itemId);
+      if (it && it.kind === 'tile') {
+        ensurePausedForEdit();
+        pushUndo();
+        world.rotateItem(it.id, e.shiftKey ? -1 : 1);
+        sound.rotate();
+        refreshHoverFromLastPointer();
+        return;
+      }
+    }
+    showToast('Survolez une tuile posée pour la faire pivoter avec E.');
+    return;
+  }
+
+  // M : saisit directement la pièce survolée pour la déplacer (ou active l'outil Déplacer)
+  if (key === 'm') {
+    if (state.movingItemId) {
+      cancelActiveModes();
+      return;
+    }
+    const ud = state.hoverHit?.object?.userData;
+    if (ud?.pickType === 'item') {
+      startMoveItem(ud.itemId);
+    } else {
+      selectTool('move_tool', false);
+    }
+    return;
+  }
+
+  // I : Pipette sur la pièce survolée
+  if (key === 'i') {
+    if (state.hoverHit) pickEyedropper(state.hoverHit);
+    return;
+  }
+
+  // Suppr / Backspace / X : supprime directement la pièce ou le rail survolé !
+  if (e.key === 'Delete' || e.key === 'Backspace' || key === 'x') {
+    const ud = state.hoverHit?.object?.userData;
+    if (ud?.pickType === 'connector') {
+      e.preventDefault();
+      ensurePausedForEdit();
+      pushUndo();
+      world.removeConnector(ud.connectorId);
+      sound.remove();
+      refreshHoverFromLastPointer();
+      return;
+    }
+    if (ud?.pickType === 'item') {
+      e.preventDefault();
+      ensurePausedForEdit();
+      pushUndo();
+      world.removeItem(ud.itemId);
+      sound.remove();
+      refreshHoverFromLastPointer();
+      return;
+    }
+    selectTool('delete_tool', false);
+    return;
+  }
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (physics.running) {
+      physics.pause();
+    } else {
+      cancelActiveModes();
+      hideContextMenu();
+      clearGhost();
+      physics.start();
+    }
     syncSimButtons();
-  } else if (e.key === 'Escape') {
-    state.connectorStartTileId = null;
-    updateSelectRing();
-    updateContextBar();
+    return;
+  }
+
+  if (e.key === 'Escape') {
+    hideContextMenu();
     helpModal.classList.add('hidden');
-  } else if (e.key === 'Delete' || e.key === 'Backspace') {
-    state.selectedTool = 'delete_tool';
-    state.activeCat = 'tools';
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.cat === 'tools'));
-    renderPalette();
-    updateContextBar();
-  } else if (e.key === 'f' || e.key === 'F') {
+    if (state.movingItemId || state.connectorStartTileId) {
+      cancelActiveModes();
+    } else if (state.underPlatformMode) {
+      state.underPlatformMode = false;
+      syncUnderPlatformVisuals();
+    }
+    return;
+  }
+
+  if (key === 'f') {
     btnFollow.click();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Alt' && state.altHeld) {
+    state.altHeld = false;
+    syncUnderPlatformVisuals();
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (state.altHeld) {
+    state.altHeld = false;
+    syncUnderPlatformVisuals();
   }
 });
 
@@ -695,6 +1565,8 @@ function animate(now) {
 
 // --- Démarrage avec la Démo 1 prête à lancer ---
 renderPalette();
+syncQuickToolButtons();
+syncUndoButtons();
 updateContextBar();
 loadDemo(world, 'starter');
 physics.reset();

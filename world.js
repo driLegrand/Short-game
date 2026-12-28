@@ -147,11 +147,14 @@ export class World {
     return this.columns.get(hexKey(q, r)) || [];
   }
 
-  getTopHalf(q, r) {
+  getTopHalf(q, r, ignoreIds = null) {
     const col = this.getColumn(q, r);
-    if (col.length === 0) return 0;
-    const top = col[col.length - 1];
-    return top.baseHalf + top.heightHalf;
+    for (let i = col.length - 1; i >= 0; i--) {
+      const it = col[i];
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
+      return it.baseHalf + it.heightHalf;
+    }
+    return 0;
   }
 
   getTopItem(q, r) {
@@ -165,11 +168,12 @@ export class World {
 
   // Vérifie si un bloc posé à baseHalf repose sur une tuile de la même pile contiguë
   // (s'arrête s'il y a un espace vide ou un plateau transparent entre les deux)
-  hasTileBelow(q, r, baseHalf) {
+  hasTileBelow(q, r, baseHalf, ignoreIds = null) {
     const col = this.getColumn(q, r);
     let cursor = baseHalf;
     for (let i = col.length - 1; i >= 0; i--) {
       const it = col[i];
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
       const top = it.baseHalf + it.heightHalf;
       if (top > cursor) continue;
       if (top < cursor) break; // Espace libre : nouvelle pile au-dessus
@@ -180,9 +184,10 @@ export class World {
     return false;
   }
 
-  hasOverlap(q, r, baseHalf, heightHalf) {
+  hasOverlap(q, r, baseHalf, heightHalf, ignoreIds = null) {
     const endHalf = baseHalf + heightHalf;
     for (const it of this.getColumn(q, r)) {
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
       const itEnd = it.baseHalf + it.heightHalf;
       if (baseHalf < itEnd && endHalf > it.baseHalf) return true;
     }
@@ -190,26 +195,55 @@ export class World {
   }
 
   // Trouve l'item directement sous baseHalf (top === baseHalf)
-  getSupportItemAt(q, r, baseHalf) {
+  getSupportItemAt(q, r, baseHalf, ignoreIds = null) {
     for (const it of this.getColumn(q, r)) {
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
       if (it.baseHalf + it.heightHalf === baseHalf) return it;
     }
     return null;
   }
 
-  // Hauteur libre la plus basse sur un hexagone (utile pour construire SOUS un plateau transparent flottant)
-  getLowerFloorTopHalf(q, r) {
+  // Trouve le sommet de la pile contiguë dans la bande [minHalf, maxHalf), en s'arrêtant à tout espace vide ou plateau
+  getFloorTopHalfInBand(q, r, minHalf, maxHalf, ignoreIds = null) {
     const col = this.getColumn(q, r);
-    let top = 0;
+    let top = minHalf;
     for (const it of col) {
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
+      if (it.baseHalf + it.heightHalf <= minHalf) continue;
+      if (it.baseHalf >= maxHalf) break;
       if (it.baseHalf === top) {
         if (it.kind === 'platform') break;
-        top = it.baseHalf + it.heightHalf;
+        const nextTop = it.baseHalf + it.heightHalf;
+        if (nextTop > maxHalf) break;
+        top = nextTop;
       } else {
         break;
       }
     }
     return top;
+  }
+
+  // Détermine la bande d'étage contenant refHalf (entre plateaux transparents) et retourne le sommet de pile dans cette bande
+  getFloorTopHalfForRef(q, r, refHalf, ignoreIds = null) {
+    const col = this.getColumn(q, r);
+    let bandMin = 0;
+    let bandMax = 20;
+    for (const it of col) {
+      if (ignoreIds && ignoreIds.has(it.id)) continue;
+      if (it.kind !== 'platform') continue;
+      const platTop = it.baseHalf + it.heightHalf;
+      if (platTop <= refHalf) {
+        if (platTop > bandMin) bandMin = platTop;
+      } else {
+        if (it.baseHalf < bandMax) bandMax = it.baseHalf;
+      }
+    }
+    return this.getFloorTopHalfInBand(q, r, bandMin, bandMax, ignoreIds);
+  }
+
+  // Hauteur libre la plus basse sur un hexagone (utile pour construire SOUS un plateau transparent flottant)
+  getLowerFloorTopHalf(q, r, ignoreIds = null) {
+    return this.getFloorTopHalfInBand(q, r, 0, 20, ignoreIds);
   }
 
   getPlatformsInColumn(q, r) {
@@ -244,13 +278,68 @@ export class World {
   }
 
   // Calcule la hauteur cible d'un plateau transparent (Auto ou hauteur manuelle)
-  resolvePlatformBaseHalf(type, q, r, manualHalf = null) {
+  resolvePlatformBaseHalf(type, q, r, manualHalf = null, ignoreIds = null) {
     if (manualHalf !== null && manualHalf !== undefined) {
       return Math.max(2, Math.min(18, manualHalf));
     }
-    const top = this.getTopHalf(q, r);
+    const top = this.getTopHalf(q, r, ignoreIds);
     // En mode Auto : s'accroche au sommet de la colonne si >= 1 bloc (2 demi-niveaux), sinon flotte à Niv. 2 (4 demi-niveaux)
     return top >= 2 ? top : 4;
+  }
+
+  // Validation pure (sans mutation) utilisable pour les aperçus fantômes, addItem et moveItem
+  canPlaceItemAt(type, q, r, baseHalf, opts = {}) {
+    if (!isInsideBoard(q, r)) {
+      return { ok: false, error: 'Emplacement hors du plateau.' };
+    }
+    const def = PIECE_BY_ID[type];
+    if (!def || !['tile', 'block', 'platform'].includes(def.kind)) {
+      return { ok: false, error: 'Pièce invalide.' };
+    }
+    if (baseHalf === undefined || baseHalf === null || baseHalf < 0) {
+      return { ok: false, error: 'Hauteur invalide.' };
+    }
+
+    const ignoreIds = opts.ignoreIds
+      ? (opts.ignoreIds instanceof Set ? opts.ignoreIds : new Set(opts.ignoreIds))
+      : null;
+
+    // Comme dans le vrai GraviTrax : un seul bloc Départ (3 billes au même endroit uniquement)
+    if (type === 'start') {
+      for (const existing of this.items.values()) {
+        if (ignoreIds && ignoreIds.has(existing.id)) continue;
+        if (existing.type === 'start') {
+          return { ok: false, error: 'Un seul bloc Départ par circuit : supprimez l\'existant pour le déplacer.' };
+        }
+      }
+    }
+
+    if (type === 'platform_large' && !opts._singleCell) {
+      if (baseHalf + def.heightHalf > 20) {
+        return { ok: false, error: 'Hauteur maximale atteinte pour ce plateau.' };
+      }
+      const cells = this.getPlatformFootprint(type, q, r);
+      for (const c of cells) {
+        if (this.hasOverlap(c.q, c.r, baseHalf, def.heightHalf, ignoreIds)) {
+          return { ok: false, error: 'Une pièce occupe déjà cet étage sur l\'un des 7 hexagones.' };
+        }
+      }
+      return { ok: true };
+    }
+
+    if (baseHalf + def.heightHalf > 20) {
+      return { ok: false, error: 'Hauteur maximale atteinte sur cet hexagone.' };
+    }
+    if (this.hasOverlap(q, r, baseHalf, def.heightHalf, ignoreIds)) {
+      return { ok: false, error: 'Un plateau ou une pièce bloque cet emplacement à cette hauteur.' };
+    }
+
+    const support = this.getSupportItemAt(q, r, baseHalf, ignoreIds);
+    if (def.kind === 'tile' && support && support.kind === 'tile') {
+      return { ok: false, error: 'Ajoutez d\'abord un Grand bloc ou un Plateau transparent pour créer un étage.' };
+    }
+
+    return { ok: true };
   }
 
   addItem(type, q, r, rot = 0, meta = {}) {
@@ -258,27 +347,13 @@ export class World {
     const def = PIECE_BY_ID[type];
     if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return null;
 
-    // Comme dans le vrai GraviTrax : un seul bloc Départ (3 billes au même endroit uniquement)
-    if (type === 'start') {
-      for (const existing of this.items.values()) {
-        if (existing.type === 'start') {
-          return { error: 'Un seul bloc Départ par circuit : supprimez l\'existant pour le déplacer.' };
-        }
-      }
-    }
-
     // Cas spécial : Plateau transparent multi-hexagones (7 hex)
     if (type === 'platform_large' && !meta._singleCell) {
       const targetHalf = meta.forcedBaseHalf ?? this.resolvePlatformBaseHalf(type, q, r, meta.manualHalf);
-      if (targetHalf + def.heightHalf > 20) {
-        return { error: 'Hauteur maximale atteinte pour ce plateau.' };
-      }
+      const check = this.canPlaceItemAt(type, q, r, targetHalf);
+      if (!check.ok) return { error: check.error };
+
       const cells = this.getPlatformFootprint(type, q, r);
-      for (const c of cells) {
-        if (this.hasOverlap(c.q, c.r, targetHalf, def.heightHalf)) {
-          return { error: 'Une pièce occupe déjà cet étage sur l\'un des 7 hexagones.' };
-        }
-      }
       const groupId = this.nextId++;
       const created = [];
       for (let i = 0; i < cells.length; i++) {
@@ -302,29 +377,22 @@ export class World {
       return created[0];
     }
 
-    // Calcul de baseHalf selon l'endroit cliqué (dessus de colonne, sous un plateau flottant, ou hauteur forcée)
+    // Calcul de baseHalf selon l'endroit cliqué (dessus de colonne, bande d'étage, sous un plateau flottant, ou hauteur forcée)
     let baseHalf;
     if (meta.forcedBaseHalf !== undefined) {
       baseHalf = meta.forcedBaseHalf;
     } else if (def.kind === 'platform') {
       baseHalf = this.resolvePlatformBaseHalf(type, q, r, meta.manualHalf);
+    } else if (meta.refHalf !== undefined && meta.refHalf !== null) {
+      baseHalf = this.getFloorTopHalfForRef(q, r, meta.refHalf);
     } else if (meta.preferLowerFloor) {
       baseHalf = this.getLowerFloorTopHalf(q, r);
     } else {
       baseHalf = this.getTopHalf(q, r);
     }
 
-    if (baseHalf + def.heightHalf > 20) {
-      return { error: 'Hauteur maximale atteinte sur cet hexagone.' };
-    }
-    if (this.hasOverlap(q, r, baseHalf, def.heightHalf)) {
-      return { error: 'Un plateau ou une pièce bloque cet emplacement à cette hauteur.' };
-    }
-
-    const support = this.getSupportItemAt(q, r, baseHalf);
-    if (def.kind === 'tile' && support && support.kind === 'tile') {
-      return { error: 'Ajoutez d\'abord un Grand bloc ou un Plateau transparent pour créer un étage.' };
-    }
+    const check = this.canPlaceItemAt(type, q, r, baseHalf, { _singleCell: !!meta._singleCell });
+    if (!check.ok) return { error: check.error };
 
     const item = this._insertItemRaw({
       type,
@@ -360,6 +428,253 @@ export class World {
     return item;
   }
 
+  _refreshColumnPillars(q, r) {
+    const col = this.getColumn(q, r);
+    for (const it of col) {
+      if (it.kind === 'block') {
+        it.isPillar = this.hasTileBelow(q, r, it.baseHalf);
+      }
+    }
+  }
+
+  moveItem(id, targetQ, targetR, targetRot = null, meta = {}) {
+    const item = this.items.get(id);
+    if (!item) return { error: 'Pièce introuvable.' };
+    if (!isInsideBoard(targetQ, targetR)) return { error: 'Emplacement hors du plateau.' };
+    const def = PIECE_BY_ID[item.type];
+    if (!def) return { error: 'Pièce invalide.' };
+
+    const isLargePlatform = Boolean(item.platformGroupId);
+    const groupItems = isLargePlatform
+      ? Array.from(this.items.values()).filter(it => it.platformGroupId === item.platformGroupId)
+      : [item];
+    const ignoreIds = new Set(groupItems.map(it => it.id));
+
+    let targetBaseHalf;
+    if (meta.forcedBaseHalf !== undefined && meta.forcedBaseHalf !== null) {
+      targetBaseHalf = meta.forcedBaseHalf;
+    } else if (def.kind === 'platform') {
+      targetBaseHalf = this.resolvePlatformBaseHalf(item.type, targetQ, targetR, meta.manualHalf, ignoreIds);
+    } else if (meta.refHalf !== undefined && meta.refHalf !== null) {
+      targetBaseHalf = this.getFloorTopHalfForRef(targetQ, targetR, meta.refHalf, ignoreIds);
+    } else if (meta.preferLowerFloor) {
+      targetBaseHalf = this.getLowerFloorTopHalf(targetQ, targetR, ignoreIds);
+    } else {
+      targetBaseHalf = this.getTopHalf(targetQ, targetR, ignoreIds);
+    }
+
+    const check = this.canPlaceItemAt(item.type, targetQ, targetR, targetBaseHalf, { ignoreIds });
+    if (!check.ok) return { error: check.error };
+
+    const touchedCols = new Map();
+    const markCol = (q, r) => touchedCols.set(hexKey(q, r), { q, r });
+
+    if (isLargePlatform) {
+      // Retire les anciennes cellules de leurs colonnes et de this.items
+      for (const cell of groupItems) {
+        markCol(cell.q, cell.r);
+        const key = hexKey(cell.q, cell.r);
+        const col = this.columns.get(key);
+        if (col) {
+          const idx = col.findIndex(it => it.id === cell.id);
+          if (idx !== -1) col.splice(idx, 1);
+          if (col.length === 0) this.columns.delete(key);
+        }
+        this.items.delete(cell.id);
+      }
+
+      // Place le centre en tête pour conserver son ID
+      const ordered = [
+        ...groupItems.filter(it => it.isPlatformCenter),
+        ...groupItems.filter(it => !it.isPlatformCenter)
+      ];
+      const cells = this.getPlatformFootprint(item.type, targetQ, targetR);
+      let centerItem = null;
+
+      for (let i = 0; i < cells.length; i++) {
+        const c = cells[i];
+        markCol(c.q, c.r);
+        let cellItem;
+        if (i < ordered.length) {
+          cellItem = ordered[i];
+          cellItem.q = c.q;
+          cellItem.r = c.r;
+          cellItem.baseHalf = targetBaseHalf;
+          cellItem.isPlatformCenter = i === 0;
+          const key = hexKey(c.q, c.r);
+          if (!this.columns.has(key)) this.columns.set(key, []);
+          const col = this.columns.get(key);
+          col.push(cellItem);
+          col.sort((a, b) => a.baseHalf - b.baseHalf);
+          this.items.set(cellItem.id, cellItem);
+        } else {
+          cellItem = this._insertItemRaw({
+            type: item.type,
+            kind: 'platform',
+            q: c.q,
+            r: c.r,
+            baseHalf: targetBaseHalf,
+            heightHalf: def.heightHalf,
+            rot: 0,
+            isPillar: false,
+            platformGroupId: item.platformGroupId,
+            isPlatformCenter: i === 0,
+            meta: item.meta ? JSON.parse(JSON.stringify(item.meta)) : {}
+          });
+        }
+        if (i === 0) centerItem = cellItem;
+      }
+
+      for (const pos of touchedCols.values()) {
+        this._refreshColumnPillars(pos.q, pos.r);
+      }
+      if (this.onChange) this.onChange();
+      return { ok: true, item: centerItem };
+    }
+
+    // Déplacement d'une pièce unique (tuile, bloc, ou petit plateau)
+    markCol(item.q, item.r);
+    markCol(targetQ, targetR);
+
+    const oldKey = hexKey(item.q, item.r);
+    const oldCol = this.columns.get(oldKey);
+    if (oldCol) {
+      const idx = oldCol.findIndex(it => it.id === item.id);
+      if (idx !== -1) oldCol.splice(idx, 1);
+      if (oldCol.length === 0) this.columns.delete(oldKey);
+    }
+
+    item.q = targetQ;
+    item.r = targetR;
+    item.baseHalf = targetBaseHalf;
+    if (item.kind === 'tile' && targetRot !== null && targetRot !== undefined) {
+      item.rot = ((targetRot % 6) + 6) % 6;
+    }
+
+    const newKey = hexKey(targetQ, targetR);
+    if (!this.columns.has(newKey)) this.columns.set(newKey, []);
+    const newCol = this.columns.get(newKey);
+    newCol.push(item);
+    newCol.sort((a, b) => a.baseHalf - b.baseHalf);
+
+    for (const pos of touchedCols.values()) {
+      this._refreshColumnPillars(pos.q, pos.r);
+    }
+
+    // Revalide les connecteurs attachés à la tuile déplacée
+    if (item.kind === 'tile') {
+      for (const [cid, conn] of Array.from(this.connectors.entries())) {
+        if (conn.fromTileId !== item.id && conn.toTileId !== item.id) continue;
+        const tA = this.items.get(conn.fromTileId);
+        const tB = this.items.get(conn.toTileId);
+        const cdef = PIECE_BY_ID[conn.type];
+        if (!tA || !tB || !cdef) {
+          this.connectors.delete(cid);
+          continue;
+        }
+        const align = getAlignedDirection(tA.q, tA.r, tB.q, tB.r);
+        if (!align || align.dist < cdef.minDist || align.dist > cdef.maxDist) {
+          this.connectors.delete(cid);
+          continue;
+        }
+        const newFromPort = align.dir;
+        const newToPort = oppositeDir(align.dir);
+        if (conn.type !== 'zipline') {
+          if (!this.tileHasPort(tA, newFromPort) || !this.tileHasPort(tB, newToPort)) {
+            this.connectors.delete(cid);
+            continue;
+          }
+        } else {
+          const hA = this.getPortBaseHalf(tA, newFromPort);
+          const hB = this.getPortBaseHalf(tB, newToPort);
+          if (hA <= hB) {
+            this.connectors.delete(cid);
+            continue;
+          }
+        }
+        conn.fromPort = newFromPort;
+        conn.toPort = newToPort;
+        conn.dist = align.dist;
+      }
+    }
+
+    if (this.onChange) this.onChange();
+    return { ok: true, item };
+  }
+
+  setStartBallCount(id, count) {
+    const item = this.items.get(id);
+    if (!item || item.type !== 'start') return false;
+    if (!item.meta) item.meta = {};
+    item.meta.ballCount = count;
+    if (this.onChange) this.onChange();
+    return true;
+  }
+
+  exportSnapshot() {
+    const items = [];
+    for (const it of this.items.values()) {
+      const { runtime, ...rest } = it;
+      items.push({
+        ...rest,
+        meta: rest.meta ? JSON.parse(JSON.stringify(rest.meta)) : {}
+      });
+    }
+    const connectors = [];
+    for (const conn of this.connectors.values()) {
+      const { runtime, ...rest } = conn;
+      connectors.push({ ...rest });
+    }
+    return {
+      nextId: this.nextId,
+      items,
+      connectors
+    };
+  }
+
+  importSnapshot(snap) {
+    if (!snap || !Array.isArray(snap.items) || !Array.isArray(snap.connectors)) {
+      return false;
+    }
+    this.items.clear();
+    this.columns.clear();
+    this.connectors.clear();
+
+    let maxId = 0;
+    for (const raw of snap.items) {
+      const item = {
+        ...raw,
+        meta: raw.meta ? JSON.parse(JSON.stringify(raw.meta)) : {},
+        runtime: {}
+      };
+      this.items.set(item.id, item);
+      if (item.id > maxId) maxId = item.id;
+      if (item.platformGroupId && item.platformGroupId > maxId) {
+        maxId = item.platformGroupId;
+      }
+      const key = hexKey(item.q, item.r);
+      if (!this.columns.has(key)) this.columns.set(key, []);
+      this.columns.get(key).push(item);
+    }
+
+    for (const col of this.columns.values()) {
+      col.sort((a, b) => a.baseHalf - b.baseHalf);
+    }
+
+    for (const raw of snap.connectors) {
+      const conn = {
+        ...raw,
+        runtime: {}
+      };
+      this.connectors.set(conn.id, conn);
+      if (conn.id > maxId) maxId = conn.id;
+    }
+
+    this.nextId = Math.max(snap.nextId ?? 1, maxId + 1);
+    if (this.onChange) this.onChange();
+    return true;
+  }
+
   rotateItem(id, delta = 1) {
     const item = this.items.get(id);
     if (!item || item.kind !== 'tile') return false;
@@ -393,10 +708,11 @@ export class World {
       const idx = col.findIndex(it => it.id === seed.id);
       if (idx === -1) continue;
 
-      // Ne retire que la pile contiguë posée directement dessus (laisse intact un plateau flottant au-dessus !)
+      // Ne retire que la pile contiguë posée directement dessus (ne jamais rogner un plateau au-dessus !)
       let topCursor = col[idx].baseHalf + col[idx].heightHalf;
       let endIdx = idx + 1;
       while (endIdx < col.length && col[endIdx].baseHalf === topCursor) {
+        if (col[endIdx].kind === 'platform') break;
         topCursor = col[endIdx].baseHalf + col[endIdx].heightHalf;
         endIdx++;
       }

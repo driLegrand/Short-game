@@ -175,12 +175,16 @@ export const PIECE_CATALOG = [
 
   // --- Outils ---
   {
+    id: 'move_tool', name: 'Déplacer', cat: 'tools', icon: 'icon_move_tool.svg', kind: 'tool',
+    hint: 'Cliquez sur une pièce pour la saisir, puis cliquez où la reposer (R pour pivoter, Échap pour annuler).'
+  },
+  {
     id: 'rotate_tool', name: 'Tourner tuile', cat: 'tools', icon: 'icon_rotate_tool.svg', kind: 'tool',
-    hint: 'Cliquez sur une tuile posée pour la faire pivoter de 60°.'
+    hint: 'Cliquez sur une tuile posée pour la faire pivoter de 60° (ou utilisez E au survol).'
   },
   {
     id: 'delete_tool', name: 'Supprimer', cat: 'tools', icon: 'icon_delete_tool.svg', kind: 'tool', danger: true,
-    hint: 'Cliquez sur un bloc, une tuile ou un rail pour le retirer.'
+    hint: 'Cliquez sur un bloc, une tuile ou un rail pour le retirer (ou Suppr au survol).'
   },
   {
     id: 'clear_all', name: 'Tout vider', cat: 'tools', icon: 'icon_clear_all.svg', kind: 'action_btn', danger: true,

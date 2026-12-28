@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>GraviTrack 3D — Bac à sable</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='32,4 56,18 56,46 32,60 8,46 8,18' fill='%236dc21d' stroke='%234d8f11' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%23f8fafc'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
   <script type="importmap">
     {
@@ -37,6 +38,9 @@
       <button id="btn-follow" class="btn" title="Suivre une bille (F)">
         <span class="icon">🎥</span><span class="label">Suivre</span>
       </button>
+      <div class="bar-divider" aria-hidden="true"></div>
+      <button id="btn-undo" class="btn btn-icon" title="Annuler (Ctrl+Z)" disabled>↶</button>
+      <button id="btn-redo" class="btn btn-icon" title="Rétablir (Ctrl+Y)" disabled>↷</button>
     </div>
 
     <div class="right-controls">
@@ -60,7 +64,9 @@
     <span id="context-height" class="context-height hidden">Niv. 0</span>
     <span id="context-hint" class="context-hint">Cliquez sur un hexagone pour poser.</span>
     <div class="context-actions">
-      <button id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de 60° (R)">↻ 60°</button>
+      <button id="btn-under-platform" class="btn btn-sm" title="Passer à travers les plaques transparentes pour construire/éditer dessous (Tab ou maintenir Alt)">⬓ Sous dalle</button>
+      <button id="btn-rotate-ccw-ctx" class="btn btn-sm" title="Tourner de -60° (Maj+R)">↺</button>
+      <button id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de +60° (R)">↻ 60°</button>
       <button id="btn-start-balls" class="btn btn-sm hidden" title="Nombre de billes au départ">Billes : <span id="start-balls-val">Auto</span></button>
       <div id="platform-height-ctrl" class="platform-ctrl hidden" title="Hauteur du plateau transparent">
         <button id="btn-plat-down" class="btn btn-sm">−</button>
@@ -74,6 +80,9 @@
   <!-- Toast de notification -->
   <div id="toast" class="toast hidden"></div>
 
+  <!-- Menu contextuel rapide (clic droit court sur une pièce PC) -->
+  <div id="piece-context-menu" class="piece-context-menu hidden" role="menu"></div>
+
   <!-- Palette de construction en bas -->
   <footer id="toolbar">
     <div class="toolbar-tabs">
@@ -81,6 +90,11 @@
       <button class="tab-btn" data-cat="structure">Blocs &amp; Rails</button>
       <button class="tab-btn" data-cat="action">Pièces d'action</button>
       <button class="tab-btn" data-cat="tools">Outils</button>
+      <div class="quick-tools" aria-label="Outils rapides">
+        <button id="btn-quick-move" class="quick-tool-btn" data-tool="move_tool" title="Déplacer une pièce (M)">✋ <span>Déplacer</span></button>
+        <button id="btn-quick-rotate" class="quick-tool-btn" data-tool="rotate_tool" title="Tourner une tuile posée (ou touche E au survol)">↻ <span>Tourner</span></button>
+        <button id="btn-quick-delete" class="quick-tool-btn danger" data-tool="delete_tool" title="Supprimer (ou touche Suppr au survol)">🗑 <span>Supprimer</span></button>
+      </div>
       <button id="btn-toggle-toolbar" class="tab-collapse" title="Réduire / agrandir la barre">▾</button>
     </div>
     <div id="palette-items" class="palette-items"></div>
@@ -96,27 +110,31 @@
       <div class="modal-body">
         <div class="help-grid">
           <div>
-            <h3>Caméra (PC &amp; Mobile)</h3>
+            <h3>Caméra &amp; Souris (PC)</h3>
             <ul>
-              <li><strong>Rotation :</strong> glisser à 1 doigt ou clic gauche maintenu.</li>
-              <li><strong>Zoom :</strong> pincer à 2 doigts ou molette souris.</li>
-              <li><strong>Déplacement :</strong> glisser à 2 doigts ou clic droit maintenu.</li>
-              <li><strong>Suivi bille :</strong> bouton 🎥 (ou touche <code>F</code>) pour suivre une bille active.</li>
+              <li><strong>Rotation :</strong> clic gauche maintenu + glisser.</li>
+              <li><strong>Déplacement :</strong> clic droit maintenu + glisser.</li>
+              <li><strong>Zoom :</strong> molette souris.</li>
+              <li><strong>Menu rapide :</strong> <strong>clic droit court</strong> sur une pièce posée (Tourner, Déplacer, Copier, Supprimer).</li>
+              <li><strong>Pipette :</strong> clic molette (ou touche <code>I</code>) pour copier une pièce.</li>
             </ul>
           </div>
           <div>
-            <h3>Construction</h3>
+            <h3>Raccourcis clavier (PC)</h3>
             <ul>
-              <li><strong>Poser / Empiler :</strong> clic court ou tap sur un hexagone.</li>
-              <li><strong>Tourner (60°) :</strong> bouton <code>↻ 60°</code> ou touche <code>R</code>.</li>
-              <li><strong>Rails, Pont &amp; Tyrolienne :</strong> cliquez sur la tuile de départ puis sur une tuile alignée (1 à 4 hexagones d'écart, jusqu'à 5 pour la tyrolienne).</li>
-              <li><strong>Superposition (Chute libre / Vortex) :</strong> posez un bloc de hauteur sur une tuile pour créer un pilier ajouré et construire par-dessus.</li>
+              <li><strong>Tourner aperçu :</strong> <code>R</code> (+60°) / <code>Maj+R</code> (−60°).</li>
+              <li><strong>Tourner pièce survolée :</strong> <code>E</code> (+60°) / <code>Maj+E</code> (−60°).</li>
+              <li><strong>Déplacer pièce survolée :</strong> <code>M</code> (puis clic pour poser).</li>
+              <li><strong>Supprimer pièce survolée :</strong> <code>Suppr</code> ou <code>X</code>.</li>
+              <li><strong>Construire sous une dalle :</strong> <code>Tab</code> (bascule) ou maintenir <code>Alt</code>.</li>
+              <li><strong>Annuler / Rétablir :</strong> <code>Ctrl+Z</code> / <code>Ctrl+Y</code>.</li>
+              <li><strong>Simulation :</strong> <code>Espace</code> (Lancer/Pause), <code>F</code> (Suivre), <code>Échap</code> (Annuler).</li>
             </ul>
           </div>
         </div>
         <div class="help-physics">
-          <h3>Physique hybride</h3>
-          <p>Les billes accélèrent réellement selon la pente, se percutent élastiquement, sont propulsées par le <strong>Canon magnétique</strong>, sautent en parabole sur le <strong>Trampoline</strong>, et peuvent même <strong>dérailler</strong> si elles arrivent trop vite dans un <strong>Virage serré 120°</strong> !</p>
+          <h3>Construction multi-étages &amp; Physique</h3>
+          <p>Pour construire <strong>sous une plaque transparente</strong>, activez <strong>⬓ Sous dalle</strong> (<code>Tab</code>) ou maintenez <code>Alt</code> : votre curseur traverse alors les dalles pour poser, tourner, relier ou supprimer directement dessous ! Les <strong>Ponts</strong> se déploient au passage de la bille depuis leur côté déclencheur, et les <strong>Vortex</strong> font tourbillonner la bille avant de la lâcher au centre.</p>
         </div>
       </div>
     </div>

@@ -57,6 +57,11 @@ class SoundEngine {
   }
   transfer() { this.playTone(280, 380, 0.07, 'sine', 0.07); }
   zipline() { this.playTone(540, 340, 0.25, 'sine', 0.06); }
+  bridgeLatch() {
+    this.playTone(440, 210, 0.055, 'triangle', 0.13);
+    setTimeout(() => this.playTone(760, 520, 0.05, 'square', 0.08), 32);
+    setTimeout(() => this.playTone(620, 380, 0.06, 'triangle', 0.09), 70);
+  }
   bounce() { this.playTone(200, 120, 0.06, 'sine', 0.06); }
   collide() { this.playTone(900, 500, 0.04, 'triangle', 0.07); }
   finish() {

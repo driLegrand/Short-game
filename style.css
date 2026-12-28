@@ -530,3 +530,153 @@ html, body {
   align-items: center;
   gap: 3px;
 }
+
+.bar-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  margin: 0 2px;
+}
+
+/* Mode Sous dalle actif */
+.btn-under-active {
+  background: rgba(2, 132, 199, 0.16);
+  border-color: #0284c7;
+  color: #0369a1;
+}
+
+.context-height.under-floor {
+  background: rgba(2, 132, 199, 0.16);
+  color: #0369a1;
+}
+
+/* Barre d'outils rapides toujours accessible dans la toolbar */
+.quick-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.quick-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(15, 23, 42, 0.04);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.quick-tool-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.quick-tool-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.quick-tool-btn.danger.active {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: #b91c1c;
+}
+
+.tab-collapse {
+  margin-left: 4px;
+}
+
+/* Menu contextuel rapide (clic droit court) */
+.piece-context-menu {
+  position: fixed;
+  min-width: 184px;
+  padding: 6px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.35);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #f8fafc;
+}
+
+.ctx-menu-header {
+  padding: 5px 9px 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #94a3b8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 3px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: #f1f5f9;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+
+.ctx-menu-item:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.ctx-menu-item.danger {
+  color: #fca5a5;
+}
+
+.ctx-menu-item.danger:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+
+.ctx-menu-kbd {
+  font-size: 0.7rem;
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Curseurs dynamiques sur le canvas */
+#canvas-container.cursor-place { cursor: crosshair; }
+#canvas-container.cursor-action { cursor: pointer; }
+#canvas-container.cursor-move { cursor: move; }
+#canvas-container.cursor-delete { cursor: pointer; }
+#canvas-container.cursor-blocked { cursor: not-allowed; }
+#canvas-container:active { cursor: grabbing; }
+
+@media (max-width: 768px) {
+  .quick-tool-btn span {
+    display: none;
+  }
+  .bar-divider {
+    display: none;
+  }
+}
+

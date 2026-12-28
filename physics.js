@@ -6,7 +6,9 @@ import {
 import {
   hexToWorld, worldToHex, trackY, dirAngle, localToWorldDir
 } from './hex.js';
-import { buildMarbleMesh } from './meshes.js';
+import {
+  buildMarbleMesh, VORTEX_R_HOLE, VORTEX_R_ENTRY, vortexSurfaceYOffset, vortexSurfaceSlope
+} from './meshes.js';
 import { sound } from './audio.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -159,6 +161,8 @@ export class PhysicsEngine {
         emptyRelease: false,
         emptyS: 0,
         emptySpeed: 0,
+        deployed: false,
+        deployProgress: 0,
         maxDeployed: 0,
         ballProgress: -1
       };
@@ -167,9 +171,13 @@ export class PhysicsEngine {
         for (const slat of cm.userData.animParts.slats) {
           slat.position.y = slat.userData.restY;
           slat.rotation.x = slat.userData.restRx ?? 0;
+          if (slat.userData.trussPivot) {
+            slat.userData.trussPivot.rotation.x = slat.userData.trussRestRx ?? 0;
+          }
         }
-        if (cm.userData.animParts.triggerFlap) {
-          cm.userData.animParts.triggerFlap.rotation.x = 0;
+        const trig = cm.userData.animParts.triggerPivot || cm.userData.animParts.triggerFlap;
+        if (trig) {
+          trig.rotation.x = 0;
         }
       } else if (conn.type === 'zipline' && cm?.userData.animParts?.carriage) {
         cm.userData.animParts.carriage.position.copy(cm.userData.animParts.topA);
@@ -656,8 +664,8 @@ export class PhysicsEngine {
       const { x, z } = hexToWorld(tile.q, tile.r);
       const vIn = Math.abs(m.speed);
 
-      // Si la bille arrive trop vite (> 9.3 u/s), la force centrifuge l'éjecte par-dessus le rebord du vortex !
-      if (vIn > 9.3) {
+      // Seule une survitesse véritablement extrême (> 12.2 u/s) éjecte la bille par-dessus le rebord du bol !
+      if (vIn > 12.2) {
         m.state = 'free';
         m.segment = null;
         m.vel.copy(TMP_TAN).multiplyScalar(vIn);
@@ -668,14 +676,15 @@ export class PhysicsEngine {
         return;
       }
 
-      // Entrée continue à la position exacte (r ≈ 0.76, y = trackY -> zéro téléportation !)
+      // Déviation tangentielle douce sur la paroi courbe du bol (1,5 à 4+ tours selon la vitesse d'entrée)
       m.state = 'vortex';
       m.segment = null;
       m.vortexTileId = tile.id;
-      m.vortexR = Math.hypot(m.pos.x - x, m.pos.z - z);
+      const r0 = Math.hypot(m.pos.x - x, m.pos.z - z);
+      m.vortexR = Math.max(VORTEX_R_HOLE + 0.04, Math.min(VORTEX_R_ENTRY, r0));
       m.vortexAng = Math.atan2(m.pos.z - z, m.pos.x - x);
-      m.vortexVTheta = Math.max(0.4, vIn * 0.92);
-      m.vortexVr = -vIn * 0.18;
+      m.vortexVTheta = Math.max(1.85, vIn * 0.90);
+      m.vortexVr = -Math.min(0.45, vIn * 0.06);
       return;
     }
 
@@ -807,6 +816,54 @@ export class PhysicsEngine {
           sound.zipline();
           return true;
         }
+      } else if (conn.type === 'bridge') {
+        if (!conn.runtime.deployed) {
+          if (forward) {
+            // Arrivée côté déclencheur (fromTile) sur pont replié :
+            // Vitesse trop faible (< 0.45) -> rebondit/bute doucement contre le levier vert
+            if (outSpeed < 0.45) {
+              if (m.segment) {
+                if (m.s >= m.segment.length * 0.5) {
+                  m.s = Math.max(0.01, m.segment.length - 0.02);
+                  m.speed = -Math.max(0.12, outSpeed * 0.42);
+                } else {
+                  m.s = Math.min(m.segment.length - 0.01, 0.02);
+                  m.speed = Math.max(0.12, outSpeed * 0.42);
+                }
+              }
+              sound.collide();
+              return true;
+            }
+            // Déclenche le déploiement mécanique du pont + claquement + léger coût énergétique réaliste
+            conn.runtime.deployed = true;
+            conn.runtime.deployProgress = 0.06;
+            conn.runtime.maxDeployed = 0.06;
+            conn.runtime.ballProgress = 0;
+            sound.bridgeLatch();
+
+            const nextSeg = this.world.buildConnectorSegment(conn, true);
+            if (nextSeg) {
+              const deploySpeed = Math.max(0.42, outSpeed * 0.90);
+              this._enterSegmentWithProjection(m, nextSeg, deploySpeed, outTan);
+              return true;
+            }
+          } else {
+            // Arrivée par l'arrière (toTile) alors que le pont est encore replié : tombe dans le vide !
+            m.vel.copy(outTan).multiplyScalar(outSpeed);
+            m.state = 'free';
+            m.segment = null;
+            m.ignoreTileId = tile.id;
+            m.ignoreTimer = 0.18;
+            return true;
+          }
+        } else {
+          // Pont déjà déployé et verrouillé à plat : passage libre dans les deux sens sans perte supplémentaire
+          const nextSeg = this.world.buildConnectorSegment(conn, forward);
+          if (nextSeg) {
+            this._enterSegmentWithProjection(m, nextSeg, outSpeed, outTan);
+            return true;
+          }
+        }
       } else {
         const nextSeg = this.world.buildConnectorSegment(conn, forward);
         if (nextSeg) {
@@ -829,14 +886,14 @@ export class PhysicsEngine {
     return false;
   }
 
-  // Physique réelle en coordonnées polaires dans l'entonnoir Vortex
+  // Physique réelle en coordonnées polaires dans l'entonnoir Vortex (conservation du moment cinétique L = r·v_theta)
   _stepVortex(m, dt) {
     const tile = this.world.items.get(m.vortexTileId);
     if (!tile) { m.state = 'free'; return; }
     const { x, z } = hexToWorld(tile.q, tile.r);
 
-    // Si vitesse tangentielle excessive contre le bord extérieur -> éjection par-dessus le rebord !
-    if (m.vortexVTheta > 9.4 && m.vortexR >= 0.77) {
+    // Seule une vitesse tangentielle extrême contre le rebord extérieur éjecte la bille par-dessus le bord !
+    if (m.vortexVTheta > 12.2 && m.vortexR >= 0.76) {
       const cosA = Math.cos(m.vortexAng);
       const sinA = Math.sin(m.vortexAng);
       m.vel.set(
@@ -851,39 +908,41 @@ export class PhysicsEngine {
       return;
     }
 
-    // Pente conique/hyperbolique réaliste du bol du Vortex
-    const slope = 0.34 + 0.45 * Math.max(0, (0.78 - m.vortexR) / 0.56);
-    const phi = Math.atan(slope);
-    const aIn = GRAVITY * Math.sin(phi) * Math.cos(phi) * ROLL_INERTIA;
-    const aCent = (m.vortexVTheta * m.vortexVTheta) / Math.max(0.16, m.vortexR);
+    // Pente exacte issue du profil géométrique 3D du bol Vortex
+    const slope = vortexSurfaceSlope(m.vortexR);
+    const phi = Math.atan(slope * 2.8);
+    const aIn = GRAVITY * Math.sin(phi) * Math.cos(phi) * ROLL_INERTIA * 2.5;
+    const aCent = (m.vortexVTheta * m.vortexVTheta) / Math.max(0.18, m.vortexR);
 
-    const aR = aCent - aIn - 3.6 * m.vortexVr;
+    // Conservation du moment cinétique L = r * vTheta avec légère résistance au roulement (+ frottement de paroi au rebord)
+    let L = m.vortexR * m.vortexVTheta;
+    let fric = 0.65 + 0.16 * m.vortexVTheta;
+    const wallR = VORTEX_R_ENTRY; // 0.76
+
+    const aR = aCent - aIn - 1.9 * m.vortexVr;
     m.vortexVr += aR * dt;
     m.vortexR += m.vortexVr * dt;
 
-    // Frottement de roulement + frottement de paroi normal contre le bord extérieur (r = 0.78)
-    let fric = 0.42 + 0.24 * m.vortexVTheta;
-    if (m.vortexR >= 0.78) {
-      m.vortexR = 0.78;
+    if (m.vortexR >= wallR) {
+      m.vortexR = wallR;
       if (m.vortexVr > 0) m.vortexVr = 0;
-      fric += 0.28 * (m.vortexVTheta * m.vortexVTheta) / m.vortexR;
+      fric += 0.18 * Math.max(0, aCent - aIn);
     }
 
-    // Conservation du moment cinétique : dv_theta/dt = -(v_r * v_theta)/r - friction
-    m.vortexVTheta += (-(m.vortexVr * m.vortexVTheta) / Math.max(0.18, m.vortexR) - fric) * dt;
-    m.vortexVTheta = Math.max(0.15, m.vortexVTheta);
+    L = Math.max(0.12, L - m.vortexR * fric * dt);
+    m.vortexVTheta = Math.max(0.40, L / Math.max(0.20, m.vortexR));
 
-    const omega = m.vortexVTheta / Math.max(0.18, m.vortexR);
+    // La vitesse angulaire omega = vTheta / r accélère visiblement en spirale vers le centre !
+    const omega = m.vortexVTheta / Math.max(0.20, m.vortexR);
     m.vortexAng += omega * dt;
 
-    // Hauteur parfaitement continue avec trackY au bord (r=0.78) et plongeant de -0.15 vers le trou (r=0.22)
-    const depth = Math.max(0, (0.78 - m.vortexR) / 0.56) * 0.15;
-    const y = trackY(tile.baseHalf) - depth;
+    // Position verticale exacte sur la courbe LatheGeometry du bol (zéro flottement, zéro clipping !)
+    const y = trackY(tile.baseHalf) + vortexSurfaceYOffset(m.vortexR);
     const cosA = Math.cos(m.vortexAng);
     const sinA = Math.sin(m.vortexAng);
     m.pos.set(x + cosA * m.vortexR, y, z + sinA * m.vortexR);
 
-    // Rotation visuelle de la bille
+    // Rotation visuelle de la bille sur la paroi
     const ds = m.vortexVTheta * dt;
     TMP_TAN.set(-sinA, 0, cosA);
     TMP_AXIS.crossVectors(UP, TMP_TAN);
@@ -893,12 +952,13 @@ export class PhysicsEngine {
       m.mesh.quaternion.premultiply(TMP_QUAT);
     }
 
-    // Chute par le trou central en conservant la vraie vitesse résiduelle (zéro téléportation !)
-    if (m.vortexR <= 0.22) {
+    // Col central (r <= 0.24) : fort amortissement horizontal (effet entonnoir) pour tomber quasi verticalement dans le trou
+    if (m.vortexR <= VORTEX_R_HOLE) {
+      const damp = 0.14;
       m.vel.set(
-        -sinA * m.vortexVTheta * 0.55 + cosA * m.vortexVr,
-        -0.9 - Math.abs(m.vortexVr) * 0.4,
-        cosA * m.vortexVTheta * 0.55 + sinA * m.vortexVr
+        (-sinA * m.vortexVTheta + cosA * m.vortexVr) * damp - cosA * 0.26,
+        -1.35 - Math.abs(m.vortexVr) * 0.35,
+        (cosA * m.vortexVTheta + sinA * m.vortexVr) * damp - sinA * 0.26
       );
       m.state = 'free';
       m.ignoreTileId = tile.id;
@@ -1155,8 +1215,8 @@ export class PhysicsEngine {
     }
 
     if (tile.type === 'vortex') {
-      if (hSpeed > 9.2) {
-        // Trop rapide : rebondit sur le bord du vortex !
+      if (hSpeed > 12.0) {
+        // Survitesse extrême : rebondit sur le rebord du vortex !
         m.pos.y = ty + 0.08;
         m.vel.y = Math.max(1.2, Math.abs(m.vel.y) * 0.5);
         m.ignoreTileId = tile.id;
@@ -1165,7 +1225,7 @@ export class PhysicsEngine {
         return true;
       }
       const { x, z } = hexToWorld(tile.q, tile.r);
-      const r = Math.max(0.24, Math.min(0.76, horizDist));
+      const r = Math.max(VORTEX_R_HOLE + 0.02, Math.min(VORTEX_R_ENTRY, horizDist));
       const ang = Math.atan2(m.pos.z - z, m.pos.x - x);
       const cosA = Math.cos(ang), sinA = Math.sin(ang);
       const vR = m.vel.x * cosA + m.vel.z * sinA;
@@ -1174,8 +1234,8 @@ export class PhysicsEngine {
       m.vortexTileId = tile.id;
       m.vortexR = r;
       m.vortexAng = ang;
-      m.vortexVr = vR * 0.4 - 0.5;
-      m.vortexVTheta = Math.max(0.8, Math.abs(vTh) + Math.abs(m.vel.y) * 0.25);
+      m.vortexVr = vR * 0.35 - 0.35;
+      m.vortexVTheta = Math.max(1.2, Math.abs(vTh) + Math.abs(m.vel.y) * 0.22);
       return true;
     }
 
@@ -1410,18 +1470,35 @@ export class PhysicsEngine {
       const cm = this.connectorMeshes.get(conn.id);
       const parts = cm?.userData.animParts;
       if (!parts?.slats) continue;
-      const maxDep = conn.runtime.maxDeployed ?? 0;
-      if (parts.triggerFlap) {
-        const targetFlap = maxDep > 0 ? 1.35 : 0;
-        parts.triggerFlap.rotation.x += (targetFlap - parts.triggerFlap.rotation.x) * Math.min(1, dt * 18);
+
+      const isDeployed = !!conn.runtime.deployed;
+      if (isDeployed) {
+        const cur = conn.runtime.deployProgress ?? 0;
+        const ballAhead = Math.min(1, (conn.runtime.ballProgress ?? 0) + 0.30);
+        conn.runtime.deployProgress = Math.min(1, Math.max(cur + dt * 3.6, ballAhead));
+      } else {
+        conn.runtime.deployProgress = 0;
       }
+
+      const dep = conn.runtime.deployProgress ?? 0;
+      const trig = parts.triggerPivot || parts.triggerFlap;
+      if (trig) {
+        const targetFlap = isDeployed ? 1.42 : 0;
+        trig.rotation.x += (targetFlap - trig.rotation.x) * Math.min(1, dt * 20);
+      }
+
       for (const slat of parts.slats) {
-        // Dès que le déclencheur est frappé, le tablier blanc se verrouille à plat en vague rapide devant la bille
-        const active = maxDep > 0 && (maxDep + 0.35 >= slat.userData.t);
-        const targetY = active ? slat.userData.flatY : slat.userData.restY;
-        const targetRx = active ? 0 : (slat.userData.restRx ?? 0);
-        slat.position.y += (targetY - slat.position.y) * Math.min(1, dt * 18);
-        slat.rotation.x += (targetRx - slat.rotation.x) * Math.min(1, dt * 18);
+        // Vague mécanique fluide devant la bille : chaque maillon se lève, se met à plat et verrouille son treillis dessous
+        const raw = isDeployed ? Math.max(0, Math.min(1, (dep * 1.32 - slat.userData.t * 0.68) / 0.32)) : 0;
+        const smooth = raw * raw * (3 - 2 * raw);
+        const targetY = slat.userData.restY + (slat.userData.flatY - slat.userData.restY) * smooth;
+        const targetRx = (slat.userData.restRx ?? 0) * (1 - smooth);
+        slat.position.y += (targetY - slat.position.y) * Math.min(1, dt * 20);
+        slat.rotation.x += (targetRx - slat.rotation.x) * Math.min(1, dt * 20);
+        if (slat.userData.trussPivot) {
+          const targetTrussRx = (slat.userData.trussRestRx ?? 0) * (1 - smooth);
+          slat.userData.trussPivot.rotation.x += (targetTrussRx - slat.userData.trussPivot.rotation.x) * Math.min(1, dt * 20);
+        }
       }
     }
   }
