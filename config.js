@@ -60,7 +60,7 @@ export const PIECE_CATALOG = [
   {
     id: 'finish', name: 'Arrivée', cat: 'base', icon: 'icon_finish.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
-    hint: 'Récupère les billes depuis n\'importe quel côté.'
+    hint: 'Arène d\'arrivée unique : accueille toutes les billes de toutes les branches depuis les 6 côtés.'
   },
   {
     id: 'straight', name: 'Ligne droite', cat: 'base', icon: 'icon_straight.svg', kind: 'tile',
@@ -170,7 +170,7 @@ export const PIECE_CATALOG = [
   {
     id: 'transfer', name: 'Transfert', cat: 'action', icon: 'icon_transfer.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 1, ports: [0, 3],
-    hint: 'Trois bras basculants transmettent la bille d\'un bout à l\'autre en la relançant.'
+    hint: 'Berceau basculant GraviTrax : capte la bille, bascule en arc et la transmet au suivant (empilable en série).'
   },
 
   // --- Outils ---

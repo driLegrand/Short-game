@@ -1,5 +1,5 @@
-// 3 circuits de démonstration complets, esthétiques et validés physiquement à 100 %
-// Chaque circuit démarre d'un bloc Départ unique libérant 3 billes simultanément (120°).
+// 3 circuits de démonstration fidèles au vrai GraviTrax :
+// Chaque circuit possède 1 seul bloc Départ (3 billes simultanées) ET 1 seule Arène d'arrivée unique !
 
 function stack(world, q, r, fullBlocks, halfBlocks = 0) {
   for (let i = 0; i < fullBlocks; i++) world.addItem('block_full', q, r);
@@ -19,151 +19,200 @@ export function loadDemo(world, name) {
   }
 }
 
-// Démo 1 : Starter — « La Cathédrale » (1 Départ central 3 billes -> 5 billes à l'arrivée)
+// Démo 1 : La Cathédrale (Starter — 1 Départ au Nord -> 5 billes convergent toutes dans l'Arrivée unique au Sud !)
 function buildStarterDemo(world) {
-  // Tour centrale du bloc Départ unique à hauteur 4 blocs (sorties 0, 2, 4)
-  stack(world, 0, -1, 4);
-  const start = world.addItem('start', 0, -1, 0, { ballCount: 'auto' });
+  // Bloc Départ unique au Nord (hauteur 4,5 blocs, sorties 1 SE, 3 Ouest, 5 NE)
+  stack(world, 0, -3, 4, 1);
+  const start = world.addItem('start', 0, -3, 1, { ballCount: 'auto' });
 
-  // --- Branche Est (port 0) : Canon magnétique -> Montée sur Plateau transparent 7 hex -> Vortex -> Splash -> 3 Arrivées ---
-  stack(world, 2, -1, 2);
-  const cA1 = world.addItem('curve_60', 2, -1, 0); // entrée 3, sortie 1
-  world.addConnector('rail', start.id, cA1.id);
+  // Arène d'arrivée unique au Sud : les 5 billes (2 branches externes + 3 billes du Splash) y convergent !
+  const finish = world.addItem('finish', 0, 3, 0);
 
-  stack(world, 2, 1, 1);
-  const cannon = world.addItem('cannon', 2, 1, 1); // rot 1 : entrée 4, sortie 1
-  world.addConnector('rail', cA1.id, cannon.id);
-
-  const splash = world.addItem('splash', 2, 3, 1); // rot 1 : sorties 1, 3, 5
-  world.addItem('platform_large', 2, 3, 0, { forcedBaseHalf: 3 }); // Plateau transparent 7 hex à Niv. 1.5
-  const vortex = world.addItem('vortex', 2, 3, 0); // Repose sur le plateau transparent à Niv. 2
-  world.addConnector('rail', cannon.id, vortex.id);
-
-  // 3 sorties du Splash (dont 1 passe sous le plateau transparent !)
-  const finA1 = world.addItem('finish', 2, 4, 0, { forcedBaseHalf: 0 });
-  const finA2 = world.addItem('finish', 0, 3, 0);
-  const finA3 = world.addItem('finish', 4, 1, 0);
-  world.addConnector('rail', splash.id, finA1.id);
-  world.addConnector('rail', splash.id, finA2.id);
-  world.addConnector('rail', splash.id, finA3.id);
-
-  // --- Branche Sud-Ouest (port 2) : Chute libre sur dalle transparente -> Courbe dessous -> Aiguillage -> Arrivées ---
-  stack(world, -2, 1, 0, 1);
-  const cB_low = world.addItem('curve_60', -2, 1, 0); // Niv. 0.5 -> pente douce vers l'aiguillage
-  world.addItem('platform_small', -2, 1, 0, { forcedBaseHalf: 4 }); // Dalle transparente à Niv. 2
-  const ffB = world.addItem('freefall', -2, 1, 2); // Chute libre à Niv. 2.5
-  world.addConnector('rail', start.id, ffB.id);
-
-  const swB = world.addItem('switch', -2, 3, 1); // Aiguillage alternant vers 2 arrivées
-  world.addConnector('rail', cB_low.id, swB.id);
-  const finB1 = world.addItem('finish', -4, 5, 0);
-  world.addConnector('rail', swB.id, finB1.id);
-  world.addConnector('rail', swB.id, finA2.id); // Convergence vers la même arrivée centrale
-
-  // --- Branche Nord-Ouest (port 4) : Grande boucle panoramique descendante -> Arrivée ---
-  stack(world, 0, -3, 2, 1);
-  const cC1 = world.addItem('curve_60', 0, -3, 0); // entrée 1, sortie 3
-  world.addConnector('rail', start.id, cC1.id);
-
-  stack(world, -2, -3, 1, 1);
-  const cC2 = world.addItem('curve_60', -2, -3, 5); // entrée 0, sortie 2
-  world.addConnector('rail', cC1.id, cC2.id);
-
-  stack(world, -4, -1, 0, 1);
-  const cC3 = world.addItem('curve_60', -4, -1, 4); // entrée 5, sortie 1
-  world.addConnector('rail', cC2.id, cC3.id);
-
-  const finC = world.addItem('finish', -4, 2, 0);
-  world.addConnector('rail', cC3.id, finC.id);
-}
-
-// Démo 2 : Obstacle — « L'Arène Obstacle » (1 Départ 3 billes -> Spirale, Transferts, Ponts, Tyrolienne, Trampoline & Plateau 7 hex)
-function buildObstacleDemo(world) {
-  // Bloc Départ unique surélevé à 4,5 blocs (sorties 0, 2, 4)
-  stack(world, -1, 0, 4, 1);
-  const start = world.addItem('start', -1, 0, 0, { ballCount: 'auto' });
-
-  // --- Branche Est (port 0) : Spirale 2 tours -> Chaîne de 2 Transferts -> Pont articulé -> Arrivée ---
-  stack(world, 1, 0, 2);
-  const spiral = world.addItem('spiral', 1, 0, 0);
-  world.addConnector('rail', start.id, spiral.id);
-
-  stack(world, 2, 0, 2);
-  world.addItem('transfer', 2, 0, 0);
-  stack(world, 3, 0, 2);
-  const tr2 = world.addItem('transfer', 3, 0, 0);
-
-  stack(world, 5, 0, 1, 1);
-  const cA2 = world.addItem('curve_60', 5, 0, 0);
-  world.addConnector('bridge', tr2.id, cA2.id);
-
-  const finA = world.addItem('finish', 5, 1, 0);
-  world.addConnector('rail', cA2.id, finA.id);
-
-  // --- Branche Sud-Ouest (port 2) : Grande Tyrolienne (3 hex) -> Virage -> Trampoline -> Saut parabolique -> Arrivée ---
-  stack(world, -3, 2, 3);
-  const cB2a = world.addItem('curve_60', -3, 2, 4); // entrée 5, sortie 1
-  world.addConnector('rail', start.id, cB2a.id);
-
-  stack(world, -3, 5, 0, 1);
-  const cB2b = world.addItem('curve_60', -3, 5, 3); // entrée 4, sortie 0
-  world.addConnector('zipline', cB2a.id, cB2b.id);
-
-  const tramp = world.addItem('trampoline', -2, 5, 0); // saut vers +X par-dessus (-1, 5)
-  world.addConnector('rail', cB2b.id, tramp.id);
-
-  world.addItem('finish', 0, 5, 0); // Réception du saut parabolique à 2 hexagones
-
-  // --- Branche Nord-Ouest (port 4) : Pont articulé -> Vortex sur Plateau transparent 7 hex -> Arrivée dessous ---
-  stack(world, -1, -2, 3);
-  const cC2a = world.addItem('curve_60', -1, -2, 4); // entrée 1, sortie 5
-  world.addConnector('rail', start.id, cC2a.id);
-
-  world.addItem('finish', 1, -4, 0, { forcedBaseHalf: 0 });
-  world.addItem('platform_large', 1, -4, 0, { forcedBaseHalf: 4 }); // Plateau transparent 7 hex à Niv. 2
-  const vorC = world.addItem('vortex', 1, -4, 0);
-  world.addConnector('bridge', cC2a.id, vorC.id);
-}
-
-// Démo 3 : Défi Physique — « Laboratoire Gravité » (1 Départ central 3 billes -> 3 expériences physiques fluides)
-function buildPhysicsDemo(world) {
-  stack(world, 0, 0, 4);
-  const start = world.addItem('start', 0, 0, 0, { ballCount: 'auto' });
-
-  // --- Expérience Est (port 0) : Canon magnétique propulsant la bille +2 blocs plus haut dans un Vortex sur dalle transparente ---
-  stack(world, 2, 0, 1);
-  const cannon = world.addItem('cannon', 2, 0, 0);
+  // --- Branche Centrale : Canon -> Montée sur Plateau transparent 7 hex -> Vortex -> Splash -> 3 voies vers l'Arrivée unique ---
+  stack(world, 0, -1, 1, 1);
+  const cannon = world.addItem('cannon', 0, -1, 1);
   world.addConnector('rail', start.id, cannon.id);
 
-  world.addItem('finish', 5, 0, 0, { forcedBaseHalf: 0 });
-  world.addItem('platform_small', 5, 0, 0, { forcedBaseHalf: 5 }); // Dalle transparente à Niv. 2.5
-  const vorA = world.addItem('vortex', 5, 0, 0); // Niv. 3 (+2 blocs au-dessus du canon !)
-  world.addConnector('rail', cannon.id, vorA.id);
+  stack(world, 0, 1, 0, 1);
+  const splash = world.addItem('splash', 0, 1, 1); // Sorties 1, 3, 5
+  world.addItem('platform_large', 0, 1, 0, { forcedBaseHalf: 4 }); // Grand plateau transparent 7 hex central
+  const vortex = world.addItem('vortex', 0, 1, 0);
+  world.addConnector('rail', cannon.id, vortex.id);
 
-  // --- Expérience Sud-Ouest (port 2) : Saut parabolique calibré du Trampoline vers une piste surélevée ---
-  stack(world, -2, 2, 3);
-  const c3B = world.addItem('curve_60', -2, 2, 4);
-  world.addConnector('rail', start.id, c3B.id);
+  // Sortie 1 du Splash : tout droit dans l'Arrivée unique
+  world.addConnector('rail', splash.id, finish.id);
 
-  stack(world, -2, 3, 2, 1);
-  const tr3 = world.addItem('trampoline', -2, 3, 1); // Saut dir 1 par-dessus (-2, 4)
-  world.addConnector('rail', c3B.id, tr3.id);
+  // Collecteur 3-en-1 Ouest (-3, 3) -> Arrivée unique
+  stack(world, -3, 3, 0, 1);
+  const mergeW = world.addItem('merge', -3, 3, 0);
+  world.addConnector('rail', mergeW.id, finish.id);
 
-  stack(world, -2, 5, 2);
-  const catch3 = world.addItem('straight', -2, 5, 1); // Réception en plein vol à Niv. 2 !
-  stack(world, -2, 6, 1);
-  const fin3B = world.addItem('finish', -2, 6, 0);
-  world.addConnector('rail', catch3.id, fin3B.id);
+  // Sortie 3 du Splash (Ouest) -> boucle -> Collecteur Ouest
+  stack(world, -2, 1, 0, 1);
+  const cSW1 = world.addItem('curve_60', -2, 1, 5);
+  world.addConnector('rail', splash.id, cSW1.id);
+  stack(world, -3, 2, 0, 1);
+  const cSW2 = world.addItem('curve_60', -3, 2, 4);
+  world.addConnector('rail', cSW1.id, cSW2.id);
+  world.addConnector('rail', cSW2.id, mergeW.id);
 
-  // --- Expérience Nord-Ouest (port 4) : Chute libre verticale à travers un Plateau transparent 7 hex -> Courbe -> Arrivée ---
-  stack(world, 0, -2, 0, 1);
-  const c3C_low = world.addItem('curve_60', 0, -2, 1);
-  world.addItem('platform_large', 0, -2, 0, { forcedBaseHalf: 5 }); // Plateau transparent 7 hex à Niv. 2.5
-  const ff3 = world.addItem('freefall', 0, -2, 1); // Chute libre à Niv. 3
-  world.addConnector('rail', start.id, ff3.id);
+  // Collecteur 3-en-1 Est (3, 0) -> Arrivée unique
+  stack(world, 3, 0, 0, 1);
+  const mergeE = world.addItem('merge', 3, 0, 2);
+  world.addConnector('rail', mergeE.id, finish.id);
 
-  const fin3C = world.addItem('finish', -2, 0, 0);
-  const fin3C_alt = world.addItem('finish', 0, -4, 0);
-  world.addConnector('rail', c3C_low.id, fin3C.id);
-  world.addConnector('rail', c3C_low.id, fin3C_alt.id);
+  // Sortie 5 du Splash (Nord-Est) -> boucle -> Collecteur Est
+  stack(world, 2, -1, 0, 1);
+  const cSE1 = world.addItem('curve_60', 2, -1, 5);
+  world.addConnector('rail', splash.id, cSE1.id);
+  stack(world, 3, -1, 0, 1);
+  const cSE2 = world.addItem('curve_60', 3, -1, 0);
+  world.addConnector('rail', cSE1.id, cSE2.id);
+  world.addConnector('rail', cSE2.id, mergeE.id);
+
+  // --- Branche Ouest du Départ : Grande descente + Chute libre sur dalle transparente -> Collecteur Ouest -> Arrivée unique ---
+  stack(world, -2, -3, 3, 1);
+  const cW1 = world.addItem('curve_60', -2, -3, 5);
+  world.addConnector('rail', start.id, cW1.id);
+  stack(world, -4, -1, 2, 1);
+  const cW2 = world.addItem('curve_60', -4, -1, 4);
+  world.addConnector('rail', cW1.id, cW2.id);
+
+  stack(world, -4, 1, 1);
+  const cWLow = world.addItem('straight', -4, 1, 1);
+  world.addItem('platform_small', -4, 1, 0, { forcedBaseHalf: 4 });
+  const ffW = world.addItem('freefall', -4, 1, 1);
+  world.addConnector('rail', cW2.id, ffW.id);
+
+  stack(world, -4, 3, 0, 1);
+  const cW3 = world.addItem('curve_60', -4, 3, 3);
+  world.addConnector('rail', cWLow.id, cW3.id);
+  world.addConnector('rail', cW3.id, mergeW.id);
+
+  // --- Branche Est du Départ : Grande boucle panoramique -> Collecteur Est -> Arrivée unique ---
+  stack(world, 2, -5, 3, 1);
+  const cE1 = world.addItem('curve_60', 2, -5, 5);
+  world.addConnector('rail', start.id, cE1.id);
+  stack(world, 4, -5, 2, 1);
+  const cE2 = world.addItem('curve_60', 4, -5, 0);
+  world.addConnector('rail', cE1.id, cE2.id);
+  stack(world, 4, -1, 1);
+  const cE3 = world.addItem('curve_60', 4, -1, 1);
+  world.addConnector('rail', cE2.id, cE3.id);
+  world.addConnector('rail', cE3.id, mergeE.id);
+}
+
+// Démo 2 : L'Arène Obstacle (1 Départ -> 3 billes convergent toutes dans l'Arrivée unique à (2, 2) !)
+// Met en scène la vraie chaîne de 3 Transferts, 2 Ponts articulés (dont un survolant les Transferts !), Spirale, Tyrolienne et Trampoline.
+function buildObstacleDemo(world) {
+  stack(world, -2, -2, 4);
+  const start = world.addItem('start', -2, -2, 0, { ballCount: 'auto' });
+
+  // Arène d'arrivée unique au Sud-Est
+  const finish = world.addItem('finish', 2, 2, 0);
+
+  // --- Branche Est : Spirale 2 tours -> Chaîne de 3 Transferts (coffret Obstacle) -> Pont articulé -> Arrivée unique ---
+  stack(world, 0, -2, 1, 1);
+  const spiral = world.addItem('spiral', 0, -2, 0);
+  world.addConnector('rail', start.id, spiral.id);
+
+  stack(world, 1, -2, 1, 1);
+  world.addItem('transfer', 1, -2, 0);
+  stack(world, 2, -2, 1, 1);
+  world.addItem('transfer', 2, -2, 0);
+  stack(world, 3, -2, 1, 1);
+  world.addItem('transfer', 3, -2, 0);
+
+  stack(world, 4, -2, 1, 1);
+  const cA1 = world.addItem('curve_60', 4, -2, 0);
+  stack(world, 4, 0, 1);
+  const cA2 = world.addItem('curve_60', 4, 0, 1);
+  world.addConnector('bridge', cA1.id, cA2.id);
+  world.addConnector('rail', cA2.id, finish.id);
+
+  // --- Branche Sud-Ouest : Tyrolienne -> Long rail -> Trampoline -> Saut parabolique droit dans l'Arrivée unique ! ---
+  stack(world, -4, 0, 2, 1);
+  const cB1 = world.addItem('curve_60', -4, 0, 4);
+  world.addConnector('rail', start.id, cB1.id);
+
+  stack(world, -4, 2, 0, 1);
+  const cB2 = world.addItem('curve_60', -4, 2, 3);
+  world.addConnector('zipline', cB1.id, cB2.id);
+
+  stack(world, 0, 2, 0, 1);
+  const tramp = world.addItem('trampoline', 0, 2, 0); // Saut calibré de 2 hexagones directement dans l'Arrivée unique (2, 2) !
+  world.addConnector('rail', cB2.id, tramp.id);
+
+  // --- Branche Nord-Ouest : Survol en Pont articulé AU-DESSUS des Transferts -> Vortex sur dalle transparente -> Arrivée unique ---
+  stack(world, -2, -3, 3, 1);
+  const cC1 = world.addItem('curve_60', -2, -3, 4);
+  world.addConnector('rail', start.id, cC1.id);
+  stack(world, -1, -4, 3);
+  const cC2 = world.addItem('curve_60', -1, -4, 5);
+  world.addConnector('rail', cC1.id, cC2.id);
+  stack(world, 2, -4, 3);
+  const cC3 = world.addItem('curve_60', 2, -4, 0);
+  world.addConnector('rail', cC2.id, cC3.id);
+
+  stack(world, 2, -1, 0, 1);
+  const stC = world.addItem('straight', 2, -1, 1);
+  world.addItem('platform_small', 2, -1, 0, { forcedBaseHalf: 4 });
+  const vorC = world.addItem('vortex', 2, -1, 0);
+  world.addConnector('bridge', cC3.id, vorC.id); // Pont articulé survolant la chaîne de Transferts !
+  world.addConnector('rail', stC.id, finish.id);
+}
+
+// Démo 3 : Labo Gravité (1 Départ au Nord -> 3 expériences physiques convergent toutes dans l'Arrivée unique au Sud !)
+function buildPhysicsDemo(world) {
+  stack(world, 0, -3, 4, 1);
+  const start = world.addItem('start', 0, -3, 1, { ballCount: 'auto' });
+
+  // Arène d'arrivée unique au Sud
+  const finish = world.addItem('finish', 0, 3, 0);
+
+  // --- Expérience Centre : Canon magnétique propulsant la bille +2 blocs plus haut dans un Vortex au-dessus de l'Arrivée unique ---
+  stack(world, 0, 0, 1);
+  const cannon = world.addItem('cannon', 0, 0, 1);
+  world.addConnector('rail', start.id, cannon.id);
+
+  world.addItem('platform_small', 0, 3, 0, { forcedBaseHalf: 5 }); // Dalle transparente au-dessus de l'Arrivée unique
+  const vor = world.addItem('vortex', 0, 3, 0);
+  world.addConnector('rail', cannon.id, vor.id);
+
+  // --- Expérience Ouest : Saut parabolique calibré du Trampoline vers une piste surélevée -> Arrivée unique ---
+  stack(world, -2, -3, 4);
+  const cB1 = world.addItem('curve_60', -2, -3, 5);
+  world.addConnector('rail', start.id, cB1.id);
+  stack(world, -4, -1, 3, 1);
+  const cB2 = world.addItem('curve_60', -4, -1, 4);
+  world.addConnector('rail', cB1.id, cB2.id);
+  stack(world, -4, 3, 3);
+  const cB3 = world.addItem('curve_60', -4, 3, 3);
+  world.addConnector('rail', cB2.id, cB3.id);
+
+  stack(world, -3, 3, 2, 1);
+  const tramp = world.addItem('trampoline', -3, 3, 0);
+  world.addConnector('rail', cB3.id, tramp.id);
+
+  stack(world, -1, 3, 2);
+  const catchTile = world.addItem('straight', -1, 3, 0); // Réception en plein vol à Niv. 2
+  world.addConnector('rail', catchTile.id, finish.id);
+
+  // --- Expérience Est : Chute libre verticale à travers un Plateau transparent 7 hex -> Courbe -> Arrivée unique ---
+  stack(world, 2, -5, 4);
+  const cC1 = world.addItem('curve_60', 2, -5, 5);
+  world.addConnector('rail', start.id, cC1.id);
+  stack(world, 3, -5, 3, 1);
+  const cC2 = world.addItem('curve_60', 3, -5, 0);
+  world.addConnector('rail', cC1.id, cC2.id);
+  stack(world, 3, -2, 3);
+  const stC = world.addItem('straight', 3, -2, 1);
+  world.addConnector('rail', cC2.id, stC.id);
+
+  stack(world, 3, 0, 0, 1);
+  const cCLow = world.addItem('curve_60', 3, 0, 1);
+  world.addItem('platform_large', 3, 0, 0, { forcedBaseHalf: 4 }); // Grand plateau transparent 7 hex
+  const ff = world.addItem('freefall', 3, 0, 1);
+  world.addConnector('rail', stC.id, ff.id);
+  world.addConnector('rail', cCLow.id, finish.id);
 }

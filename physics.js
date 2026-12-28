@@ -101,11 +101,14 @@ export class PhysicsEngine {
       } else if (item.type === 'trampoline') {
         item.runtime.bounceAnim = 0;
       } else if (item.type === 'transfer') {
-        item.runtime.armPhase = 0;
+        item.runtime.cradleAngle = 0.48;
+        item.runtime.activeMarbleId = null;
         const m = this.itemMeshes.get(item.id);
-        if (m?.userData.animParts?.arms) {
-          m.userData.animParts.arms.forEach(arm => { arm.rotation.z = 0.42; });
+        if (m?.userData.animParts?.cradlePivot) {
+          m.userData.animParts.cradlePivot.rotation.z = 0.48;
         }
+      } else if (item.type === 'finish') {
+        item.runtime.finishedCount = 0;
       } else if (item.type === 'start') {
         item.runtime.launched = false;
         item.runtime.waitingMarbles = [];
@@ -163,7 +166,10 @@ export class PhysicsEngine {
       if (conn.type === 'bridge' && cm?.userData.animParts?.slats) {
         for (const slat of cm.userData.animParts.slats) {
           slat.position.y = slat.userData.restY;
-          slat.rotation.x = Math.sin(slat.userData.t * Math.PI) * 0.35;
+          slat.rotation.x = slat.userData.restRx ?? 0;
+        }
+        if (cm.userData.animParts.triggerFlap) {
+          cm.userData.animParts.triggerFlap.rotation.x = 0;
         }
       } else if (conn.type === 'zipline' && cm?.userData.animParts?.carriage) {
         cm.userData.animParts.carriage.position.copy(cm.userData.animParts.topA);
@@ -623,7 +629,7 @@ export class PhysicsEngine {
         sound.bounce();
         return;
       }
-      this._finishMarble(m);
+      this._finishMarble(m, this.world.items.get(seg.meta.tileId));
       return;
     }
 
@@ -900,14 +906,14 @@ export class PhysicsEngine {
     }
   }
 
-  // Transfert continu du 1er bras (-0.54) au 3e bras (+0.54) puis sortie sur segment de piste (zéro téléportation !)
+  // Vrai Transfert GraviTrax : le grand berceau bascule de +0.48 rad à -0.48 rad en portant la bille en arc continu !
   _stepTransfer(m, dt) {
     const tile = this.world.items.get(m.transferTileId);
     if (!tile) { m.state = 'free'; return; }
 
-    const rate = 0.85 + Math.min(0.65, m.savedSpeed * 0.12);
+    tile.runtime.activeMarbleId = m.id;
+    const rate = 1.25 + Math.min(0.65, m.savedSpeed * 0.14);
     m.transferT += dt * rate;
-    tile.runtime.armPhase = m.transferT;
 
     const { x: cx, z: cz } = hexToWorld(tile.q, tile.r);
     const yBase = trackY(tile.baseHalf);
@@ -916,16 +922,20 @@ export class PhysicsEngine {
     const sinR = Math.sin(rotRad);
 
     const t = Math.min(1, m.transferT);
-    // Continu exactement de -0.54 (fin du segment d'entrée) à +0.54 (début du segment de sortie) !
-    const lx = -0.54 + t * 1.08;
-    const hop = Math.abs(Math.sin(t * Math.PI * 3)) * 0.22;
-    const ly = yBase + hop;
+    // Bascule lissée (smoothstep) du berceau de +0.48 rad (attente arrière) -> -0.48 rad (versement avant)
+    const smooth = t * t * (3 - 2 * t);
+    tile.runtime.cradleAngle = 0.48 - smooth * 0.96;
+
+    // Trajectoire courbe continue exacte de -0.66 (fin entrée) à +0.66 (début sortie), épousant le berceau !
+    const lx = -0.66 + t * 1.32;
+    const arcLift = Math.sin(t * Math.PI) * 0.24;
+    const ly = yBase + arcLift;
 
     m.pos.set(cx + lx * cosR, ly, cz - lx * sinR);
 
     if (m.transferT >= 1.0) {
-      tile.runtime.armPhase = 0;
-      const exitSpeed = Math.max(2.6, Math.min(4.8, m.savedSpeed * 0.55 + 1.45));
+      tile.runtime.activeMarbleId = null;
+      const exitSpeed = Math.max(2.6, Math.min(4.6, m.savedSpeed * 0.55 + 1.45));
       const exitSeg = this.world.buildTileSegment(tile, localToWorldDir(3, tile.rot), 0);
       if (exitSeg) {
         m.state = 'track';
@@ -985,7 +995,7 @@ export class PhysicsEngine {
           return;
         }
         if (toTile.type === 'finish') {
-          this._finishMarble(m);
+          this._finishMarble(m, toTile);
           return;
         }
       }
@@ -1140,7 +1150,7 @@ export class PhysicsEngine {
         sound.bounce();
         return true;
       }
-      this._finishMarble(m);
+      this._finishMarble(m, tile);
       return true;
     }
 
@@ -1178,6 +1188,7 @@ export class PhysicsEngine {
     let bestProj = null;
     let bestScore = Infinity;
 
+    let bestHasOut = false;
     for (const lp of def.ports) {
       const wp = localToWorldDir(lp, tile.rot);
       const seg = this.world.buildTileSegment(tile, wp);
@@ -1187,13 +1198,17 @@ export class PhysicsEngine {
 
       seg.sampleAt(proj.s, TMP_POS, TMP_TAN);
       const vt = m.vel.x * TMP_TAN.x + m.vel.z * TMP_TAN.z;
-      // Favorise le sens de parcours aligné avec la vitesse horizontale
-      const dirPenalty = hSpeed > 0.4 ? (vt >= 0 ? 0 : 0.4) : 0;
+      const xp = seg.meta.exitPort;
+      const hasOut = xp !== null && xp !== undefined &&
+        !!(this.world.findConnectorAt(tile.id, xp) || this.world.findAdjacentTileAt(tile, xp));
+      // Pour une chute quasi-verticale (depuis Chute libre / Vortex), privilégie la sortie connectée (comme le récepteur GraviTrax)
+      const dirPenalty = hSpeed < 1.2 ? (hasOut ? 0 : 0.5) : (vt >= 0 ? 0 : 0.4);
       const score = proj.dist + dirPenalty;
       if (score < bestScore) {
         bestScore = score;
         bestSeg = seg;
         bestProj = proj;
+        bestHasOut = hasOut;
       }
     }
 
@@ -1227,10 +1242,11 @@ export class PhysicsEngine {
     m.state = 'track';
     m.segment = bestSeg;
     m.s = bestProj.s;
-    if (Math.abs(vt) > 0.45) {
+    if (hSpeed < 1.2 && bestHasOut) {
+      m.speed = Math.min(3.4, Math.max(1.6, Math.abs(vt) + Math.abs(m.vel.y) * 0.30));
+    } else if (Math.abs(vt) > 0.45) {
       m.speed = vt;
     } else {
-      // Chute quasi verticale depuis un étage supérieur : légère conversion de l'énergie de chute le long du canal
       m.speed = Math.min(3.4, Math.abs(vt) + Math.abs(m.vel.y) * 0.28);
     }
     m.flippedThisSeg = false;
@@ -1238,14 +1254,30 @@ export class PhysicsEngine {
     return true;
   }
 
-  _finishMarble(m) {
+  _finishMarble(m, finishTile = null) {
     m.state = 'finished';
     m.speed = 0;
     m.vel.set(0, 0, 0);
     m.segment = null;
+
+    // Arrange proprement toutes les billes arrivées dans l'Arène d'arrivée unique (sans les empiler !)
+    if (finishTile) {
+      const slot = finishTile.runtime.finishedCount ?? 0;
+      finishTile.runtime.finishedCount = slot + 1;
+      const { x: fx, z: fz } = hexToWorld(finishTile.q, finishTile.r);
+      const fy = trackY(finishTile.baseHalf);
+      if (slot === 0) {
+        m.pos.set(fx, fy, fz);
+      } else {
+        const ringAng = ((slot - 1) % 6) * (Math.PI / 3);
+        const ringR = slot <= 6 ? 0.30 : 0.44;
+        m.pos.set(fx + Math.cos(ringAng) * ringR, fy, fz + Math.sin(ringAng) * ringR);
+      }
+    }
+
     this.totalFinished += 1;
     sound.finish();
-    this._spawnSparks(m.pos, 0x6dc21d, 22);
+    this._spawnSparks(m.pos, 0x6dc21d, 20);
     this._emitStats();
   }
 
@@ -1362,28 +1394,34 @@ export class PhysicsEngine {
           parts.net.position.y = 0;
         }
       }
-      if (item.type === 'transfer' && parts.arms) {
-        const p = item.runtime.armPhase ?? 0;
-        parts.arms.forEach((arm, idx) => {
-          const local = Math.max(0, Math.min(1, (p * 3) - idx));
-          const targetZ = p > 0 ? (0.42 - local * 0.95) : 0.42;
-          arm.rotation.z += (targetZ - arm.rotation.z) * Math.min(1, dt * 14);
-        });
+      if (item.type === 'transfer' && parts.cradlePivot) {
+        // Quand aucune bille n'est dedans, le contrepoids vert ramène doucement le berceau à +0.48 rad
+        if (!item.runtime.activeMarbleId) {
+          const cur = item.runtime.cradleAngle ?? 0.48;
+          item.runtime.cradleAngle = cur + (0.48 - cur) * Math.min(1, dt * 4.5);
+        }
+        const targetZ = item.runtime.cradleAngle ?? 0.48;
+        parts.cradlePivot.rotation.z += (targetZ - parts.cradlePivot.rotation.z) * Math.min(1, dt * 18);
       }
     }
 
     for (const conn of this.world.connectors.values()) {
       if (conn.type !== 'bridge') continue;
       const cm = this.connectorMeshes.get(conn.id);
-      const slats = cm?.userData.animParts?.slats;
-      if (!slats) continue;
+      const parts = cm?.userData.animParts;
+      if (!parts?.slats) continue;
       const maxDep = conn.runtime.maxDeployed ?? 0;
-      for (const slat of slats) {
-        const active = maxDep >= slat.userData.t - 0.12;
+      if (parts.triggerFlap) {
+        const targetFlap = maxDep > 0 ? 1.35 : 0;
+        parts.triggerFlap.rotation.x += (targetFlap - parts.triggerFlap.rotation.x) * Math.min(1, dt * 18);
+      }
+      for (const slat of parts.slats) {
+        // Dès que le déclencheur est frappé, le tablier blanc se verrouille à plat en vague rapide devant la bille
+        const active = maxDep > 0 && (maxDep + 0.35 >= slat.userData.t);
         const targetY = active ? slat.userData.flatY : slat.userData.restY;
-        const targetRx = active ? 0 : Math.sin(slat.userData.t * Math.PI) * 0.35;
-        slat.position.y += (targetY - slat.position.y) * Math.min(1, dt * 15);
-        slat.rotation.x += (targetRx - slat.rotation.x) * Math.min(1, dt * 15);
+        const targetRx = active ? 0 : (slat.userData.restRx ?? 0);
+        slat.position.y += (targetY - slat.position.y) * Math.min(1, dt * 18);
+        slat.rotation.x += (targetRx - slat.rotation.x) * Math.min(1, dt * 18);
       }
     }
   }

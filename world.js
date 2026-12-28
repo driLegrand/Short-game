@@ -685,15 +685,15 @@ export class World {
         const rotRad = -tile.rot * (Math.PI / 3);
         const cosR = Math.cos(rotRad);
         const sinR = Math.sin(rotRad);
-        const cupStart = new THREE.Vector3(cx - 0.54 * cosR, y, cz + 0.54 * sinR);
-        const cupEnd = new THREE.Vector3(cx + 0.54 * cosR, y, cz - 0.54 * sinR);
+        const cupStart = new THREE.Vector3(cx - 0.66 * cosR, y, cz + 0.66 * sinR);
+        const cupEnd = new THREE.Vector3(cx + 0.66 * cosR, y, cz - 0.66 * sinR);
         if (preferredLocalExit === 0) {
-          // Segment de sortie continue depuis le 3e bras (+0.54) jusqu'au port 0 (+0.866)
-          return makeSeg(sampleLine(cupEnd, portPos(0), 6), 0);
+          // Sortie continue depuis la lèvre avant du berceau (+0.66) jusqu'au port 0 (+0.866)
+          return makeSeg(sampleLine(cupEnd, portPos(0), 5), 0);
         }
         if (localEnter === 3) {
-          // Segment d'entrée continue du port 3 (-0.866) jusqu'au 1er bras (-0.54)
-          return makeSeg(sampleLine(portPos(3), cupStart, 6), 0, { entersTransfer: true });
+          // Entrée continue du port 3 (-0.866) jusqu'à la lèvre arrière du berceau basculant (-0.66)
+          return makeSeg(sampleLine(portPos(3), cupStart, 5), 0, { entersTransfer: true });
         }
         if (localEnter === 0) {
           // Entrée à contresens : bute physiquement contre le 3e bras et rebondit
