@@ -17,7 +17,7 @@ const state = {
   activeCat: 'base',
   selectedTool: 'curve_60',
   placementRot: 0,
-  startBallCount: 1,
+  startBallCount: 'auto',
   platformManualHalf: null,
   connectorStartTileId: null,
   hoverHex: null,
@@ -528,9 +528,11 @@ btnRotateCtx.addEventListener('click', () => {
   if (state.hoverHex) { updateGhost(state.hoverHex); updateHeightBadge(); }
 });
 
+const START_BALL_MODES = ['auto', 3, 2, 1];
 btnStartBalls.addEventListener('click', () => {
-  state.startBallCount = (state.startBallCount % 3) + 1;
-  startBallsVal.textContent = String(state.startBallCount);
+  const idx = START_BALL_MODES.indexOf(state.startBallCount);
+  state.startBallCount = START_BALL_MODES[(idx + 1) % START_BALL_MODES.length];
+  startBallsVal.textContent = state.startBallCount === 'auto' ? 'Auto' : String(state.startBallCount);
   sound.rotate();
 });
 

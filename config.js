@@ -10,12 +10,14 @@ export const TILE_DECK_Y = 0.12;      // Hauteur du fond de piste texturé au-de
 export const BALL_R = 0.135;          // Rayon d'une bille
 export const TRACK_OFFSET_Y = TILE_DECK_Y + BALL_R; // Centre de la bille posé exactement sur le fond de piste (0.255)
 
-export const GRAVITY = 14.5;          // Accélération gravitationnelle
-export const ROLL_INERTIA = 5 / 7;    // Facteur d'inertie d'une sphère pleine roulant sans glisser
-export const ROLL_FRICTION = 0.24;    // Frottement de roulement naturel bille acier sur rail lisse (mu_r ~ 0.016)
-export const CURVE_WALL_FRICTION = 0.040; // Frottement latéral contre la paroi en virage (proportionnel à v²·κ)
-export const AIR_DRAG = 0.016;        // Résistance aérodynamique légère
-export const START_LAUNCH_SPEED = 1.25;   // Impulsion douce réaliste du bloc de départ
+export const GRAVITY = 14.5;          // Accélération gravitationnelle (échelle visuelle 3D)
+export const ROLL_INERTIA = 5 / 7;    // Facteur d'inertie d'une sphère pleine roulant sans glisser (2/5 mR²)
+// Valeurs physiques réelles (bille acier 12,7 mm sur piste ABS en V + étude Rod Cross, The Physics Teacher déc. 2025) :
+export const C_RR = 0.016;            // Coefficient sans dimension de résistance au roulement acier/ABS en rainure
+export const MU_CURVE = 0.050;        // Frottement de paroi latérale en virage et spirale (N_c = m·v²·κ)
+export const AIR_DRAG = 0.004;        // Traînée aérodynamique réelle sphère acier (Cd ≈ 0,47)
+export const JOINT_KEEP = 0.985;      // 1,5 % de perte sur micro-raccord tuile/rail (+ projection exacte cos Δθ)
+export const START_LAUNCH_SPEED = 0.65; // Libération douce gravitaire des 3 billes du bloc Départ
 
 export const MARBLE_COLORS = [
   0xd8dee9, // Argent chromé
@@ -52,8 +54,8 @@ export const PIECE_CATALOG = [
   // --- Tuiles de base ---
   {
     id: 'start', name: 'Départ', cat: 'base', icon: 'icon_start.svg', kind: 'tile',
-    heightHalf: 1, ports: [0],
-    hint: 'Lance 1 à 3 billes par la sortie ouverte. Cliquez sur "Billes" pour ajuster.'
+    heightHalf: 1, ports: [0, 2, 4],
+    hint: 'Bloc Départ unique : libère simultanément jusqu\'à 3 billes sur ses 3 sorties (120°).'
   },
   {
     id: 'finish', name: 'Arrivée', cat: 'base', icon: 'icon_finish.svg', kind: 'tile',

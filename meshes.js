@@ -529,11 +529,33 @@ export function buildItemMesh(item, world = null) {
   switch (item.type) {
     case 'start': {
       addTexturedTileBase(MATS.accentGreen);
-      addOuterRimWithPortNotches(group, [0], MATS.accentGreen);
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, 0.07, 18), MATS.tileWhite);
-      pad.position.y = deckY + 0.035;
-      group.add(pad);
-      addTrackCurbs3D(group, [new THREE.Vector3(0.08, deckY, 0), localPortVec(0, deckY)], MATS.tileWhite, 0.28);
+      // 3 sorties ouvertes à 120° (ports 0, 2, 4) fidèles au vrai bloc Départ GraviTrax
+      addOuterRimWithPortNotches(group, [0, 2, 4], MATS.accentGreen);
+      for (const ld of [0, 2, 4]) {
+        addTrackCurbs3D(group, [new THREE.Vector3(0, deckY, 0), localPortVec(ld, deckY)], MATS.tileWhite, 0.26);
+      }
+      // Anneau blanc central + bouton-poussoir vert animé qui s'enfonce au lancement
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.31, 0.08, 18), MATS.tileWhite);
+      collar.position.y = deckY + 0.04;
+      group.add(collar);
+
+      const plunger = new THREE.Group();
+      plunger.position.y = deckY + 0.14;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.10, 18), MATS.accentGreenDark);
+      cap.castShadow = true;
+      cap.userData.isTrackVisual = true;
+      plunger.add(cap);
+      // 3 petites barrières solidaires du poussoir devant les 3 emplacements de billes
+      for (const ld of [0, 2, 4]) {
+        const a = dirAngle(ld);
+        const gate = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.22), MATS.accentGreen);
+        gate.position.set(Math.cos(a) * 0.56, -0.02, Math.sin(a) * 0.56);
+        gate.rotation.y = -a;
+        gate.userData.isTrackVisual = true;
+        plunger.add(gate);
+      }
+      group.add(plunger);
+      group.userData.animParts = { plunger, restY: deckY + 0.14, pressedY: deckY + 0.01 };
       break;
     }
 
@@ -989,8 +1011,8 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const y0 = trackY(baseHalf) + 0.06;
   const wd = localToWorldDir(0, rot);
   const a = dirAngle(wd);
-  const vh = 3.92;
-  const vy = 6.27;
+  const vh = 3.70;
+  const vy = 5.95;
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const t = (i / 24) * (2 * vy / GRAVITY) * 1.05;

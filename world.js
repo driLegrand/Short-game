@@ -258,6 +258,15 @@ export class World {
     const def = PIECE_BY_ID[type];
     if (!def || !['tile', 'block', 'platform'].includes(def.kind)) return null;
 
+    // Comme dans le vrai GraviTrax : un seul bloc Départ (3 billes au même endroit uniquement)
+    if (type === 'start') {
+      for (const existing of this.items.values()) {
+        if (existing.type === 'start') {
+          return { error: 'Un seul bloc Départ par circuit : supprimez l\'existant pour le déplacer.' };
+        }
+      }
+    }
+
     // Cas spécial : Plateau transparent multi-hexagones (7 hex)
     if (type === 'platform_large' && !meta._singleCell) {
       const targetHalf = meta.forcedBaseHalf ?? this.resolvePlatformBaseHalf(type, q, r, meta.manualHalf);
@@ -561,8 +570,9 @@ export class World {
 
     switch (tile.type) {
       case 'start': {
-        const pOut = portPos(0);
-        return makeSeg(sampleLine(center, pOut, 10), 0);
+        const localExit = (preferredLocalExit !== null && preferredLocalExit !== undefined) ? preferredLocalExit : 0;
+        const pOut = portPos(localExit);
+        return makeSeg(sampleLine(center, pOut, 10), localExit);
       }
       case 'finish': {
         const pIn = portPos(localEnter);

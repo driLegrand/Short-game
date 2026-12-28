@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  BALL_R, BOARD_TOP_Y, GRAVITY, ROLL_INERTIA, ROLL_FRICTION, CURVE_WALL_FRICTION, AIR_DRAG, START_LAUNCH_SPEED,
+  BALL_R, BOARD_TOP_Y, GRAVITY, ROLL_INERTIA, C_RR, MU_CURVE, AIR_DRAG, JOINT_KEEP, START_LAUNCH_SPEED,
   MARBLE_COLORS, HEX_APOTHEM, PIECE_BY_ID
 } from './config.js';
 import {
@@ -107,15 +107,45 @@ export class PhysicsEngine {
           m.userData.animParts.arms.forEach(arm => { arm.rotation.z = 0.42; });
         }
       } else if (item.type === 'start') {
-        const count = item.meta.ballCount ?? 1;
-        for (let i = 0; i < count; i++) {
-          this.spawnQueue.push({
-            time: i * 0.60,
-            tileId: item.id,
-            color: MARBLE_COLORS[(this.totalLaunched + i) % MARBLE_COLORS.length]
-          });
+        item.runtime.launched = false;
+        item.runtime.waitingMarbles = [];
+        const m = this.itemMeshes.get(item.id);
+        if (m?.userData.animParts?.plunger) {
+          m.userData.animParts.plunger.position.y = m.userData.animParts.restY;
         }
-        this.totalLaunched += count;
+
+        // Détermine les emplacements (0, 2, 4) connectés à une piste ou tuile adjacente
+        const allBays = [0, 2, 4];
+        const connectedBays = allBays.filter(ld => {
+          const wd = localToWorldDir(ld, item.rot);
+          return !!(this.world.findConnectorAt(item.id, wd) || this.world.findAdjacentTileAt(item, wd));
+        });
+
+        // Mode Auto (par défaut) : charge toutes les sorties connectées (ou les 3 si rien n'est encore relié)
+        let baysToLoad;
+        const requested = item.meta.ballCount;
+        if (!requested || requested === 'auto') {
+          baysToLoad = connectedBays.length > 0 ? connectedBays : allBays;
+        } else {
+          const pool = connectedBays.length >= requested ? connectedBays : allBays;
+          baysToLoad = pool.slice(0, Math.min(3, requested));
+        }
+
+        // Place visiblement les billes dans leurs 3 alvéoles du bloc Départ (prêtes à partir en même temps !)
+        const startColors = [0xd8dee9, 0xe11d48, 0x2563eb];
+        baysToLoad.forEach((ld, idx) => {
+          const seg = this.world.buildTileSegment(item, localToWorldDir(3, item.rot), ld);
+          if (!seg) return;
+          const p = new THREE.Vector3();
+          seg.sampleAt(0.40, p);
+          const mb = this._createMarble(p, startColors[idx % startColors.length], 'waiting');
+          mb.ownerTileId = item.id;
+          mb.startLocalDir = ld;
+          item.runtime.waitingMarbles.push(mb);
+        });
+
+        this.spawnQueue.push({ time: 0.0, tileId: item.id });
+        this.totalLaunched += item.runtime.waitingMarbles.length;
       }
     }
 
@@ -245,15 +275,22 @@ export class PhysicsEngine {
       if (this.elapsed >= ev.time) {
         this.spawnQueue.splice(i, 1);
         const tile = this.world.items.get(ev.tileId);
-        if (!tile) continue;
-        const seg = this.world.buildTileSegment(tile, localToWorldDir(3, tile.rot));
-        if (!seg) continue;
-        const p = new THREE.Vector3();
-        seg.sampleAt(0, p);
-        const mb = this._createMarble(p, ev.color, 'track');
-        mb.segment = seg;
-        mb.s = 0;
-        mb.speed = START_LAUNCH_SPEED;
+        if (!tile || tile.runtime.launched) continue;
+        tile.runtime.launched = true;
+
+        // Libération SIMULTANÉE de toutes les billes posées dans le bloc Départ (zéro téléportation)
+        const waiting = tile.runtime.waitingMarbles || [];
+        for (const mb of waiting) {
+          const seg = this.world.buildTileSegment(tile, localToWorldDir(3, tile.rot), mb.startLocalDir);
+          if (!seg) continue;
+          mb.state = 'track';
+          mb.segment = seg;
+          mb.s = 0.40;
+          seg.sampleAt(mb.s, mb.pos, TMP_TAN);
+          mb.speed = START_LAUNCH_SPEED;
+          mb.vel.copy(TMP_TAN).multiplyScalar(START_LAUNCH_SPEED);
+          mb.flippedThisSeg = false;
+        }
         sound.place();
         this._emitStats();
       }
@@ -285,18 +322,20 @@ export class PhysicsEngine {
 
     seg.sampleAt(m.s, TMP_POS, TMP_TAN);
 
-    // Accélération physique réelle sur la pente + frottement de roulement + frottement latéral en virage
+    // Physique réelle issue de la littérature :
+    // - Résistance au roulement acier/ABS en rainure : (5/7) · C_rr · g · cos(θ)
+    // - Frottement contre paroi courbe/spirale (Rod Cross, 2025) : (5/7) · μ_curve · (v²·κ)
+    // - Traînée aérodynamique sphère acier (Cd ≈ 0,47) : AIR_DRAG · v²
     const kappaLocal = (m.s > 0.08 && m.s < seg.length - 0.08) ? seg.curvatureAt(m.s) : 0;
     const aLatLocal = m.speed * m.speed * kappaLocal;
-    let acc = -GRAVITY * TMP_TAN.y * ROLL_INERTIA;
+    const aGrav = -GRAVITY * TMP_TAN.y * ROLL_INERTIA;
     const horizFactor = Math.sqrt(Math.max(0, 1 - TMP_TAN.y * TMP_TAN.y));
+    const aStaticRoll = ROLL_INERTIA * C_RR * GRAVITY * horizFactor;
+    let acc = aGrav;
     if (Math.abs(m.speed) > 0.015) {
-      acc -= Math.sign(m.speed) * (
-        ROLL_FRICTION * horizFactor +
-        CURVE_WALL_FRICTION * aLatLocal +
-        AIR_DRAG * m.speed * m.speed
-      );
-    } else if (Math.abs(acc) <= ROLL_FRICTION * horizFactor) {
+      const aFric = ROLL_INERTIA * (C_RR * GRAVITY * horizFactor + MU_CURVE * aLatLocal) + AIR_DRAG * m.speed * m.speed;
+      acc = aGrav - Math.sign(m.speed) * aFric;
+    } else if (Math.abs(aGrav) <= aStaticRoll) {
       m.speed = 0;
       acc = 0;
     }
@@ -524,8 +563,8 @@ export class PhysicsEngine {
     const a = dirAngle(wd);
 
     // Rebond proportionnel à la vitesse réelle : trop lent -> trop court, trop rapide -> dépasse largement la cible !
-    const vh = 0.80 * vIn + 1.85;
-    const vy = Math.min(8.6, 4.15 + 0.82 * vIn);
+    const vh = 0.65 * vIn + 1.75;
+    const vy = Math.min(8.6, 4.0 + 0.65 * vIn);
 
     marble.vel.set(Math.cos(a) * vh, vy, Math.sin(a) * vh);
     marble.state = 'free';
@@ -558,17 +597,14 @@ export class PhysicsEngine {
     this._spawnSparks(marble.pos, 0x22c55e, 8);
   }
 
-  // Transition physique entre deux segments : projection sur la nouvelle tangente,
-  // avec perte supplémentaire de choc/glissement lorsqu'une bille attaque une rampe MONTANTE abrupte.
+  // Transition physique entre deux segments : projection exacte sur la nouvelle tangente (v·cos Δθ) + micro-perte de raccord (1,5 %)
   _enterSegmentWithProjection(m, nextSeg, outSpeed, outTan) {
     const nextTan = new THREE.Vector3();
     nextSeg.sampleAt(0.001, TMP_POS, nextTan);
     const dot = Math.max(0, outTan.dot(nextTan));
-    const isUphillImpact = (nextTan.y > 0.05 && nextTan.y > outTan.y + 0.01);
-    const factor = isUphillImpact ? Math.pow(dot, 4.2) : dot;
     m.segment = nextSeg;
     m.s = 0.001;
-    m.speed = outSpeed * factor;
+    m.speed = outSpeed * dot * JOINT_KEEP;
     m.flippedThisSeg = false;
   }
 
@@ -1008,24 +1044,32 @@ export class PhysicsEngine {
       }
     }
 
-    // Collision avec les plateaux transparents en hauteur (passe librement par le trou central r < 0.35 !)
+    // Collision dessus ET dessous avec les plateaux transparents (passe librement par le trou central r < 0.35 !)
     const platforms = this.world.getPlatformsInColumn(q, r);
     for (let i = platforms.length - 1; i >= 0; i--) {
       const plat = platforms[i];
       const deckTopY = (plat.baseHalf + plat.heightHalf) * 0.24 + BOARD_TOP_Y;
-      if (horizDist >= 0.35 && horizDist < HEX_APOTHEM * 0.96 &&
-          m.vel.y <= 0.1 && m.pos.y <= deckTopY + BALL_R && m.pos.y >= deckTopY - 0.12) {
-        m.pos.y = deckTopY + BALL_R;
-        if (m.vel.y < -0.9) {
-          m.vel.y = -m.vel.y * 0.42;
+      const deckBotY = deckTopY - 0.075;
+      if (horizDist >= 0.35 && horizDist < HEX_APOTHEM * 0.96) {
+        if (m.vel.y <= 0.1 && m.pos.y <= deckTopY + BALL_R && m.pos.y >= deckTopY - 0.12) {
+          m.pos.y = deckTopY + BALL_R;
+          if (m.vel.y < -0.9) {
+            m.vel.y = -m.vel.y * 0.42;
+            sound.bounce();
+          } else {
+            m.vel.y = 0;
+          }
+          const damp = Math.max(0, 1 - 1.6 * dt);
+          m.vel.x *= damp;
+          m.vel.z *= damp;
+          break;
+        } else if (m.vel.y > 0.1 && m.pos.y >= deckBotY - BALL_R && m.pos.y <= deckTopY) {
+          // Collision contre la face inférieure du plateau transparent
+          m.pos.y = deckBotY - BALL_R;
+          m.vel.y = -m.vel.y * 0.48;
           sound.bounce();
-        } else {
-          m.vel.y = 0;
+          break;
         }
-        const damp = Math.max(0, 1 - 1.6 * dt);
-        m.vel.x *= damp;
-        m.vel.z *= damp;
-        break;
       }
     }
 
@@ -1291,6 +1335,10 @@ export class PhysicsEngine {
       const parts = mesh?.userData.animParts;
       if (!parts) continue;
 
+      if (item.type === 'start' && parts.plunger) {
+        const targetY = item.runtime.launched ? parts.pressedY : parts.restY;
+        parts.plunger.position.y += (targetY - parts.plunger.position.y) * Math.min(1, dt * 18);
+      }
       if (item.type === 'switch' && parts.paddlePivot) {
         const target = (item.runtime.switchState ?? 0) === 0 ? 0.45 : -0.45;
         parts.paddlePivot.rotation.y += (target - parts.paddlePivot.rotation.y) * Math.min(1, dt * 16);
