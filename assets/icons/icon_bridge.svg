@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- White hexagonal Bridge Base tile on the left -->
+  <polygon points="18,16 30,23 30,39 18,46 6,39 6,23" fill="#f8fafc" stroke="#64748b" stroke-width="2.2" stroke-linejoin="round"/>
+  <!-- Green bridge cradle channel -->
+  <rect x="7" y="28" width="21" height="8" rx="2" fill="#6dc21d" stroke="#4d8f11" stroke-width="1.2"/>
+  <!-- Two silver counterweight marbles seated in green pockets -->
+  <circle cx="17" cy="22" r="4.6" fill="#6dc21d"/>
+  <circle cx="17" cy="22" r="3.6" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>
+  <circle cx="15.8" cy="20.8" r="1.2" fill="#ffffff"/>
+  <circle cx="17" cy="42" r="4.6" fill="#6dc21d"/>
+  <circle cx="17" cy="42" r="3.6" fill="#cbd5e1" stroke="#64748b" stroke-width="1"/>
+  <circle cx="15.8" cy="40.8" r="1.2" fill="#ffffff"/>
+  <!-- Articulated green folding bridge segments unfolding to the right -->
+  <g stroke="#4d8f11" stroke-width="1.3" stroke-linejoin="round">
+    <rect x="27" y="29" width="9" height="6" rx="1.2" fill="#6dc21d"/>
+    <rect x="37" y="29" width="9" height="6" rx="1.2" fill="#6dc21d"/>
+    <rect x="47" y="29" width="9" height="6" rx="1.2" fill="#6dc21d"/>
+  </g>
+  <!-- Silver guide rail strip -->
+  <line x1="27" y1="32" x2="56" y2="32" stroke="#e2e8f0" stroke-width="1.4"/>
+  <!-- Green hinge pins -->
+  <circle cx="27.5" cy="32" r="1.8" fill="#365314"/>
+  <circle cx="36.5" cy="32" r="1.8" fill="#365314"/>
+  <circle cx="46.5" cy="32" r="1.8" fill="#365314"/>
+  <!-- End claws (Greifer) -->
+  <path d="M56,28.5 L60,29.5 L60,31 L56,30.5 Z M56,35.5 L60,34.5 L60,33 L56,33.5 Z" fill="#f8fafc" stroke="#64748b" stroke-width="1"/>
+</svg>

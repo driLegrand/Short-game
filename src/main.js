@@ -6,7 +6,7 @@ import { hexToWorld, isInsideBoard, halfToY, getAlignedDirection, oppositeDir } 
 import { World } from './world.js';
 import {
   buildBoardMesh, buildItemMesh, buildConnectorMesh,
-  buildTrampolineArcPreview, applyGhostStyling, MATS
+  buildTrampolineArcPreview, buildBridgeSpanPreview, applyGhostStyling, MATS
 } from './meshes.js';
 import { PhysicsEngine } from './physics.js';
 import { loadDemo } from './demos.js';
@@ -18,6 +18,7 @@ const state = {
   selectedTool: 'curve_60',
   placementRot: 0,
   startBallCount: 'auto',
+  bridgeSpan: 'auto',
   platformManualHalf: null,
   connectorStartTileId: null,
   movingItemId: null,
@@ -131,9 +132,11 @@ helpersGroup.add(hoverRing);
 
 let ghostGroup = null;
 let trampArcPreview = null;
+let bridgeSpanPreview = null;
 let connectorGhost = null;
 
-// --- Moteur physique ---
+// --- Moteur physique Rapier3D (WASM) ---
+await PhysicsEngine.init();
 const physics = new PhysicsEngine(world, scene, itemMeshes, connectorMeshes);
 
 // --- Synchronisation Monde <-> Meshes 3D ---
@@ -325,6 +328,10 @@ function clearGhost() {
     helpersGroup.remove(trampArcPreview);
     trampArcPreview = null;
   }
+  if (bridgeSpanPreview) {
+    helpersGroup.remove(bridgeSpanPreview);
+    bridgeSpanPreview = null;
+  }
   if (connectorGhost) {
     helpersGroup.remove(connectorGhost);
     connectorGhost = null;
@@ -511,6 +518,10 @@ function renderGhostPiece(typeId, info, rot) {
     return;
   }
 
+  const activeBridgeSpan = state.movingItemId
+    ? (world.items.get(state.movingItemId)?.meta?.bridgeSpan ?? state.bridgeSpan)
+    : state.bridgeSpan;
+
   const fakeItem = {
     id: -1,
     type: def.id,
@@ -521,7 +532,7 @@ function renderGhostPiece(typeId, info, rot) {
     heightHalf: def.heightHalf,
     rot,
     isPillar: def.kind === 'block' && world.hasTileBelow(info.q, info.r, info.baseHalf),
-    meta: {}
+    meta: def.id === 'bridge' ? { bridgeSpan: activeBridgeSpan } : {}
   };
 
   ghostGroup = buildItemMesh(fakeItem, world);
@@ -531,6 +542,9 @@ function renderGhostPiece(typeId, info, rot) {
   if (def.id === 'trampoline' && !info.blocked) {
     trampArcPreview = buildTrampolineArcPreview(info.q, info.r, info.baseHalf, rot);
     helpersGroup.add(trampArcPreview);
+  } else if (def.id === 'bridge' && !info.blocked) {
+    bridgeSpanPreview = buildBridgeSpanPreview(info.q, info.r, info.baseHalf, rot, world, activeBridgeSpan);
+    helpersGroup.add(bridgeSpanPreview);
   }
 }
 
@@ -915,6 +929,7 @@ function handleGridTap(clientX, clientY) {
   pushUndo();
   const res = world.addItem(def.id, info.q, info.r, state.placementRot, {
     ballCount: state.startBallCount,
+    bridgeSpan: def.id === 'bridge' ? state.bridgeSpan : undefined,
     forcedBaseHalf: info.baseHalf
   });
   if (res && res.error) {
@@ -996,6 +1011,20 @@ function openContextMenuForHit(hit, clientX, clientY) {
       });
     }
 
+    if (item.type === 'bridge') {
+      const cur = item.meta?.bridgeSpan ?? 'auto';
+      const nextMap = { auto: 2, 2: 3, 3: 'auto' };
+      const labelMap = { auto: 'Auto', 2: '2 hex', 3: '3 hex' };
+      addAction(`🌉 Portée : ${labelMap[cur] || 'Auto'} → Suivant`, '', () => {
+        ensurePausedForEdit();
+        pushUndo();
+        const nextVal = nextMap[cur] ?? 'auto';
+        world.setBridgeSpan(item.id, nextVal);
+        sound.rotate();
+        showToast(`Portée du pont : ${labelMap[nextVal]}`);
+      });
+    }
+
     addAction('✋ Déplacer', 'M', () => {
       startMoveItem(item.id);
     });
@@ -1053,6 +1082,8 @@ const btnRotateCcwCtx = document.getElementById('btn-rotate-ccw-ctx');
 const btnRotateCtx = document.getElementById('btn-rotate-ctx');
 const btnStartBalls = document.getElementById('btn-start-balls');
 const startBallsVal = document.getElementById('start-balls-val');
+const btnBridgeSpan = document.getElementById('btn-bridge-span');
+const bridgeSpanVal = document.getElementById('bridge-span-val');
 const btnCancelCtx = document.getElementById('btn-cancel-ctx');
 const platformHeightCtrl = document.getElementById('platform-height-ctrl');
 const btnPlatDown = document.getElementById('btn-plat-down');
@@ -1174,6 +1205,7 @@ function updateContextBar() {
     btnRotateCtx.classList.toggle('hidden', !isTile);
     btnRotateCcwCtx.classList.toggle('hidden', !isTile);
     btnStartBalls.classList.add('hidden');
+    btnBridgeSpan.classList.add('hidden');
     platformHeightCtrl.classList.toggle('hidden', movingItem?.kind !== 'platform');
     syncPlatformHeightLabel();
     btnCancelCtx.classList.remove('hidden');
@@ -1193,6 +1225,7 @@ function updateContextBar() {
   btnRotateCtx.classList.toggle('hidden', !showRot);
   btnRotateCcwCtx.classList.toggle('hidden', !showRot);
   btnStartBalls.classList.toggle('hidden', def.id !== 'start');
+  btnBridgeSpan.classList.toggle('hidden', def.id !== 'bridge');
   platformHeightCtrl.classList.toggle('hidden', def.kind !== 'platform');
   syncPlatformHeightLabel();
   btnCancelCtx.classList.toggle('hidden', !state.connectorStartTileId);
@@ -1252,6 +1285,16 @@ btnStartBalls.addEventListener('click', () => {
   state.startBallCount = START_BALL_MODES[(idx + 1) % START_BALL_MODES.length];
   startBallsVal.textContent = state.startBallCount === 'auto' ? 'Auto' : String(state.startBallCount);
   sound.rotate();
+});
+
+const BRIDGE_SPAN_MODES = ['auto', 2, 3];
+const BRIDGE_SPAN_LABELS = { auto: 'Auto', 2: '2 hex', 3: '3 hex' };
+btnBridgeSpan.addEventListener('click', () => {
+  const idx = BRIDGE_SPAN_MODES.indexOf(state.bridgeSpan);
+  state.bridgeSpan = BRIDGE_SPAN_MODES[(idx + 1) % BRIDGE_SPAN_MODES.length];
+  bridgeSpanVal.textContent = BRIDGE_SPAN_LABELS[state.bridgeSpan];
+  sound.rotate();
+  refreshHoverFromLastPointer();
 });
 
 btnCancelCtx.addEventListener('click', () => {

@@ -53,141 +53,141 @@ export const COLORS = {
 export const PIECE_CATALOG = [
   // --- Tuiles de base ---
   {
-    id: 'start', name: 'Départ', cat: 'base', icon: 'icon_start.svg', kind: 'tile',
+    id: 'start', name: 'Départ', cat: 'base', icon: 'assets/icons/icon_start.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 4],
     hint: 'Bloc Départ unique : libère simultanément jusqu\'à 3 billes sur ses 3 sorties (120°).'
   },
   {
-    id: 'finish', name: 'Arrivée', cat: 'base', icon: 'icon_finish.svg', kind: 'tile',
+    id: 'finish', name: 'Arrivée', cat: 'base', icon: 'assets/icons/icon_finish.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
     hint: 'Arène d\'arrivée unique : accueille toutes les billes de toutes les branches depuis les 6 côtés.'
   },
   {
-    id: 'straight', name: 'Ligne droite', cat: 'base', icon: 'icon_straight.svg', kind: 'tile',
+    id: 'straight', name: 'Ligne droite', cat: 'base', icon: 'assets/icons/icon_straight.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Piste rectiligne reliant 2 côtés opposés.'
   },
   {
-    id: 'curve_60', name: 'Virage 60°', cat: 'base', icon: 'icon_curve_60.svg', kind: 'tile',
+    id: 'curve_60', name: 'Virage 60°', cat: 'base', icon: 'assets/icons/icon_curve_60.svg', kind: 'tile',
     heightHalf: 1, ports: [1, 3],
     hint: 'Courbe douce de 60° permettant une bonne vitesse.'
   },
   {
-    id: 'curve_120', name: 'Virage 120°', cat: 'base', icon: 'icon_curve_120.svg', kind: 'tile',
+    id: 'curve_120', name: 'Virage 120°', cat: 'base', icon: 'assets/icons/icon_curve_120.svg', kind: 'tile',
     heightHalf: 1, ports: [2, 3],
     hint: 'Virage serré : attention au déraillement si la bille arrive trop vite !'
   },
   {
-    id: 'curve_double', name: 'Double virage', cat: 'base', icon: 'icon_curve_double.svg', kind: 'tile',
+    id: 'curve_double', name: 'Double virage', cat: 'base', icon: 'assets/icons/icon_curve_double.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 3, 5],
     hint: 'Deux virages doux 60° indépendants côte à côte.'
   },
   {
-    id: 'cross', name: 'Croisement', cat: 'base', icon: 'icon_cross.svg', kind: 'tile',
+    id: 'cross', name: 'Croisement', cat: 'base', icon: 'assets/icons/icon_cross.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
     hint: 'Croisement 3 axes en étoile.'
   },
   {
-    id: 'merge', name: '3-en-1', cat: 'base', icon: 'icon_merge.svg', kind: 'tile',
+    id: 'merge', name: '3-en-1', cat: 'base', icon: 'assets/icons/icon_merge.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 3, 4],
     hint: 'Converge jusqu\'à 3 entrées vers une sortie unique.'
   },
   {
-    id: 'switch', name: 'Aiguillage', cat: 'base', icon: 'icon_switch.svg', kind: 'tile',
+    id: 'switch', name: 'Aiguillage', cat: 'base', icon: 'assets/icons/icon_switch.svg', kind: 'tile',
     heightHalf: 1, ports: [1, 3, 5],
     hint: 'Alterne automatiquement entre sortie gauche et droite à chaque bille.'
   },
   {
-    id: 'freefall', name: 'Chute libre', cat: 'base', icon: 'icon_freefall.svg', kind: 'tile',
+    id: 'freefall', name: 'Chute libre', cat: 'base', icon: 'assets/icons/icon_freefall.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Fait tomber la bille verticalement sur une tuile située dessous.'
   },
   {
-    id: 'vortex', name: 'Vortex', cat: 'base', icon: 'icon_vortex.svg', kind: 'tile',
-    heightHalf: 1, ports: [0, 1, 2, 3, 4, 5],
-    hint: 'Tourbillon entonnoir qui lâche la bille par le centre vers le niveau inférieur.'
+    id: 'vortex', name: 'Vortex', cat: 'base', icon: 'assets/icons/icon_vortex.svg', kind: 'tile',
+    heightHalf: 1, ports: [0, 3],
+    hint: 'Entonnoir GraviTrax (2 entrées opposées inclinées) : fait tourbillonner la bille avant de la lâcher verticalement par le trou central (à poser sur une dalle transparente).'
   },
   {
-    id: 'splash', name: 'Splash', cat: 'base', icon: 'icon_splash.svg', kind: 'tile',
+    id: 'splash', name: 'Splash', cat: 'base', icon: 'assets/icons/icon_splash.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 2, 4],
     hint: 'Une bille arrivant du dessus libère 3 billes simultanément dans 3 directions.'
   },
 
   // --- Blocs & Rails ---
   {
-    id: 'block_full', name: 'Grand bloc', cat: 'structure', icon: 'icon_block_full.svg', kind: 'block',
+    id: 'block_full', name: 'Grand bloc', cat: 'structure', icon: 'assets/icons/icon_block_full.svg', kind: 'block',
     heightHalf: 2, ports: [],
     hint: 'Ajoute +1 niveau. Posé sur une tuile, crée un pilier ajouré pour empiler.'
   },
   {
-    id: 'block_half', name: 'Demi-bloc', cat: 'structure', icon: 'icon_block_half.svg', kind: 'block',
+    id: 'block_half', name: 'Demi-bloc', cat: 'structure', icon: 'assets/icons/icon_block_half.svg', kind: 'block',
     heightHalf: 1, ports: [],
     hint: 'Ajoute +0,5 niveau pour affiner les pentes.'
   },
   {
-    id: 'platform_small', name: 'Dalle transp.', cat: 'structure', icon: 'icon_platform_small.svg', kind: 'platform',
+    id: 'platform_small', name: 'Dalle transp.', cat: 'structure', icon: 'assets/icons/icon_platform_small.svg', kind: 'platform',
     heightHalf: 1, ports: [],
     hint: 'Dalle transparente en hauteur (1 hex) permettant de construire au-dessus d\'un circuit.'
   },
   {
-    id: 'platform_large', name: 'Plateau 7 hex', cat: 'structure', icon: 'icon_platform_large.svg', kind: 'platform',
+    id: 'platform_large', name: 'Plateau 7 hex', cat: 'structure', icon: 'assets/icons/icon_platform_large.svg', kind: 'platform',
     heightHalf: 1, ports: [], isMultiHex: true,
     hint: 'Plateau transparent GraviTrax (7 hex) pour créer un étage complet au-dessus du circuit.'
   },
   {
-    id: 'rail', name: 'Rail auto', cat: 'structure', icon: 'icon_rail.svg', kind: 'connector',
+    id: 'rail', name: 'Rail auto', cat: 'structure', icon: 'assets/icons/icon_rail.svg', kind: 'connector',
     maxDist: 4, minDist: 1,
     hint: 'Cliquez sur la tuile de départ puis sur une tuile alignée (1 à 4 hexagones).'
   },
   {
-    id: 'bridge', name: 'Pont', cat: 'structure', icon: 'icon_bridge.svg', kind: 'connector',
-    badge: 'Obstacle', maxDist: 3, minDist: 2,
-    hint: 'Pont articulé qui se déploie au passage de la bille (2 à 3 hexagones).'
-  },
-  {
-    id: 'zipline', name: 'Tyrolienne', cat: 'structure', icon: 'icon_zipline.svg', kind: 'connector',
+    id: 'zipline', name: 'Tyrolienne', cat: 'structure', icon: 'assets/icons/icon_zipline.svg', kind: 'connector',
     badge: 'Obstacle', maxDist: 5, minDist: 2,
     hint: 'Cliquez sur une tuile haute puis une tuile plus basse alignée (2 à 5 hexagones).'
   },
 
   // --- Pièces d'action ---
   {
-    id: 'cannon', name: 'Canon magn.', cat: 'action', icon: 'icon_cannon.svg', kind: 'tile',
+    id: 'cannon', name: 'Canon magn.', cat: 'action', icon: 'assets/icons/icon_cannon.svg', kind: 'tile',
     heightHalf: 1, ports: [0, 3],
     hint: 'Propulse une bille à haute vitesse grâce à l\'impact magnétique.'
   },
   {
-    id: 'trampoline', name: 'Trampoline', cat: 'action', icon: 'icon_trampoline.svg', kind: 'tile',
+    id: 'bridge', name: 'Pont', cat: 'action', icon: 'assets/icons/icon_bridge.svg', kind: 'tile',
+    badge: 'Obstacle', heightHalf: 1, ports: [3],
+    hint: 'Bloc Pont GraviTrax (contrepoids 2 billes) : orientez-le vers une tuile alignée (2 ou 3 hex, même niveau ou plus basse). La bille déplie le pont vert en roulant !'
+  },
+  {
+    id: 'trampoline', name: 'Trampoline', cat: 'action', icon: 'assets/icons/icon_trampoline.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 1, ports: [3],
     hint: 'Fait rebondir la bille en parabole par-dessus 1 hexagone (arc vert aperçu).'
   },
   {
-    id: 'spiral', name: 'Spirale', cat: 'action', icon: 'icon_spiral.svg', kind: 'tile',
+    id: 'spiral', name: 'Spirale', cat: 'action', icon: 'assets/icons/icon_spiral.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 5, ports: [0, 3],
     portHeightHalf: { 3: 4, 0: 0 },
     hint: 'Descente hélicoïdale sur 2 niveaux : entrée en haut (arrière), sortie en bas (avant).'
   },
   {
-    id: 'transfer', name: 'Transfert', cat: 'action', icon: 'icon_transfer.svg', kind: 'tile',
+    id: 'transfer', name: 'Transfert', cat: 'action', icon: 'assets/icons/icon_transfer.svg', kind: 'tile',
     badge: 'Obstacle', heightHalf: 1, ports: [0, 3],
     hint: 'Berceau basculant GraviTrax : capte la bille, bascule en arc et la transmet au suivant (empilable en série).'
   },
 
   // --- Outils ---
   {
-    id: 'move_tool', name: 'Déplacer', cat: 'tools', icon: 'icon_move_tool.svg', kind: 'tool',
+    id: 'move_tool', name: 'Déplacer', cat: 'tools', icon: 'assets/icons/icon_move_tool.svg', kind: 'tool',
     hint: 'Cliquez sur une pièce pour la saisir, puis cliquez où la reposer (R pour pivoter, Échap pour annuler).'
   },
   {
-    id: 'rotate_tool', name: 'Tourner tuile', cat: 'tools', icon: 'icon_rotate_tool.svg', kind: 'tool',
+    id: 'rotate_tool', name: 'Tourner tuile', cat: 'tools', icon: 'assets/icons/icon_rotate_tool.svg', kind: 'tool',
     hint: 'Cliquez sur une tuile posée pour la faire pivoter de 60° (ou utilisez E au survol).'
   },
   {
-    id: 'delete_tool', name: 'Supprimer', cat: 'tools', icon: 'icon_delete_tool.svg', kind: 'tool', danger: true,
+    id: 'delete_tool', name: 'Supprimer', cat: 'tools', icon: 'assets/icons/icon_delete_tool.svg', kind: 'tool', danger: true,
     hint: 'Cliquez sur un bloc, une tuile ou un rail pour le retirer (ou Suppr au survol).'
   },
   {
-    id: 'clear_all', name: 'Tout vider', cat: 'tools', icon: 'icon_clear_all.svg', kind: 'action_btn', danger: true,
+    id: 'clear_all', name: 'Tout vider', cat: 'tools', icon: 'assets/icons/icon_clear_all.svg', kind: 'action_btn', danger: true,
     hint: 'Efface l\'ensemble du plateau.'
   }
 ];

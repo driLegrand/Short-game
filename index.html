@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>GraviTrack 3D — Bac à sable</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='32,4 56,18 56,46 32,60 8,46 8,18' fill='%236dc21d' stroke='%234d8f11' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%23f8fafc'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="css/style.css" />
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.14.0/rapier.es.js"
       }
     }
   </script>
@@ -68,6 +69,7 @@
       <button id="btn-rotate-ccw-ctx" class="btn btn-sm" title="Tourner de -60° (Maj+R)">↺</button>
       <button id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de +60° (R)">↻ 60°</button>
       <button id="btn-start-balls" class="btn btn-sm hidden" title="Nombre de billes au départ">Billes : <span id="start-balls-val">Auto</span></button>
+      <button id="btn-bridge-span" class="btn btn-sm hidden" title="Portée du pont articulé (Auto / 2 hex / 3 hex)">Portée : <span id="bridge-span-val">Auto</span></button>
       <div id="platform-height-ctrl" class="platform-ctrl hidden" title="Hauteur du plateau transparent">
         <button id="btn-plat-down" class="btn btn-sm">−</button>
         <button id="btn-plat-mode" class="btn btn-sm">H : <span id="plat-height-val">Auto</span></button>
@@ -134,12 +136,12 @@
         </div>
         <div class="help-physics">
           <h3>Construction multi-étages &amp; Physique</h3>
-          <p>Pour construire <strong>sous une plaque transparente</strong>, activez <strong>⬓ Sous dalle</strong> (<code>Tab</code>) ou maintenez <code>Alt</code> : votre curseur traverse alors les dalles pour poser, tourner, relier ou supprimer directement dessous ! Les <strong>Ponts</strong> se déploient au passage de la bille depuis leur côté déclencheur, et les <strong>Vortex</strong> font tourbillonner la bille avant de la lâcher au centre.</p>
+          <p>Pour construire <strong>sous une plaque transparente</strong>, activez <strong>⬓ Sous dalle</strong> (<code>Tab</code>) ou maintenez <code>Alt</code> : votre curseur traverse alors les dalles pour poser, tourner, relier ou supprimer directement dessous ! Les <strong>Ponts</strong> (lestés de 2 billes de contrepoids) se déplient en accordéon au passage de la bille vers une tuile alignée (2 ou 3 hex), et les <strong>Vortex</strong> (2 entrées opposées inclinées) font tourbillonner la bille avant de la lâcher par le trou central.</p>
         </div>
       </div>
     </div>
   </div>
 
-  <script type="module" src="main.js"></script>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>

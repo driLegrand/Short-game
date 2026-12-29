@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Outer white GraviTrax hexagon base with 2 opposite rail notches (left/right) -->
+  <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" fill="#f8fafc" stroke="#64748b" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Left & right angled entry chutes -->
+  <path d="M8,26 L18,26 L20,33 L8,38 Z" fill="#6dc21d" stroke="#4d8f11" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M56,38 L46,38 L44,31 L56,26 Z" fill="#6dc21d" stroke="#4d8f11" stroke-width="1.2" stroke-linejoin="round"/>
+  <!-- Bright GraviTrax lime-green funnel bowl -->
+  <circle cx="32" cy="32" r="19" fill="#6dc21d" stroke="#4d8f11" stroke-width="2"/>
+  <circle cx="32" cy="32" r="14.5" fill="#5bb014"/>
+  <circle cx="32" cy="32" r="10.5" fill="#4d8f11"/>
+  <!-- Subtle highlight arc showing curved dish depth -->
+  <path d="M18,24 A16,16 0 0 1 40,18" fill="none" stroke="#a3e635" stroke-width="2.2" stroke-linecap="round" opacity="0.8"/>
+  <!-- Crisp open dark central drop hole -->
+  <circle cx="32" cy="32" r="6.8" fill="#0f172a" stroke="#365314" stroke-width="1.5"/>
+</svg>

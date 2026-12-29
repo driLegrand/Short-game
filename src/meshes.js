@@ -27,15 +27,15 @@ function loadTex(path, repeatX = 1, repeatY = 1) {
   return TEXTURE_CACHE.get(key);
 }
 
-const TEX_BOARD_HEX = loadTex('board_hex.png');
-const TEX_BLOCK_FULL = loadTex('block_full_side.png', 3, 1);
-const TEX_BLOCK_HALF = loadTex('block_half_side.png', 3, 1);
-const TEX_RAIL_METAL = loadTex('rail_metal.png', 1, 2);
+const TEX_BOARD_HEX = loadTex('assets/textures/board_hex.png');
+const TEX_BLOCK_FULL = loadTex('assets/textures/block_full_side.png', 3, 1);
+const TEX_BLOCK_HALF = loadTex('assets/textures/block_half_side.png', 3, 1);
+const TEX_RAIL_METAL = loadTex('assets/textures/rail_metal.png', 1, 2);
 
 const TILE_TOP_MATS = new Map();
 function getTileTopMaterial(tileType) {
   if (!TILE_TOP_MATS.has(tileType)) {
-    const tex = loadTex(`tile_${tileType}.png`);
+    const tex = loadTex(`assets/textures/tile_${tileType}.png`);
     TILE_TOP_MATS.set(tileType, new THREE.MeshStandardMaterial({
       map: tex,
       roughness: 0.36,
@@ -76,19 +76,22 @@ export const MATS = {
     color: 0xdff6ff, roughness: 0.12, metalness: 0.0,
     transparent: true, opacity: 0.44, depthWrite: false
   }),
-  vortexBowl: new THREE.MeshPhysicalMaterial({
-    color: 0xf1f8ff,
-    roughness: 0.18,
-    metalness: 0.04,
-    transparent: true,
-    opacity: 0.80,
+  vortexGreen: new THREE.MeshStandardMaterial({
+    color: 0x6dc21d,
+    roughness: 0.28,
+    metalness: 0.06,
     side: THREE.DoubleSide
   }),
-  vortexCollar: new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    roughness: 0.36,
-    metalness: 0.25,
+  vortexGreenRim: new THREE.MeshStandardMaterial({
+    color: 0x5bb014,
+    roughness: 0.30,
+    metalness: 0.06,
     side: THREE.DoubleSide
+  }),
+  chromeMarble: new THREE.MeshStandardMaterial({
+    color: 0xd8dee9,
+    roughness: 0.12,
+    metalness: 0.92
   }),
   pillarClear: new THREE.MeshStandardMaterial({
     color: 0xe2e8f0, roughness: 0.25, metalness: 0.12,
@@ -249,49 +252,109 @@ const PLATFORM_DECK_THICK = 0.075;
 const RING_PLATFORM_GEO = createHexRingGeometry(HEX_R * 0.97, 0.36, PLATFORM_DECK_THICK);
 const RING_PLATFORM_RIM_GEO = createHexRingGeometry(HEX_R * 0.99, HEX_R * 0.91, 0.038);
 
-// --- Profil exact du bol Vortex (partagé entre le mesh 3D LatheGeometry et la physique polaire) ---
-export const VORTEX_R_HOLE = 0.24;
-export const VORTEX_R_ENTRY = 0.76;
-export const VORTEX_R_RIM = 0.85;
+// --- Profil exact du bol Vortex GraviTrax (partagé entre LatheGeometry et la physique polaire) ---
+export const VORTEX_R_HOLE = 0.21;
+export const VORTEX_R_ENTRY = 0.68;
+export const VORTEX_R_RIM = 0.755;
 
-// Décalage vertical de la surface du bol par rapport à TILE_DECK_Y (0.0 exactement au rayon d'entrée r = 0.76)
+// Décalage vertical de la surface du bol par rapport à TILE_DECK_Y (0.0 exactement au rayon d'entrée r = 0.68)
 export function vortexSurfaceYOffset(r) {
   const rc = Math.max(VORTEX_R_HOLE, Math.min(VORTEX_R_RIM, r));
-  const k = 0.040;
-  let y = -k * (1 / rc - 1 / VORTEX_R_ENTRY);
-  if (rc > VORTEX_R_ENTRY) {
-    const u = (rc - VORTEX_R_ENTRY) / (VORTEX_R_RIM - VORTEX_R_ENTRY);
-    y += 0.080 * u * u;
+  if (rc <= VORTEX_R_ENTRY) {
+    const u = (rc - VORTEX_R_HOLE) / (VORTEX_R_ENTRY - VORTEX_R_HOLE);
+    return -0.225 * (0.48 * (1 - u) + 0.52 * Math.pow(1 - u, 2.0));
   }
-  return y;
+  const w = (rc - VORTEX_R_ENTRY) / (VORTEX_R_RIM - VORTEX_R_ENTRY);
+  const baseSlope = (0.225 * 0.48) / (VORTEX_R_ENTRY - VORTEX_R_HOLE);
+  return baseSlope * (rc - VORTEX_R_ENTRY) + 0.125 * w * w;
 }
 
 // Dérivée exacte dy/dr de la surface du bol Vortex (pour la gravité radiale et l'inclinaison)
 export function vortexSurfaceSlope(r) {
   const rc = Math.max(VORTEX_R_HOLE, Math.min(VORTEX_R_RIM, r));
-  const k = 0.040;
-  let dydr = k / (rc * rc);
-  if (rc > VORTEX_R_ENTRY) {
-    const span = VORTEX_R_RIM - VORTEX_R_ENTRY;
-    const u = (rc - VORTEX_R_ENTRY) / span;
-    dydr += (0.160 * u) / span;
+  const innerSpan = VORTEX_R_ENTRY - VORTEX_R_HOLE;
+  if (rc <= VORTEX_R_ENTRY) {
+    const u = (rc - VORTEX_R_HOLE) / innerSpan;
+    return (0.225 / innerSpan) * (0.48 + 0.52 * 2.0 * Math.pow(1 - u, 1.0));
   }
-  return dydr;
+  const outerSpan = VORTEX_R_RIM - VORTEX_R_ENTRY;
+  const w = (rc - VORTEX_R_ENTRY) / outerSpan;
+  const baseSlope = (0.225 * 0.48) / innerSpan;
+  return baseSlope + (0.250 * w) / outerSpan;
 }
 
-const VORTEX_OUTER_RING_GEO = createHexRingGeometry(HEX_R * 0.95, 0.825, TILE_DECK_Y);
-const VORTEX_BASE_SEAM_GEO = createHexRingGeometry(HEX_R * 0.91, 0.81, 0.022);
+// Apothème de HEX_R*0.95 = 0.8227 > 0.72 (marge de 0.103 -> aucune auto-intersection Earcut, trou 100 % ouvert !)
+const VORTEX_OUTER_RING_GEO = createHexRingGeometry(HEX_R * 0.95, 0.72, TILE_DECK_Y);
+const VORTEX_BASE_SEAM_GEO = createHexRingGeometry(HEX_R * 0.90, 0.70, 0.022);
 const VORTEX_BOWL_GEO = (() => {
   const pts = [];
-  const steps = 26;
+  // Lèvre verticale du trou central ouvert descendant légèrement sous la tuile (comme le vrai col Vortex)
+  pts.push(new THREE.Vector2(VORTEX_R_HOLE, -0.105));
+  const steps = 28;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
-    // Échantillonnage légèrement plus dense près du col central et du rebord extérieur
-    const r = VORTEX_R_HOLE + (VORTEX_R_RIM - VORTEX_R_HOLE) * t;
+    const r = VORTEX_R_HOLE + (VORTEX_R_ENTRY - VORTEX_R_HOLE) * t;
     pts.push(new THREE.Vector2(r, TILE_DECK_Y + vortexSurfaceYOffset(r)));
   }
+  // Collerette plate sous le rebord blanc extérieur pour une jonction sans fente
+  pts.push(new THREE.Vector2(0.735, TILE_DECK_Y - 0.004));
   return new THREE.LatheGeometry(pts, 48);
 })();
+
+// Génère un arc de paroi de retenue du Vortex (x = cos(a)*r, z = sin(a)*r) avec embouts fermés aux fentes d'entrée
+function createVortexRimArcGeo(angStart, angEnd, segs = 22) {
+  const profile = [
+    [VORTEX_R_ENTRY, TILE_DECK_Y],
+    [0.702, TILE_DECK_Y + 0.015],
+    [0.726, TILE_DECK_Y + 0.048],
+    [0.745, TILE_DECK_Y + 0.095],
+    [VORTEX_R_RIM, TILE_DECK_Y + 0.130],
+    [0.790, TILE_DECK_Y + 0.130],
+    [0.790, TILE_DECK_Y]
+  ];
+  const pCount = profile.length;
+  const positions = [];
+  const indices = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const a = angStart + ((angEnd - angStart) * i) / segs;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    for (let j = 0; j < pCount; j++) {
+      const [r, y] = profile[j];
+      positions.push(c * r, y, s * r);
+    }
+  }
+
+  for (let i = 0; i < segs; i++) {
+    const rowA = i * pCount;
+    const rowB = (i + 1) * pCount;
+    for (let j = 0; j < pCount - 1; j++) {
+      const a = rowA + j;
+      const b = rowA + j + 1;
+      const c = rowB + j + 1;
+      const d = rowB + j;
+      indices.push(a, d, c, a, c, b);
+    }
+  }
+
+  // Embouts fermés aux 2 extrémités (éventail simple sur la face de coupe)
+  const addCap = (baseIdx, flip) => {
+    const corner = baseIdx + pCount - 1;
+    for (let j = 0; j < pCount - 2; j++) {
+      if (flip) indices.push(corner, baseIdx + j + 1, baseIdx + j);
+      else indices.push(corner, baseIdx + j, baseIdx + j + 1);
+    }
+  };
+  addCap(0, false);
+  addCap(segs * pCount, true);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
 
 // Construit le plateau hexagonal de base avec texture GraviTrax sur chaque alvéole
 export function buildBoardMesh() {
@@ -746,7 +809,7 @@ export function buildItemMesh(item, world = null) {
     }
 
     case 'vortex': {
-      // Boîtier extérieur hexagonal blanc mat ajouré pour laisser plonger le bol en profondeur
+      // Boîtier extérieur hexagonal blanc mat (trou circulaire 0.72 << apothème 0.8227 -> ouverture 100 % propre !)
       const outerRing = new THREE.Mesh(VORTEX_OUTER_RING_GEO, MATS.tileWhite);
       outerRing.castShadow = true;
       outerRing.receiveShadow = true;
@@ -756,104 +819,227 @@ export function buildItemMesh(item, world = null) {
       baseSeam.position.y = 0.011;
       group.add(baseSeam);
 
-      // 6 piliers d'angle + 6 encoches d'entrée de rail sculptées sur les 6 faces
-      const rimH = HALF_LEVEL_H - TILE_DECK_Y; // 0.12
-      const rimY = TILE_DECK_Y + rimH * 0.5;
-      const postGeo = new THREE.CylinderGeometry(0.095, 0.105, HALF_LEVEL_H + 0.005, 6);
-      const cheekGeo = new THREE.BoxGeometry(0.09, rimH * 0.92, 0.13);
-      const sillGeo = new THREE.BoxGeometry(0.11, 0.036, 0.27);
-      const rimYTop = TILE_DECK_Y + vortexSurfaceYOffset(VORTEX_R_RIM);
+      // 6 piliers d'angle + murets pleins sur les faces fermées (1, 2, 4, 5) : 2 vraies entrées opposées [0, 3]
+      addOuterRimWithPortNotches(group, [0, 3], MATS.tileWhite);
 
-      for (let i = 0; i < 6; i++) {
-        const th = i * (Math.PI / 3);
-        const post = new THREE.Mesh(postGeo, MATS.tileWhite);
-        post.position.set(Math.sin(th) * HEX_R * 0.855, (HALF_LEVEL_H + 0.005) * 0.5, Math.cos(th) * HEX_R * 0.855);
-        post.castShadow = true;
-        post.receiveShadow = true;
-        group.add(post);
-
-        // Encoche d'entrée de rail sur chaque face d = i
-        const a = dirAngle(i);
-        const faceGroup = new THREE.Group();
-        faceGroup.rotation.y = -a;
-        const sill = new THREE.Mesh(sillGeo, MATS.tileWhite);
-        sill.position.set(HEX_APOTHEM - 0.06, TILE_DECK_Y - 0.018, 0);
-        sill.receiveShadow = true;
-        const cheekL = new THREE.Mesh(cheekGeo, MATS.tileWhite);
-        cheekL.position.set(HEX_APOTHEM - 0.075, rimY, -0.205);
-        cheekL.castShadow = true;
-        const cheekR = cheekL.clone();
-        cheekR.position.z = 0.205;
-        faceGroup.add(sill, cheekL, cheekR);
-        group.add(faceGroup);
-
-        // Arc de bordure vert lime GraviTrax sur le rebord supérieur entre deux encoches
-        const cornerA = Math.PI / 6 + i * (Math.PI / 3);
-        const arcPts = [];
-        const arcSpan = 0.31;
-        for (let s = 0; s <= 8; s++) {
-          const ang = cornerA - arcSpan + (2 * arcSpan * s) / 8;
-          arcPts.push(new THREE.Vector3(Math.cos(ang) * VORTEX_R_RIM, rimYTop + 0.014, Math.sin(ang) * VORTEX_R_RIM));
-        }
-        const trimArc = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arcPts), 10, 0.022, 8, false),
-          MATS.accentGreen
-        );
-        trimArc.castShadow = true;
-        trimArc.userData.isTrackVisual = true;
-        group.add(trimArc);
-      }
-
-      // Bol entonnoir hyperbolique/parabolique lisse (LatheGeometry, DoubleSide)
-      const bowl = new THREE.Mesh(VORTEX_BOWL_GEO, MATS.vortexBowl);
+      // Entonnoir vert lime GraviTrax concave opaque avec trou central réellement ouvert (diamètre 0.42)
+      const bowl = new THREE.Mesh(VORTEX_BOWL_GEO, MATS.vortexGreen);
+      bowl.castShadow = true;
       bowl.receiveShadow = true;
+      bowl.userData.isTrackVisual = true;
       group.add(bowl);
 
-      // 3 nervures spirales vert lime moulées dans la paroi du bol (signature GraviTrax)
-      for (let s = 0; s < 3; s++) {
-        const baseAng = s * ((Math.PI * 2) / 3) + Math.PI / 6;
-        const spiralPts = [];
-        const steps = 18;
-        for (let k = 0; k <= steps; k++) {
-          const u = k / steps;
-          const r = 0.80 - u * (0.80 - (VORTEX_R_HOLE + 0.03));
-          const ang = baseAng + u * 2.15;
-          const ySurf = TILE_DECK_Y + vortexSurfaceYOffset(r) + 0.005;
-          spiralPts.push(new THREE.Vector3(Math.cos(ang) * r, ySurf, Math.sin(ang) * r));
+      // Deux arcs de paroi de retenue courbés autour du bol laissant ouvertes les fentes aux ports 0 et 3
+      const rimArc1 = new THREE.Mesh(createVortexRimArcGeo(0.25, Math.PI - 0.25, 22), MATS.vortexGreenRim);
+      const rimArc2 = new THREE.Mesh(createVortexRimArcGeo(Math.PI + 0.25, Math.PI * 2 - 0.25, 22), MATS.vortexGreenRim);
+      rimArc1.castShadow = true;
+      rimArc1.receiveShadow = true;
+      rimArc2.castShadow = true;
+      rimArc2.receiveShadow = true;
+      rimArc1.userData.isTrackVisual = true;
+      rimArc2.userData.isTrackVisual = true;
+      group.add(rimArc1, rimArc2);
+
+      // Deux goulottes d'entrée inclinées + déflecteurs tangentiels guidant la bille le long de la paroi courbe
+      for (const sgn of [-1, 1]) {
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.030, 0.26), MATS.tileWhite);
+        sill.position.set(sgn * (HEX_APOTHEM - 0.08), TILE_DECK_Y - 0.015, 0);
+        sill.receiveShadow = true;
+        group.add(sill);
+
+        // Rampe d'entrée verte alignée sur la courbe de Bézier exacte utilisée par la physique
+        const p0 = new THREE.Vector3(sgn * HEX_APOTHEM, TILE_DECK_Y + 0.004, 0);
+        const p1 = new THREE.Vector3(sgn * 0.740, TILE_DECK_Y + 0.004, 0);
+        const p2 = new THREE.Vector3(sgn * 0.625, TILE_DECK_Y + 0.002, -sgn * 0.268);
+        const chutePts = quadPts(p0, p1, p2, 10);
+        const chuteCurve = new THREE.CatmullRomCurve3(chutePts);
+        const up = new THREE.Vector3(0, 1, 0);
+        const outerWallPts = [];
+        const innerWallPts = [];
+        for (let k = 0; k <= 10; k++) {
+          const t = k / 10;
+          const pt = chuteCurve.getPoint(t);
+          const tan = chuteCurve.getTangent(t).normalize();
+          const side = new THREE.Vector3().crossVectors(up, tan).normalize();
+          // Paroi extérieure plus longue/haute pour dévier la bille tangentiellement dans le bol
+          outerWallPts.push(new THREE.Vector3(pt.x - side.x * 0.125, pt.y + 0.055, pt.z - side.z * 0.125));
+          if (k <= 6) {
+            innerWallPts.push(new THREE.Vector3(pt.x + side.x * 0.125, pt.y + 0.042, pt.z + side.z * 0.125));
+          }
         }
-        const rib = new THREE.Mesh(
-          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(spiralPts), 20, 0.012, 6, false),
+        const deflOuter = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(outerWallPts), 12, 0.026, 6, false),
+          MATS.accentGreenDark
+        );
+        deflOuter.castShadow = true;
+        deflOuter.userData.isTrackVisual = true;
+        const deflInner = new THREE.Mesh(
+          new THREE.TubeGeometry(new THREE.CatmullRomCurve3(innerWallPts), 8, 0.022, 6, false),
           MATS.accentGreen
         );
-        rib.userData.isTrackVisual = true;
-        group.add(rib);
+        deflInner.userData.isTrackVisual = true;
+        group.add(deflOuter, deflInner);
       }
 
-      // Col central de chute sombre (r = 0.24) + anneau fin vert lime au bord du col
-      const holeY = TILE_DECK_Y + vortexSurfaceYOffset(VORTEX_R_HOLE);
-      const collar = new THREE.Mesh(
-        new THREE.CylinderGeometry(VORTEX_R_HOLE, VORTEX_R_HOLE, 0.052, 28, 1, true),
-        MATS.vortexCollar
+      // Anneau vert foncé discret soulignant le vrai trou central ouvert (aucun disque plein !)
+      const throatRing = new THREE.Mesh(
+        new THREE.TorusGeometry(VORTEX_R_HOLE + 0.008, 0.012, 8, 28),
+        MATS.accentGreenDark
       );
-      collar.position.y = Math.max(0.026, holeY - 0.015);
-      group.add(collar);
+      throatRing.rotation.x = Math.PI / 2;
+      throatRing.position.y = 0.016;
+      throatRing.userData.isTrackVisual = true;
+      group.add(throatRing);
+      break;
+    }
 
-      const collarLip = new THREE.Mesh(
-        new THREE.TorusGeometry(VORTEX_R_HOLE + 0.006, 0.014, 8, 28),
-        MATS.vortexCollar
-      );
-      collarLip.rotation.x = Math.PI / 2;
-      collarLip.position.y = holeY + 0.002;
-      group.add(collarLip);
+    case 'bridge': {
+      // Vrai Bloc d'action Pont GraviTrax :
+      // Tuile de base blanche + berceau vert + 2 billes de contrepoids argentées + pont accordéon vert replié au repos
+      const base = new THREE.Mesh(getHexCylinder(HEX_R * 0.95, TILE_DECK_Y), MATS.tileWhite);
+      base.position.y = TILE_DECK_Y * 0.5;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
 
-      const innerGreenRing = new THREE.Mesh(
-        new THREE.TorusGeometry(VORTEX_R_HOLE + 0.028, 0.011, 8, 28),
-        MATS.accentGreen
-      );
-      innerGreenRing.rotation.x = Math.PI / 2;
-      innerGreenRing.position.y = TILE_DECK_Y + vortexSurfaceYOffset(VORTEX_R_HOLE + 0.028) + 0.006;
-      innerGreenRing.userData.isTrackVisual = true;
-      group.add(innerGreenRing);
+      const baseRim = new THREE.Mesh(getHexCylinder(HEX_R * 0.90, 0.022), MATS.blockFullSeam);
+      baseRim.position.y = 0.011;
+      group.add(baseRim);
+
+      addOuterRimWithPortNotches(group, [0, 3], MATS.tileWhite);
+
+      // Rampe verte d'entrée en légère montée avant la charnière (comme le vrai bloc Pont GraviTrax)
+      const rampPts = [
+        new THREE.Vector3(-HEX_APOTHEM + 0.02, TILE_DECK_Y, 0),
+        new THREE.Vector3(0.0, TILE_DECK_Y + 0.004, 0),
+        new THREE.Vector3(0.35, TILE_DECK_Y + 0.008, 0),
+        new THREE.Vector3(0.58, TILE_DECK_Y + 0.006, 0)
+      ];
+      const rampCurve = new THREE.CatmullRomCurve3(rampPts);
+      const rampSamples = rampCurve.getPoints(12);
+      for (let k = 0; k < rampSamples.length - 1; k++) {
+        const a = rampSamples[k];
+        const b = rampSamples[k + 1];
+        const segL = a.distanceTo(b);
+        const mx = (a.x + b.x) * 0.5;
+        const my = (a.y + b.y) * 0.5;
+        const tilt = Math.atan2(b.y - a.y, b.x - a.x);
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(segL + 0.015, 0.038, 0.28), MATS.accentGreen);
+        slab.position.set(mx, my - 0.016, 0);
+        slab.rotation.z = tilt;
+        slab.receiveShadow = true;
+        slab.userData.isTrackVisual = true;
+        group.add(slab);
+      }
+      addTrackCurbs3D(group, rampPts, MATS.accentGreenDark, 0.27);
+
+      // Les 2 BILLES DE CONTREPOIDS ARGENTÉES logées sur les côtés de la tuile de base
+      const pocketGeo = new THREE.TorusGeometry(BALL_R * 1.12, 0.032, 8, 18);
+      const weightGeo = new THREE.SphereGeometry(BALL_R, 20, 14);
+      for (const sz of [-0.48, 0.48]) {
+        const pocket = new THREE.Mesh(pocketGeo, MATS.accentGreen);
+        pocket.rotation.x = Math.PI / 2;
+        pocket.position.set(-0.10, TILE_DECK_Y + 0.030, sz);
+        pocket.castShadow = true;
+        pocket.receiveShadow = true;
+        pocket.userData.isTrackVisual = true;
+
+        const cwMarble = new THREE.Mesh(weightGeo, MATS.chromeMarble);
+        cwMarble.position.set(-0.10, TILE_DECK_Y + BALL_R * 0.72, sz);
+        cwMarble.castShadow = true;
+        group.add(pocket, cwMarble);
+      }
+
+      // Support de charnière avant à (0.58, TILE_DECK_Y + 0.015, 0)
+      const hingeX = 0.58;
+      const hingeY = TILE_DECK_Y + 0.006;
+      const cheekGeo = new THREE.BoxGeometry(0.14, 0.14, 0.055);
+      const hCheekL = new THREE.Mesh(cheekGeo, MATS.tileWhite);
+      hCheekL.position.set(hingeX - 0.02, hingeY - 0.015, 0.175);
+      hCheekL.castShadow = true;
+      const hCheekR = hCheekL.clone();
+      hCheekR.position.z = -0.175;
+      const hAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.38, 8), MATS.railSilver);
+      hAxle.rotation.x = Math.PI / 2;
+      hAxle.position.set(hingeX, hingeY, 0);
+      group.add(hCheekL, hCheekR, hAxle);
+
+      // Chaîne cinématique hiérarchique des maillons verts pliables en accordéon (Z-fold replié sur la tuile !)
+      const targetInfo = world
+        ? world.resolveBridgeTarget(item)
+        : { connected: false, dist: 2, segCount: 4, hingeLocalX: hingeX, dx: 2.018, dy: -0.24 };
+      const segCount = targetInfo.segCount;
+      const totalLen = Math.hypot(targetInfo.dx, targetInfo.dy);
+      const segLen = totalLen / segCount;
+      const slopeAngle = Math.atan2(targetInfo.dy, targetInfo.dx);
+
+      const deckGeo = new THREE.BoxGeometry(segLen * 0.96, 0.042, 0.28);
+      const railWallGeo = new THREE.BoxGeometry(segLen * 0.96, 0.095, 0.042);
+      const stripGeo = new THREE.BoxGeometry(segLen * 0.94, 0.016, 0.024);
+      const knuckleGeo = new THREE.CylinderGeometry(0.026, 0.026, 0.34, 8);
+      const clawGeo = new THREE.BoxGeometry(0.11, 0.048, 0.036);
+
+      const bridgePivots = [];
+      const restAngles = [];
+      const flatAngles = [];
+      let parentNode = group;
+
+      for (let i = 0; i < segCount; i++) {
+        const pivot = new THREE.Group();
+        if (i === 0) pivot.position.set(targetInfo.hingeLocalX, hingeY, 0);
+        else pivot.position.set(segLen, 0, 0);
+
+        const deck = new THREE.Mesh(deckGeo, MATS.accentGreen);
+        deck.position.set(segLen * 0.5, -0.021, 0);
+        deck.castShadow = true;
+        deck.receiveShadow = true;
+        deck.userData.isTrackVisual = true;
+
+        const wallL = new THREE.Mesh(railWallGeo, MATS.accentGreen);
+        wallL.position.set(segLen * 0.5, 0.036, 0.135);
+        wallL.castShadow = true;
+        wallL.userData.isTrackVisual = true;
+        const wallR = wallL.clone();
+        wallR.position.z = -0.135;
+
+        const stripL = new THREE.Mesh(stripGeo, MATS.railSilver);
+        stripL.position.set(segLen * 0.5, 0.008, 0.088);
+        const stripR = stripL.clone();
+        stripR.position.z = -0.088;
+
+        const knuckle = new THREE.Mesh(knuckleGeo, MATS.accentGreenDark);
+        knuckle.rotation.x = Math.PI / 2;
+        knuckle.position.set(0, 0, 0);
+        knuckle.userData.isTrackVisual = true;
+
+        pivot.add(deck, wallL, wallR, stripL, stripR, knuckle);
+
+        // Griffes d'accroche blanches (Greifer) sur le dernier maillon (Endstück)
+        if (i === segCount - 1) {
+          const clawL = new THREE.Mesh(clawGeo, MATS.tileWhite);
+          clawL.position.set(segLen + 0.03, -0.01, 0.11);
+          clawL.castShadow = true;
+          const clawR = clawL.clone();
+          clawR.position.z = -0.11;
+          const tipL = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.068, 0.036), MATS.accentGreenDark);
+          tipL.position.set(segLen + 0.075, -0.028, 0.11);
+          const tipR = tipL.clone();
+          tipR.position.z = -0.11;
+          pivot.add(clawL, clawR, tipL, tipR);
+        }
+
+        const restA = i === 0 ? 1.62 : (i % 2 === 1 ? 2.96 : -2.96);
+        const flatA = i === 0 ? slopeAngle : 0;
+        pivot.rotation.z = restA;
+
+        parentNode.add(pivot);
+        bridgePivots.push(pivot);
+        restAngles.push(restA);
+        flatAngles.push(flatA);
+        parentNode = pivot;
+      }
+
+      group.userData.animParts = { bridgePivots, restAngles, flatAngles, targetInfo, segLen, hingeX, hingeY };
       break;
     }
 
@@ -978,12 +1164,12 @@ export function buildItemMesh(item, world = null) {
       // Axe métallique horizontal traversant les 2 flasques
       const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.66, 12), MATS.railSilver);
       axle.rotation.x = Math.PI / 2;
-      axle.position.set(0, deckY + 0.28, 0);
+      axle.position.set(0, deckY + 0.108, 0);
       group.add(axle);
 
       // Grand berceau basculant unique blanc & vert (fidèle à la vraie pièce Transfert Obstacle !)
       const cradlePivot = new THREE.Group();
-      cradlePivot.position.set(0, deckY + 0.28, 0);
+      cradlePivot.position.set(0, deckY + 0.108, 0);
 
       // Tambour-contrepoids vert lime au moyeu central
       const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.44, 20), MATS.accentGreen);
@@ -1003,9 +1189,9 @@ export function buildItemMesh(item, world = null) {
       const cradleCurvePts = [];
       for (let i = 0; i <= 18; i++) {
         const t = i / 18;
-        const lx = -0.76 + t * 1.52;
-        // Douce cuvette concave au centre qui épouse la bille puis la verse par l'avant
-        const ly = 0.08 + 0.24 * Math.pow((t - 0.5) * 2, 2);
+        const lx = -0.72 + t * 1.44;
+        // Douce cuvette concave alignée au ras du port d'entrée/sortie quand le berceau est incliné à ±0.028 rad
+        const ly = -0.086 + 0.005 * Math.pow((t - 0.5) * 2, 2);
         cradleCurvePts.push(new THREE.Vector3(lx, ly, 0));
       }
       const cradleCurve = new THREE.CatmullRomCurve3(cradleCurvePts);
@@ -1044,8 +1230,8 @@ export function buildItemMesh(item, world = null) {
         cradlePivot.add(sideWall);
       }
 
-      // Position de repos : incliné vers l'arrière (+0.48 rad) prêt à recevoir la bille venant de port 3 (-X)
-      cradlePivot.rotation.z = 0.48;
+      // Position de repos : incliné vers l'arrière (+0.028 rad) prêt à recevoir la bille venant de port 3 (-X)
+      cradlePivot.rotation.z = 0.028;
       group.add(cradlePivot);
       group.userData.animParts = { cradlePivot };
       break;
@@ -1142,175 +1328,6 @@ export function buildConnectorMesh(conn, world) {
     railGroup.add(c1, c2);
 
     group.add(railGroup);
-  } else if (conn.type === 'bridge') {
-    // Vrai Pont articulé GraviTrax (Obstacle) :
-    // Culées blanches moulées + loquets verts + déclencheur pivotant côté entrée + tablier articulé en V plié avec treillis ciseaux dessous
-    const bridgeGroup = new THREE.Group();
-    bridgeGroup.position.copy(mid);
-    bridgeGroup.quaternion.copy(quat);
-
-    // Culées d'ancrage blanches moulées avec loquets verts GraviTrax et amorces de rails argentés
-    const buildAbutment = (zEnd, isEntry) => {
-      const ab = new THREE.Group();
-      ab.position.set(0, -BALL_R * 0.55, zEnd);
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.085, 0.22), MATS.tileWhite);
-      base.position.set(0, -0.065, 0);
-      base.castShadow = true;
-      base.receiveShadow = true;
-
-      const cheekL = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.22, 0.22), MATS.tileWhite);
-      cheekL.position.set(-0.18, 0.045, 0);
-      cheekL.castShadow = true;
-      const cheekR = cheekL.clone();
-      cheekR.position.x = 0.18;
-
-      // Épaulements biseautés supérieurs
-      const capL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.18), MATS.tileWall);
-      capL.position.set(-0.18, 0.155, 0);
-      const capR = capL.clone();
-      capR.position.x = 0.18;
-
-      // Loquets de verrouillage vert lime sur les flancs
-      const clipL = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.075, 0.12), MATS.accentGreen);
-      clipL.position.set(-0.19, 0.105, 0);
-      clipL.castShadow = true;
-      const clipR = clipL.clone();
-      clipR.position.x = 0.19;
-
-      // Amorces de rails métalliques argentés intégrées à la culée
-      const leadL = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.036, 0.20), MATS.railSilver);
-      leadL.position.set(-0.092, -0.008, 0);
-      const leadR = leadL.clone();
-      leadR.position.x = 0.092;
-
-      ab.add(base, cheekL, cheekR, capL, capR, clipL, clipR, leadL, leadR);
-
-      // Indicateur directionnel vert (chevron) sur la culée d'entrée (côté fromTile)
-      if (isEntry) {
-        const chevGeo = new THREE.BoxGeometry(0.022, 0.014, 0.085);
-        const chevL = new THREE.Mesh(chevGeo, MATS.accentGreen);
-        chevL.position.set(-0.024, -0.018, -0.03);
-        chevL.rotation.y = 0.55;
-        const chevR = new THREE.Mesh(chevGeo, MATS.accentGreen);
-        chevR.position.set(0.024, -0.018, -0.03);
-        chevR.rotation.y = -0.55;
-        // Bandeau vert sur la face avant de la culée d'entrée pour identifier le sens au premier coup d'œil
-        const badge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.025), MATS.accentGreen);
-        badge.position.set(0, -0.065, -0.105);
-        ab.add(chevL, chevR, badge);
-      }
-
-      return ab;
-    };
-    bridgeGroup.add(buildAbutment(-len * 0.5 + 0.09, true));
-    bridgeGroup.add(buildAbutment(len * 0.5 - 0.09, false));
-
-    // Levier déclencheur vert pivotant sur la culée d'entrée (relevé au repos, s'abat à plat au déclenchement)
-    const triggerPivot = new THREE.Group();
-    triggerPivot.position.set(0, -BALL_R * 0.85, -len * 0.5 + 0.19);
-    const triggerAxle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.30, 8), MATS.railSilver);
-    triggerAxle.rotation.z = Math.PI / 2;
-    const triggerPaddle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.125, 0.036), MATS.accentGreen);
-    triggerPaddle.position.set(0, 0.068, 0);
-    triggerPaddle.castShadow = true;
-    const triggerTopLip = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.024, 0.048), MATS.accentGreenDark);
-    triggerTopLip.position.set(0, 0.125, 0.006);
-    triggerPivot.add(triggerAxle, triggerPaddle, triggerTopLip);
-    triggerPivot.rotation.x = 0; // Relevé au repos
-    bridgeGroup.add(triggerPivot);
-
-    // Tablier articulé pliant : nombre pair de maillons pour un pliage en V bien symétrique au centre
-    const innerSpan = Math.max(0.4, len - 0.34);
-    const segCount = Math.max(6, Math.round(innerSpan / 0.28 / 2) * 2);
-    const segLen = innerSpan / segCount;
-    const flatY = -BALL_R * 0.85;
-    const slats = [];
-
-    const deckGeo = new THREE.BoxGeometry(0.30, 0.044, segLen * 0.88);
-    const grooveGeo = new THREE.BoxGeometry(0.15, 0.014, segLen * 0.89);
-    const guardGeo = new THREE.BoxGeometry(0.036, 0.088, segLen * 0.88);
-    const railGeo = new THREE.BoxGeometry(0.030, 0.038, segLen * 0.92);
-    const hingeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.34, 8);
-    const capGeo = new THREE.CylinderGeometry(0.030, 0.030, 0.022, 8);
-    const strutGeo = new THREE.BoxGeometry(0.024, 0.024, segLen * 0.95);
-    const rivetGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.27, 6);
-
-    for (let i = 0; i < segCount; i++) {
-      const t = (i + 0.5) / segCount;
-      const zPos = -innerSpan * 0.5 + (i + 0.5) * segLen;
-      const pivot = new THREE.Group();
-      pivot.position.set(0, flatY, zPos);
-
-      // Plaque de tablier blanche + gorge centrale gris clair
-      const deck = new THREE.Mesh(deckGeo, MATS.tileWhite);
-      deck.castShadow = true;
-      deck.receiveShadow = true;
-      const groove = new THREE.Mesh(grooveGeo, MATS.tileWall);
-      groove.position.set(0, 0.022, 0);
-
-      // Garde-corps latéraux moulés blancs
-      const wallL = new THREE.Mesh(guardGeo, MATS.tileWhite);
-      wallL.position.set(-0.145, 0.042, 0);
-      wallL.castShadow = true;
-      const wallR = wallL.clone();
-      wallR.position.x = 0.145;
-
-      // Deux rails de guidage surélevés en métal argenté brossé
-      const rL = new THREE.Mesh(railGeo, MATS.railSilver);
-      rL.position.set(-0.092, 0.040, 0);
-      rL.castShadow = true;
-      const rR = rL.clone();
-      rR.position.x = 0.092;
-
-      // Axe de charnière vert lime GraviTrax + embouts latéraux visibles
-      const hinge = new THREE.Mesh(hingeGeo, MATS.accentGreen);
-      hinge.rotation.z = Math.PI / 2;
-      hinge.position.set(0, -0.008, -segLen * 0.46);
-      const capL = new THREE.Mesh(capGeo, MATS.accentGreenDark);
-      capL.rotation.z = Math.PI / 2;
-      capL.position.set(-0.168, -0.008, -segLen * 0.46);
-      const capR = capL.clone();
-      capR.position.x = 0.168;
-
-      // Treillis ciseaux inférieur gris foncé / métal (se replie sous le tablier au repos, se tend à plat déployé)
-      const trussPivot = new THREE.Group();
-      trussPivot.position.set(0, -0.026, 0);
-      const strutL = new THREE.Mesh(strutGeo, MATS.blockHalfTop);
-      strutL.position.set(-0.115, -0.032, 0);
-      strutL.rotation.x = (i % 2 === 0 ? 0.28 : -0.28);
-      const strutR = strutL.clone();
-      strutR.position.x = 0.115;
-      const crossBrace = new THREE.Mesh(rivetGeo, MATS.railMetal);
-      crossBrace.rotation.z = Math.PI / 2;
-      crossBrace.position.set(0, -0.048, 0);
-      trussPivot.add(strutL, strutR, crossBrace);
-
-      pivot.add(deck, groove, wallL, wallR, rL, rR, hinge, capL, capR, trussPivot);
-
-      // État replié au repos : pliage dramatique en V / accordéon béant au milieu
-      const distFromEnd = Math.min(t, 1 - t) * 2; // 0 aux culées, 1 au centre
-      const foldDrop = Math.pow(distFromEnd, 1.12) * 0.50;
-      const foldTilt = (t < 0.5 ? 1 : -1) * (0.40 + 0.46 * distFromEnd);
-      const trussRestRx = (t < 0.5 ? -1 : 1) * (0.45 + 0.35 * distFromEnd);
-
-      pivot.userData.restY = flatY - foldDrop;
-      pivot.userData.flatY = flatY;
-      pivot.userData.restRx = foldTilt;
-      pivot.userData.t = t;
-      pivot.userData.trussPivot = trussPivot;
-      pivot.userData.trussRestRx = trussRestRx;
-
-      pivot.position.y = pivot.userData.restY;
-      pivot.rotation.x = foldTilt;
-      trussPivot.rotation.x = trussRestRx;
-
-      bridgeGroup.add(pivot);
-      slats.push(pivot);
-    }
-
-    group.add(bridgeGroup);
-    group.userData.animParts = { slats, triggerPivot, triggerFlap: triggerPivot };
   } else if (conn.type === 'zipline') {
     const towerH = 1.02;
     // Portiques et câble ancrés exactement sur les ports pA et pB : zéro téléportation entrée/sortie !
@@ -1372,8 +1389,8 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const y0 = trackY(baseHalf) + 0.06;
   const wd = localToWorldDir(0, rot);
   const a = dirAngle(wd);
-  const vh = 3.70;
-  const vy = 5.95;
+  const vh = 4.20;
+  const vy = 5.75;
   const pts = [];
   for (let i = 0; i <= 24; i++) {
     const t = (i / 24) * (2 * vy / GRAVITY) * 1.05;
@@ -1388,6 +1405,47 @@ export function buildTrampolineArcPreview(q, r, baseHalf, rot) {
   const line = new THREE.Line(geo, mat);
   line.computeLineDistances();
   return line;
+}
+
+// Aperçu pointillé de la portée du Pont articulé GraviTrax + anneau sur le port récepteur
+export function buildBridgeSpanPreview(q, r, baseHalf, rot, world, bridgeSpan = 'auto') {
+  const previewGroup = new THREE.Group();
+  const fakeTile = { q, r, baseHalf, rot, meta: { bridgeSpan } };
+  const info = world.resolveBridgeTarget(fakeTile);
+  const { x: cx, z: cz } = hexToWorld(q, r);
+  const yStart = trackY(baseHalf) + 0.006;
+  const rotRad = -rot * (Math.PI / 3);
+  const cosR = Math.cos(rotRad);
+  const sinR = Math.sin(rotRad);
+  const toWorld = (lx, ly, lz) => new THREE.Vector3(
+    cx + lx * cosR + lz * sinR,
+    ly,
+    cz - lx * sinR + lz * cosR
+  );
+
+  const pStart = toWorld(info.hingeLocalX, yStart, 0);
+  const pEnd = info.connected
+    ? getPortWorldPos(info.targetTile.q, info.targetTile.r, info.targetPortHalf, info.targetPort, 0.0)
+    : toWorld(info.hingeLocalX + info.dx, yStart + info.dy, 0);
+
+  const color = info.connected ? 0x16a34a : 0xf59e0b;
+  const geo = new THREE.BufferGeometry().setFromPoints([pStart, pEnd]);
+  const mat = new THREE.LineDashedMaterial({ color, dashSize: 0.18, gapSize: 0.1 });
+  const line = new THREE.Line(geo, mat);
+  line.computeLineDistances();
+  previewGroup.add(line);
+
+  if (info.connected) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.14, 0.24, 18),
+      new THREE.MeshBasicMaterial({ color: 0x16a34a, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(pEnd.x, pEnd.y - BALL_R + 0.025, pEnd.z);
+    previewGroup.add(ring);
+  }
+
+  return previewGroup;
 }
 
 // Bille métallique chromée haute brillance

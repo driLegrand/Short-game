@@ -131,8 +131,31 @@ export class World {
     this.nextId = 1;
     this.items = new Map();       // id -> item (block ou tile)
     this.columns = new Map();     // "q,r" -> array d'items triés par baseHalf croissant
-    this.connectors = new Map();  // id -> connector (rail, bridge, zipline)
+    this.connectors = new Map();  // id -> connector (rail, zipline)
     this.onChange = null;
+    this._batchDepth = 0;
+    this._batchDirty = false;
+  }
+
+  _notifyChange() {
+    if (this._batchDepth > 0) {
+      this._batchDirty = true;
+      return;
+    }
+    if (this.onChange) this.onChange();
+  }
+
+  batch(fn) {
+    this._batchDepth++;
+    try {
+      fn();
+    } finally {
+      this._batchDepth--;
+      if (this._batchDepth === 0 && this._batchDirty) {
+        this._batchDirty = false;
+        if (this.onChange) this.onChange();
+      }
+    }
   }
 
   clear() {
@@ -140,7 +163,7 @@ export class World {
     this.columns.clear();
     this.connectors.clear();
     this.nextId = 1;
-    if (this.onChange) this.onChange();
+    this._notifyChange();
   }
 
   getColumn(q, r) {
@@ -373,7 +396,7 @@ export class World {
         });
         created.push(cellItem);
       }
-      if (this.onChange) this.onChange();
+      this._notifyChange();
       return created[0];
     }
 
@@ -405,11 +428,12 @@ export class World {
       isPillar: def.kind === 'block' && this.hasTileBelow(q, r, baseHalf),
       meta: {
         ballCount: type === 'start' ? (meta.ballCount ?? 1) : undefined,
+        bridgeSpan: type === 'bridge' ? (meta.bridgeSpan ?? 'auto') : undefined,
         ...meta
       }
     });
 
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return item;
   }
 
@@ -528,7 +552,7 @@ export class World {
       for (const pos of touchedCols.values()) {
         this._refreshColumnPillars(pos.q, pos.r);
       }
-      if (this.onChange) this.onChange();
+      this._notifyChange();
       return { ok: true, item: centerItem };
     }
 
@@ -598,7 +622,7 @@ export class World {
       }
     }
 
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return { ok: true, item };
   }
 
@@ -607,8 +631,109 @@ export class World {
     if (!item || item.type !== 'start') return false;
     if (!item.meta) item.meta = {};
     item.meta.ballCount = count;
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return true;
+  }
+
+  setBridgeSpan(id, span) {
+    const item = this.items.get(id);
+    if (!item || item.type !== 'bridge') return false;
+    if (!item.meta) item.meta = {};
+    item.meta.bridgeSpan = span;
+    this._notifyChange();
+    return true;
+  }
+
+  // Détermine la tuile réceptrice alignée (2 ou 3 hex, même niveau ou plus basse jusqu'à 4 demi-niveaux)
+  // pour un bloc d'action Pont GraviTrax (ou un objet fantôme { q, r, baseHalf, rot, meta }).
+  resolveBridgeTarget(tile) {
+    const worldDir = localToWorldDir(0, tile.rot);
+    const targetPort = oppositeDir(worldDir);
+    const pref = tile.meta?.bridgeSpan ?? 'auto';
+    const dists = pref === 2 ? [2] : (pref === 3 ? [3] : [2, 3]);
+    const hingeLocalX = 0.58;
+
+    for (const dist of dists) {
+      const tq = tile.q + HEX_DIRS[worldDir].q * dist;
+      const tr = tile.r + HEX_DIRS[worldDir].r * dist;
+      const candidates = this.getTilesInColumn(tq, tr).filter(cand => {
+        if (!this.tileHasPort(cand, targetPort)) return false;
+        const candPortHalf = this.getPortBaseHalf(cand, targetPort);
+        return candPortHalf <= tile.baseHalf && (tile.baseHalf - candPortHalf) <= 4;
+      });
+      if (candidates.length) {
+        candidates.sort((a, b) => this.getPortBaseHalf(b, targetPort) - this.getPortBaseHalf(a, targetPort));
+        const cand = candidates[0];
+        const candPortHalf = this.getPortBaseHalf(cand, targetPort);
+        return {
+          connected: true,
+          targetTile: cand,
+          targetPort,
+          worldDir,
+          dist,
+          segCount: dist === 2 ? 4 : 6,
+          hingeLocalX,
+          dx: (2 * dist - 1) * HEX_APOTHEM - hingeLocalX,
+          dy: (candPortHalf - tile.baseHalf) * HALF_LEVEL_H - 0.006,
+          targetPortHalf: candPortHalf
+        };
+      }
+    }
+
+    const fallbackDist = pref === 3 ? 3 : 2;
+    return {
+      connected: false,
+      targetTile: null,
+      targetPort,
+      worldDir,
+      dist: fallbackDist,
+      segCount: fallbackDist === 2 ? 4 : 6,
+      hingeLocalX,
+      dx: (2 * fallbackDist - 1) * HEX_APOTHEM - hingeLocalX,
+      dy: -0.72,
+      targetPortHalf: tile.baseHalf - 3
+    };
+  }
+
+  buildBridgeSpanSegment(tile, forward = true) {
+    const info = this.resolveBridgeTarget(tile);
+    const { x: cx, z: cz } = hexToWorld(tile.q, tile.r);
+    const yStart = trackY(tile.baseHalf) + 0.006;
+    const rotRad = -tile.rot * (Math.PI / 3);
+    const cosR = Math.cos(rotRad);
+    const sinR = Math.sin(rotRad);
+    const toWorld = (lx, ly, lz) => new THREE.Vector3(
+      cx + lx * cosR + lz * sinR,
+      ly,
+      cz - lx * sinR + lz * cosR
+    );
+
+    const pStart = toWorld(info.hingeLocalX, yStart, 0);
+    const pEnd = info.connected
+      ? getPortWorldPos(info.targetTile.q, info.targetTile.r, info.targetPortHalf, info.targetPort, 0.0)
+      : toWorld(info.hingeLocalX + info.dx, yStart + info.dy, 0);
+
+    const pts = forward ? sampleLine(pStart, pEnd, 18) : sampleLine(pEnd, pStart, 18);
+    return new TrackSegment(pts, {
+      kind: 'bridge_span',
+      tileId: tile.id,
+      targetTileId: info.targetTile?.id ?? null,
+      targetPort: info.targetPort,
+      connected: info.connected,
+      forward,
+      maxLateralAcc: 999
+    });
+  }
+
+  findDeployedBridgeTargeting(tileId, worldPort) {
+    for (const it of this.items.values()) {
+      if (it.type !== 'bridge' || !it.runtime?.deployed) continue;
+      const info = this.resolveBridgeTarget(it);
+      if (info.connected && info.targetTile.id === tileId && info.targetPort === worldPort) {
+        return it;
+      }
+    }
+    return null;
   }
 
   exportSnapshot() {
@@ -671,7 +796,7 @@ export class World {
     }
 
     this.nextId = Math.max(snap.nextId ?? 1, maxId + 1);
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return true;
   }
 
@@ -687,7 +812,7 @@ export class World {
         this.connectors.delete(cid);
       }
     }
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return true;
   }
 
@@ -730,7 +855,7 @@ export class World {
       }
     }
 
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return true;
   }
 
@@ -792,14 +917,14 @@ export class World {
       runtime: {}
     };
     this.connectors.set(conn.id, conn);
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return conn;
   }
 
   removeConnector(id) {
     if (!this.connectors.has(id)) return false;
     this.connectors.delete(id);
-    if (this.onChange) this.onChange();
+    this._notifyChange();
     return true;
   }
 
@@ -834,7 +959,7 @@ export class World {
     return null;
   }
 
-  // Construit le segment 3D exact d'un connecteur (rail ou pont)
+  // Construit le segment 3D exact d'un connecteur (rail ou tyrolienne)
   buildConnectorSegment(conn, forward = true) {
     const tA = this.items.get(conn.fromTileId);
     const tB = this.items.get(conn.toTileId);
@@ -981,10 +1106,43 @@ export class World {
         return makeSeg(sampleLine(pIn, holeRim, 8), null, { dropsAtEnd: true });
       }
       case 'vortex': {
-        const pIn = portPos(localEnter);
-        const rimDir = new THREE.Vector3().subVectors(pIn, center).normalize();
-        const rimPt = center.clone().addScaledVector(rimDir, 0.76);
-        return makeSeg(sampleLine(pIn, rimPt, 5), null, { entersVortex: true });
+        if (localEnter !== 0 && localEnter !== 3) return null;
+        const rotRad = -tile.rot * (Math.PI / 3);
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+        const toWorld = (lx, ly, lz) => new THREE.Vector3(
+          cx + lx * cosR + lz * sinR,
+          ly,
+          cz - lx * sinR + lz * cosR
+        );
+        // Entrée tangentielle incurvée fidèle au vrai Vortex GraviTrax (2 entrées opposées inclinées)
+        const sgn = localEnter === 3 ? -1 : 1;
+        const p0 = toWorld(sgn * HEX_APOTHEM, y, 0);
+        const p1 = toWorld(sgn * 0.740, y, 0);
+        const p2 = toWorld(sgn * 0.625, y, -sgn * 0.268);
+        return makeSeg(sampleQuadBezier(p0, p1, p2, 10), null, { entersVortex: true, maxLateralAcc: 999 });
+      }
+      case 'bridge': {
+        const rotRad = -tile.rot * (Math.PI / 3);
+        const cosR = Math.cos(rotRad);
+        const sinR = Math.sin(rotRad);
+        const toWorld = (lx, ly, lz) => new THREE.Vector3(
+          cx + lx * cosR + lz * sinR,
+          ly,
+          cz - lx * sinR + lz * cosR
+        );
+        if (preferredLocalExit === 3) {
+          // Retour arrière depuis un pont déjà déployé
+          return makeSeg(sampleLine(toWorld(0.58, y + 0.006, 0), toWorld(-HEX_APOTHEM, y, 0), 10), 3);
+        }
+        if (localEnter !== 3) return null;
+        // Légère montée d'entrée avant la charnière (comme le vrai bloc Pont GraviTrax)
+        const p0 = toWorld(-HEX_APOTHEM, y, 0);
+        const p1 = toWorld(0.05, y + 0.004, 0);
+        const p2 = toWorld(0.38, y + 0.008, 0);
+        const p3 = toWorld(0.58, y + 0.006, 0);
+        const curve = new THREE.CatmullRomCurve3([p0, p1, p2, p3]);
+        return makeSeg(curve.getPoints(12), 0, { entersBridge: true });
       }
       case 'splash': {
         if (preferredLocalExit !== null) {
