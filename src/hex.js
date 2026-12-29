@@ -71,7 +71,7 @@ export function hexDistance(q1, r1, q2, r2) {
 }
 
 export function isInsideBoard(q, r) {
-  return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r)) <= BOARD_RADIUS;
+  return Number.isFinite(q) && Number.isFinite(r);
 }
 
 export function hexKey(q, r) {

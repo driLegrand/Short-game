@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { PIECE_CATALOG, PIECE_BY_ID } from './config.js';
-import { hexToWorld, isInsideBoard, halfToY, getAlignedDirection, oppositeDir } from './hex.js';
+import { PIECE_CATALOG, PIECE_BY_ID, BOARD_TOP_Y } from './config.js';
+import { hexToWorld, worldToHex, isInsideBoard, halfToY, getAlignedDirection, oppositeDir } from './hex.js';
 import { World } from './world.js';
 import {
   buildBoardMesh, buildItemMesh, buildConnectorMesh,
-  buildTrampolineArcPreview, buildBridgeSpanPreview, applyGhostStyling, MATS
+  buildTrampolineArcPreview, buildBridgeSpanPreview, applyGhostStyling, MATS,
+  BOARD_CELL_W, BOARD_CELL_H
 } from './meshes.js';
 import { PhysicsEngine } from './physics.js';
 import { loadDemo } from './demos.js';
@@ -40,9 +41,9 @@ const redoStack = [];
 const container = document.getElementById('canvas-container');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xeef2f6);
-scene.fog = new THREE.Fog(0xeef2f6, 32, 65);
+scene.fog = new THREE.Fog(0xeef2f6, 55, 170);
 
-const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 120);
+const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.15, 2500);
 camera.position.set(10.5, 11.5, 13.5);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -69,30 +70,33 @@ dirLight.position.set(12, 22, 10);
 dirLight.castShadow = true;
 dirLight.shadow.mapSize.set(2048, 2048);
 dirLight.shadow.camera.near = 2;
-dirLight.shadow.camera.far = 55;
-const d = 15;
+dirLight.shadow.camera.far = 80;
+const d = 18;
 dirLight.shadow.camera.left = -d;
 dirLight.shadow.camera.right = d;
 dirLight.shadow.camera.top = d;
 dirLight.shadow.camera.bottom = -d;
 dirLight.shadow.bias = -0.0006;
 scene.add(dirLight);
+scene.add(dirLight.target);
 
 const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.4);
 fillLight.position.set(-14, 10, -10);
 scene.add(fillLight);
+scene.add(fillLight.target);
 
 // Caméra orbitale fluide PC + Tactile Mobile
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
-controls.maxPolarAngle = Math.PI * 0.47;
-controls.minDistance = 4.5;
-controls.maxDistance = 36;
+controls.maxPolarAngle = Math.PI * 0.485;
+controls.minDistance = 3.5;
+controls.maxDistance = 600;
+controls.screenSpacePanning = true;
 controls.target.set(0, 0.8, 0.5);
 
 // --- Plateau & Monde ---
-const { group: boardGroup, pickMeshes: boardPickMeshes } = buildBoardMesh();
+const { group: boardGroup } = buildBoardMesh();
 scene.add(boardGroup);
 
 const world = new World();
@@ -602,12 +606,14 @@ function shouldSkipHitInUnderPlatformMode(hit) {
   return false;
 }
 
+const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BOARD_TOP_Y);
+const groundHitPt = new THREE.Vector3();
+
 function raycastScene(clientX, clientY) {
   setNDC(clientX, clientY);
   raycaster.setFromCamera(pointerNDC, camera);
-  const targets = [...connectorsGroup.children, ...itemsGroup.children, ...boardPickMeshes];
+  const targets = [...connectorsGroup.children, ...itemsGroup.children];
   const hits = raycaster.intersectObjects(targets, true);
-  if (!hits.length) return null;
 
   const ignoreMoveIds = getMovingIgnoreIds();
   const skipPlatforms = isUnderPlatformActive();
@@ -621,6 +627,20 @@ function raycastScene(clientX, clientY) {
       continue;
     }
     return h;
+  }
+
+  // Intersection analytique avec le plateau infini (aucune limite de rayon)
+  if (raycaster.ray.intersectPlane(GROUND_PLANE, groundHitPt)) {
+    const dist = groundHitPt.distanceTo(camera.position);
+    const maxPickDist = Math.max(120, camera.position.distanceTo(controls.target) * 5.0);
+    if (dist <= maxPickDist) {
+      const { q, r } = worldToHex(groundHitPt.x, groundHitPt.z);
+      return {
+        point: groundHitPt.clone(),
+        distance: dist,
+        object: { userData: { pickType: 'hex', q, r } }
+      };
+    }
   }
   return null;
 }
@@ -1309,7 +1329,7 @@ btnPlatDown.addEventListener('click', () => {
 });
 
 btnPlatUp.addEventListener('click', () => {
-  state.platformManualHalf = state.platformManualHalf === null ? 5 : Math.min(18, state.platformManualHalf + 1);
+  state.platformManualHalf = state.platformManualHalf === null ? 5 : state.platformManualHalf + 1;
   syncPlatformHeightLabel();
   sound.rotate();
   refreshHoverFromLastPointer();
@@ -1371,6 +1391,35 @@ btnSound.addEventListener('click', () => {
   btnSound.textContent = on ? '🔊' : '🔇';
 });
 
+function recenterCamera() {
+  if (world.items.size === 0) {
+    controls.target.set(0, 0.8, 0.5);
+    camera.position.set(10.5, 11.5, 13.5);
+    controls.update();
+    return;
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const it of world.items.values()) {
+    const { x, z } = hexToWorld(it.q, it.r);
+    const y0 = halfToY(it.baseHalf);
+    const y1 = halfToY(it.baseHalf + it.heightHalf);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y0 < minY) minY = y0;
+    if (y1 > maxY) maxY = y1;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = Math.max(0.8, (minY + maxY) * 0.45);
+  const cz = (minZ + maxZ) * 0.5;
+  const span = Math.max(10, maxX - minX, maxZ - minZ, (maxY - minY) * 1.6);
+  const dist = Math.min(controls.maxDistance * 0.8, span * 1.15);
+  controls.target.set(cx, cy, cz);
+  camera.position.set(cx + dist * 0.56, cy + dist * 0.62, cz + dist * 0.72);
+  controls.update();
+}
+
 demoSelect.addEventListener('change', () => {
   physics.pause();
   state.followMode = false;
@@ -1379,6 +1428,7 @@ demoSelect.addEventListener('change', () => {
   clearUndoHistory();
   loadDemo(world, demoSelect.value);
   physics.reset();
+  recenterCamera();
   syncSimButtons();
   showToast('Circuit chargé ! Cliquez sur ▶ Lancer.');
 });
@@ -1548,6 +1598,15 @@ window.addEventListener('keydown', (e) => {
 
   if (key === 'f') {
     btnFollow.click();
+    return;
+  }
+
+  if (key === 'c' || e.key === 'Home') {
+    e.preventDefault();
+    state.followMode = false;
+    syncSimButtons();
+    recenterCamera();
+    showToast('Caméra recentrée sur le circuit.');
   }
 });
 
@@ -1603,6 +1662,36 @@ function animate(now) {
   }
 
   controls.update();
+
+  // Garde la cible au-dessus du sol sans limiter l'altitude
+  if (controls.target.y < 0) controls.target.y = 0;
+
+  // Recale le plateau infini par pas exacts de la période hexagonale (invisibilité totale du décalage)
+  const snapX = Math.round(controls.target.x / BOARD_CELL_W) * BOARD_CELL_W;
+  const snapZ = Math.round(controls.target.z / BOARD_CELL_H) * BOARD_CELL_H;
+  boardGroup.position.set(snapX, 0, snapZ);
+
+  // Adapte brouillard et zone d'ombres à la distance caméra courante
+  const camDist = Math.max(14, camera.position.distanceTo(controls.target));
+  scene.fog.near = Math.max(55, camDist * 2.2);
+  scene.fog.far = Math.max(165, camDist * 5.2);
+
+  const shadowSpan = Math.min(120, Math.max(18, camDist * 0.95));
+  const tx = controls.target.x;
+  const ty = controls.target.y;
+  const tz = controls.target.z;
+  dirLight.target.position.set(tx, ty, tz);
+  dirLight.position.set(tx + shadowSpan * 0.8, ty + shadowSpan * 1.45, tz + shadowSpan * 0.65);
+  dirLight.shadow.camera.left = -shadowSpan;
+  dirLight.shadow.camera.right = shadowSpan;
+  dirLight.shadow.camera.top = shadowSpan;
+  dirLight.shadow.camera.bottom = -shadowSpan;
+  dirLight.shadow.camera.far = shadowSpan * 4.0;
+  dirLight.shadow.camera.updateProjectionMatrix();
+
+  fillLight.target.position.set(tx, ty, tz);
+  fillLight.position.set(tx - shadowSpan * 0.9, ty + shadowSpan * 0.7, tz - shadowSpan * 0.7);
+
   renderer.render(scene, camera);
 }
 

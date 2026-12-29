@@ -356,43 +356,108 @@ function createVortexRimArcGeo(angStart, angEnd, segs = 22) {
   return geo;
 }
 
-// Construit le plateau hexagonal de base avec texture GraviTrax sur chaque alvéole
+// Périodes exactes du pavage rectangulaire de la grille hexagonale pointy-top
+export const BOARD_CELL_W = HEX_R * Math.sqrt(3);
+export const BOARD_CELL_H = HEX_R * 3.0;
+
+function drawHexPoly(ctx, cx, cy, r, fill, stroke = null, lineWidth = 0) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = i * (Math.PI / 3);
+    const x = cx + Math.sin(a) * r;
+    const y = cy + Math.cos(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke && lineWidth > 0) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function createInfiniteHexBoardTexture() {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  const W = 512;
+  const H = 1024;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.fillStyle = '#e6ebf0';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.scale(W / BOARD_CELL_W, H / BOARD_CELL_H);
+
+  const centers = [
+    [0, 0],
+    [BOARD_CELL_W, 0],
+    [0, BOARD_CELL_H],
+    [BOARD_CELL_W, BOARD_CELL_H],
+    [BOARD_CELL_W * 0.5, BOARD_CELL_H * 0.5]
+  ];
+  for (const [cx, cy] of centers) {
+    drawHexPoly(ctx, cx, cy, HEX_R * 0.965, '#cbd5e1');
+    drawHexPoly(ctx, cx, cy, HEX_R * 0.915, '#f8fafc');
+    drawHexPoly(ctx, cx, cy, HEX_R * 0.865, '#eef2f7', '#dce3ec', 0.015);
+    ctx.beginPath();
+    ctx.arc(cx, cy, HEX_R * 0.255, 0, Math.PI * 2);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 0.032;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, HEX_R * 0.085, 0, Math.PI * 2);
+    ctx.fillStyle = '#dde4ec';
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+// Construit le plateau hexagonal infini aligné exactement sur hexToWorld(q, r)
 export function buildBoardMesh() {
   const group = new THREE.Group();
-  const hexes = allBoardHexes();
 
-  // Socle large biseauté sous la grille
-  const basePlate = new THREE.Mesh(
-    new THREE.CylinderGeometry(HEX_R * 12.6, HEX_R * 12.95, 0.36, 6),
-    MATS.boardRim
-  );
-  basePlate.position.y = BOARD_TOP_Y - 0.19;
-  basePlate.rotation.y = Math.PI / 6;
-  basePlate.receiveShadow = true;
-  group.add(basePlate);
+  // Entiers PAIRS : l'origine monde (0, 0) tombe exactement au centre de l'hexagone (0, 0)
+  const N_X = 600;
+  const N_Z = 346;
+  const planeW = N_X * BOARD_CELL_W;
+  const planeH = N_Z * BOARD_CELL_H;
 
-  const hexBodyGeo = getHexCylinder(HEX_R * 0.96, 0.08);
-  const pickMeshes = [];
+  const tex = createInfiniteHexBoardTexture();
+  if (tex) tex.repeat.set(N_X, N_Z);
 
-  for (const { q, r } of hexes) {
-    const { x, z } = hexToWorld(q, r);
-    const sideMesh = new THREE.Mesh(hexBodyGeo, MATS.boardHexSide);
-    sideMesh.position.set(x, BOARD_TOP_Y - 0.04, z);
-    sideMesh.receiveShadow = true;
-    sideMesh.userData = { pickType: 'hex', q, r };
-    group.add(sideMesh);
-    pickMeshes.push(sideMesh);
+  const geo = new THREE.PlaneGeometry(planeW, planeH);
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex || undefined,
+    color: tex ? 0xffffff : 0xeef2f7,
+    roughness: 0.72,
+    metalness: 0.04
+  });
 
-    // Face supérieure texturée (alvéole GraviTrax)
-    const topCap = new THREE.Mesh(HEX_CAP_BOARD, MATS.boardHexTop);
-    topCap.position.set(x, BOARD_TOP_Y + 0.002, z);
-    topCap.receiveShadow = true;
-    topCap.userData = { pickType: 'hex', q, r };
-    group.add(topCap);
-    pickMeshes.push(topCap);
-  }
+  const plane = new THREE.Mesh(geo, mat);
+  plane.rotation.x = -Math.PI / 2;
+  plane.position.y = BOARD_TOP_Y;
+  plane.receiveShadow = true;
+  group.add(plane);
 
-  return { group, pickMeshes };
+  return { group, pickMeshes: [] };
 }
 
 // Ajoute des bordures 3D sculptées + fond de piste AU-DESSUS du plateau texturé (jamais enfouis !)
@@ -1288,7 +1353,8 @@ export function buildConnectorMesh(conn, world) {
 
   const hA = world.getPortBaseHalf(tA, conn.fromPort);
   const hB = world.getPortBaseHalf(tB, conn.toPort);
-  const inset = conn.dist === 1 ? 0.16 : 0.0;
+  const isSteepShort = conn.type === 'rail' && conn.dist === 1 && hA !== hB;
+  const inset = isSteepShort ? 0.18 : (conn.dist === 1 ? 0.16 : 0.0);
   const pA = getPortWorldPos(tA.q, tA.r, hA, conn.fromPort, inset);
   const pB = getPortWorldPos(tB.q, tB.r, hB, conn.toPort, inset);
 
@@ -1298,7 +1364,18 @@ export function buildConnectorMesh(conn, world) {
   const dirVec = new THREE.Vector3().subVectors(pB, pA);
   const len = Math.max(0.1, dirVec.length());
   const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
-  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirVec.clone().normalize());
+  const zAxis = dirVec.clone().normalize();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+  const xAxis = new THREE.Vector3().crossVectors(worldUp, zAxis);
+  if (xAxis.lengthSq() < 1e-8) {
+    xAxis.set(1, 0, 0);
+  } else {
+    xAxis.normalize();
+  }
+  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+  const quat = new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
+  );
 
   if (conn.type === 'rail') {
     const railGroup = new THREE.Group();

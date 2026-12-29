@@ -387,12 +387,18 @@ export function buildWorldPhysicsSpec(world) {
 
   const getTrim = (tileId, worldPort) => trimmedPorts.get(`${tileId}:${worldPort}`) ?? 0;
 
-  // 1. Plateau de base hexagonal (y ∈ [-0.40, BOARD_TOP_Y])
-  staticMesh.addHexPrism(0, BOARD_TOP_Y - 0.40, BOARD_TOP_Y, 0, HEX_R * 12.6);
+  // 1. Emprise horizontale dynamique du sol infini (géré par un grand collider plat dans physics.js)
+  let hasItems = false;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
 
   // 2. Tous les items (blocs, plateaux transparents, tuiles statiques et mécanismes dynamiques)
   for (const item of world.items.values()) {
     const { x: cx, z: cz } = hexToWorld(item.q, item.r);
+    hasItems = true;
+    if (cx < minX) minX = cx;
+    if (cx > maxX) maxX = cx;
+    if (cz < minZ) minZ = cz;
+    if (cz > maxZ) maxZ = cz;
     const yBase = halfToY(item.baseHalf);
     const h = item.heightHalf * HALF_LEVEL_H;
     const toWorld = makeLocalToWorld(cx, yBase, cz, item.rot);
@@ -949,8 +955,16 @@ export function buildWorldPhysicsSpec(world) {
     }
   }
 
+  const groundBounds = {
+    cx: hasItems ? (minX + maxX) * 0.5 : 0,
+    cz: hasItems ? (minZ + maxZ) * 0.5 : 0,
+    hx: Math.max(2000, hasItems ? (maxX - minX) * 0.5 + 500 : 2000),
+    hz: Math.max(2000, hasItems ? (maxZ - minZ) * 0.5 + 500 : 2000)
+  };
+
   return {
     staticMesh: staticMesh.toTypedArrays(),
+    groundBounds,
     starts,
     finishes,
     switches,

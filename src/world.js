@@ -250,7 +250,7 @@ export class World {
   getFloorTopHalfForRef(q, r, refHalf, ignoreIds = null) {
     const col = this.getColumn(q, r);
     let bandMin = 0;
-    let bandMax = 20;
+    let bandMax = Infinity;
     for (const it of col) {
       if (ignoreIds && ignoreIds.has(it.id)) continue;
       if (it.kind !== 'platform') continue;
@@ -266,7 +266,7 @@ export class World {
 
   // Hauteur libre la plus basse sur un hexagone (utile pour construire SOUS un plateau transparent flottant)
   getLowerFloorTopHalf(q, r, ignoreIds = null) {
-    return this.getFloorTopHalfInBand(q, r, 0, 20, ignoreIds);
+    return this.getFloorTopHalfInBand(q, r, 0, Infinity, ignoreIds);
   }
 
   getPlatformsInColumn(q, r) {
@@ -303,7 +303,7 @@ export class World {
   // Calcule la hauteur cible d'un plateau transparent (Auto ou hauteur manuelle)
   resolvePlatformBaseHalf(type, q, r, manualHalf = null, ignoreIds = null) {
     if (manualHalf !== null && manualHalf !== undefined) {
-      return Math.max(2, Math.min(18, manualHalf));
+      return Math.max(2, manualHalf);
     }
     const top = this.getTopHalf(q, r, ignoreIds);
     // En mode Auto : s'accroche au sommet de la colonne si >= 1 bloc (2 demi-niveaux), sinon flotte à Niv. 2 (4 demi-niveaux)
@@ -338,9 +338,6 @@ export class World {
     }
 
     if (type === 'platform_large' && !opts._singleCell) {
-      if (baseHalf + def.heightHalf > 20) {
-        return { ok: false, error: 'Hauteur maximale atteinte pour ce plateau.' };
-      }
       const cells = this.getPlatformFootprint(type, q, r);
       for (const c of cells) {
         if (this.hasOverlap(c.q, c.r, baseHalf, def.heightHalf, ignoreIds)) {
@@ -350,9 +347,6 @@ export class World {
       return { ok: true };
     }
 
-    if (baseHalf + def.heightHalf > 20) {
-      return { ok: false, error: 'Hauteur maximale atteinte sur cet hexagone.' };
-    }
     if (this.hasOverlap(q, r, baseHalf, def.heightHalf, ignoreIds)) {
       return { ok: false, error: 'Un plateau ou une pièce bloque cet emplacement à cette hauteur.' };
     }

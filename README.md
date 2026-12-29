@@ -35,10 +35,11 @@ Jeu de construction de circuits à billes 3D dans le navigateur, inspiré du jeu
 
 ## Commandes
 
-- **Caméra :** glisser à 1 doigt / clic gauche maintenu (rotation), pincer à 2 doigts / molette (zoom), glisser à 2 doigts / clic droit maintenu (déplacement).
+- **Carte infinie :** le plateau hexagonal s'étend sans limite en taille et en hauteur ; la caméra, le brouillard et les ombres s'adaptent automatiquement au zoom et au déplacement.
+- **Caméra :** glisser à 1 doigt / clic gauche maintenu (rotation), pincer à 2 doigts / molette (zoom), glisser à 2 doigts / clic droit maintenu (déplacement), `C` ou `Origine` (`Home`) pour recentrer sur le circuit.
 - **Construction :** clic court ou tap sur un hexagone pour poser/empiler. Pour **Rail** ou **Tyrolienne**, cliquez sur la tuile de départ puis sur la tuile d'arrivée alignée. Pour le **Pont**, posez le bloc sur une tuile, orientez-le (`R`/`Maj+R`) vers la tuile cible (2 ou 3 hex) et choisissez la portée (`Auto`, `2 hex`, `3 hex`).
 - **Sous dalle transparente :** bouton **⬓ Sous dalle**, touche `Tab`, ou maintenir `Alt` pour traverser les dalles et construire/éditer dessous.
-- **Raccourcis clavier (PC) :** `R`/`Maj+R` (tourner l'aperçu), `E`/`Maj+E` (tourner la tuile survolée), `M` (déplacer), `I` / clic molette (pipette), `Suppr`/`X` (supprimer), `Ctrl+Z`/`Ctrl+Y` (annuler/rétablir), `Espace` (Lancer/Pause), `F` (caméra de suivi), `Échap` (annuler la sélection).
+- **Raccourcis clavier (PC) :** `R`/`Maj+R` (tourner l'aperçu), `E`/`Maj+E` (tourner la tuile survolée), `M` (déplacer), `I` / clic molette (pipette), `Suppr`/`X` (supprimer), `Ctrl+Z`/`Ctrl+Y` (annuler/rétablir), `Espace` (Lancer/Pause), `F` (caméra de suivi), `C`/`Home` (recentrer), `Échap` (annuler la sélection).
 
 ## Structure du dépôt
 

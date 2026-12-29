@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
-  BALL_R, GRAVITY, HEX_APOTHEM, TILE_DECK_Y, START_LAUNCH_SPEED
+  BALL_R, BOARD_TOP_Y, GRAVITY, HEX_APOTHEM, TILE_DECK_Y, START_LAUNCH_SPEED
 } from './config.js';
 import { hexToWorld, trackY, dirAngle, localToWorldDir } from './hex.js';
 import { buildMarbleMesh, VORTEX_R_HOLE } from './meshes.js';
@@ -154,15 +154,26 @@ export class PhysicsEngine {
     const spec = buildWorldPhysicsSpec(this.world);
     this.vortices = spec.vortices;
 
-    // Corps fixe unique contenant tout le trimesh statique (plateau, blocs, dalles, gouttières, Vortex, Spirale, rails...)
+    // Corps fixe unique contenant le grand sol plat infini + le trimesh statique (blocs, dalles, gouttières, Vortex, Spirale, rails...)
     this.staticBody = rw.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    const flags = RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES | RAPIER.TriMeshFlags.MERGE_DUPLICATE_VERTICES;
-    const staticDesc = RAPIER.ColliderDesc.trimesh(spec.staticMesh.vertices, spec.staticMesh.indices, flags)
+    const gb = spec.groundBounds;
+    const groundDesc = RAPIER.ColliderDesc.cuboid(gb.hx, 1.0, gb.hz)
+      .setTranslation(gb.cx, BOARD_TOP_Y - 1.0, gb.cz)
       .setFriction(0.18)
       .setRestitution(0.24)
       .setCollisionGroups(GROUPS_STATIC);
-    const staticCol = rw.createCollider(staticDesc, this.staticBody);
-    this.colliderMeta.set(staticCol.handle, { kind: 'static' });
+    const groundCol = rw.createCollider(groundDesc, this.staticBody);
+    this.colliderMeta.set(groundCol.handle, { kind: 'static' });
+
+    if (spec.staticMesh.indices.length > 0) {
+      const flags = RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES | RAPIER.TriMeshFlags.MERGE_DUPLICATE_VERTICES;
+      const staticDesc = RAPIER.ColliderDesc.trimesh(spec.staticMesh.vertices, spec.staticMesh.indices, flags)
+        .setFriction(0.18)
+        .setRestitution(0.24)
+        .setCollisionGroups(GROUPS_STATIC);
+      const staticCol = rw.createCollider(staticDesc, this.staticBody);
+      this.colliderMeta.set(staticCol.handle, { kind: 'static' });
+    }
 
     // Réinitialise l'état runtime de chaque item/connecteur
     for (const item of this.world.items.values()) {
