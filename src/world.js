@@ -953,6 +953,44 @@ export class World {
     return null;
   }
 
+  // Retourne les ports locaux connectés d'une tuile Arrivée (rail/tyrolienne, tuile adjacente, pont ou trampoline aligné)
+  getFinishOpenLocalPorts(tile) {
+    const open = [];
+    for (let d = 0; d < 6; d++) {
+      const wd = localToWorldDir(d, tile.rot);
+      if (this.findConnectorAt(tile.id, wd) || this.findAdjacentTileAt(tile, wd)) {
+        open.push(d);
+        continue;
+      }
+      // Vérifie aussi si un bloc Pont déployable ou un Trampoline aligné cible précisément ce port
+      let hasAirFeed = false;
+      const incomingDir = oppositeDir(wd);
+      for (const other of this.items.values()) {
+        if (other.type === 'bridge') {
+          const info = this.resolveBridgeTarget(other);
+          if (info.connected && info.targetTile?.id === tile.id && info.targetPort === wd) {
+            hasAirFeed = true;
+            break;
+          }
+        } else if (other.type === 'trampoline') {
+          const launchDir = localToWorldDir(0, other.rot);
+          if (launchDir !== incomingDir) continue;
+          if (other.baseHalf < tile.baseHalf - 4) continue;
+          const step = HEX_DIRS[launchDir];
+          for (let dist = 1; dist <= 4; dist++) {
+            if (other.q + step.q * dist === tile.q && other.r + step.r * dist === tile.r) {
+              hasAirFeed = true;
+              break;
+            }
+          }
+          if (hasAirFeed) break;
+        }
+      }
+      if (hasAirFeed) open.push(d);
+    }
+    return open;
+  }
+
   // Construit le segment 3D exact d'un connecteur (rail ou tyrolienne)
   buildConnectorSegment(conn, forward = true) {
     const tA = this.items.get(conn.fromTileId);

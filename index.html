@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>GraviTrack 3D — Bac à sable</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpolygon points='32,4 56,18 56,46 32,60 8,46 8,18' fill='%236dc21d' stroke='%234d8f11' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='12' fill='%23f8fafc'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="css/style.css" />
@@ -19,104 +19,112 @@
 <body>
   <div id="canvas-container"></div>
 
-  <!-- Barre supérieure -->
-  <header id="top-bar">
-    <div class="brand">
-      <span class="brand-hex">⬡</span>
-      <span class="brand-name">GraviTrack <strong>3D</strong></span>
-    </div>
-
-    <div class="sim-controls">
-      <button id="btn-play" class="btn btn-primary" title="Lancer / Reprendre (Espace)">
-        <span class="icon">▶</span><span class="label">Lancer</span>
-      </button>
-      <button id="btn-pause" class="btn" title="Pause (Espace)" disabled>
-        <span class="icon">⏸</span><span class="label">Pause</span>
-      </button>
-      <button id="btn-reset" class="btn" title="Réinitialiser les billes et mécanismes">
-        <span class="icon">↺</span><span class="label">Réinit.</span>
-      </button>
-      <button id="btn-follow" class="btn" title="Suivre une bille (F)">
-        <span class="icon">🎥</span><span class="label">Suivre</span>
-      </button>
-      <div class="bar-divider" aria-hidden="true"></div>
-      <button id="btn-undo" class="btn btn-icon" title="Annuler (Ctrl+Z)" disabled>↶</button>
-      <button id="btn-redo" class="btn btn-icon" title="Rétablir (Ctrl+Y)" disabled>↷</button>
-    </div>
-
-    <div class="right-controls">
-      <select id="demo-select" class="select-demo" aria-label="Choisir un circuit">
-        <option value="starter">Démo 1 : La Cathédrale</option>
-        <option value="obstacle">Démo 2 : L'Arène Obstacle</option>
-        <option value="physics">Démo 3 : Labo Gravité</option>
-        <option value="empty">Plateau vide</option>
-      </select>
-      <div id="score-pill" class="score-pill" title="Billes arrivées / lancées">
-        🏁 <span id="score-finished">0</span>/<span id="score-total">0</span>
+  <!-- Conteneur empilé en haut (évite tout chevauchement entre barre, bandeau contextuel et toast) -->
+  <div id="top-hud">
+    <!-- Barre supérieure -->
+    <header id="top-bar">
+      <div class="brand">
+        <span class="brand-hex" aria-hidden="true">⬡</span>
+        <span class="brand-name">GraviTrack <strong>3D</strong></span>
       </div>
-      <button id="btn-sound" class="btn btn-icon" title="Activer / couper le son">🔊</button>
-      <button id="btn-help" class="btn btn-icon" title="Aide et raccourcis">?</button>
-    </div>
-  </header>
 
-  <!-- Bandeau contextuel d'aide à la pose -->
-  <div id="context-bar">
-    <span id="context-piece-name" class="context-title">Virage 60°</span>
-    <span id="context-height" class="context-height hidden">Niv. 0</span>
-    <span id="context-hint" class="context-hint">Cliquez sur un hexagone pour poser.</span>
-    <div class="context-actions">
-      <button id="btn-under-platform" class="btn btn-sm" title="Passer à travers les plaques transparentes pour construire/éditer dessous (Tab ou maintenir Alt)">⬓ Sous dalle</button>
-      <button id="btn-rotate-ccw-ctx" class="btn btn-sm" title="Tourner de -60° (Maj+R)">↺</button>
-      <button id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de +60° (R)">↻ 60°</button>
-      <button id="btn-start-balls" class="btn btn-sm hidden" title="Nombre de billes au départ">Billes : <span id="start-balls-val">Auto</span></button>
-      <button id="btn-bridge-span" class="btn btn-sm hidden" title="Portée du pont articulé (Auto / 2 hex / 3 hex)">Portée : <span id="bridge-span-val">Auto</span></button>
-      <div id="platform-height-ctrl" class="platform-ctrl hidden" title="Hauteur du plateau transparent">
-        <button id="btn-plat-down" class="btn btn-sm">−</button>
-        <button id="btn-plat-mode" class="btn btn-sm">H : <span id="plat-height-val">Auto</span></button>
-        <button id="btn-plat-up" class="btn btn-sm">+</button>
+      <div class="sim-controls" role="group" aria-label="Contrôles de simulation">
+        <button type="button" id="btn-play" class="btn btn-primary" title="Lancer / Reprendre (Espace)" aria-label="Lancer la simulation">
+          <span class="icon" aria-hidden="true">▶</span><span class="label">Lancer</span>
+        </button>
+        <button type="button" id="btn-pause" class="btn" title="Pause (Espace)" aria-label="Mettre en pause" disabled>
+          <span class="icon" aria-hidden="true">⏸</span><span class="label">Pause</span>
+        </button>
+        <button type="button" id="btn-reset" class="btn" title="Réinitialiser les billes et mécanismes" aria-label="Réinitialiser les billes et mécanismes">
+          <span class="icon" aria-hidden="true">↺</span><span class="label">Réinit.</span>
+        </button>
+        <button type="button" id="btn-follow" class="btn" title="Suivre une bille (F)" aria-label="Suivre une bille">
+          <span class="icon" aria-hidden="true">🎥</span><span class="label">Suivre</span>
+        </button>
+        <div class="bar-divider" aria-hidden="true"></div>
+        <button type="button" id="btn-undo" class="btn btn-icon" title="Annuler (Ctrl+Z)" aria-label="Annuler" disabled><span aria-hidden="true">↶</span></button>
+        <button type="button" id="btn-redo" class="btn btn-icon" title="Rétablir (Ctrl+Y)" aria-label="Rétablir" disabled><span aria-hidden="true">↷</span></button>
       </div>
-      <button id="btn-cancel-ctx" class="btn btn-sm hidden" title="Annuler (Échap)">✕ Annuler</button>
+
+      <div class="right-controls">
+        <select id="demo-select" class="select-demo" aria-label="Choisir un circuit">
+          <option value="starter">Démo 1 : La Cathédrale</option>
+          <option value="obstacle">Démo 2 : L'Arène Obstacle</option>
+          <option value="physics">Démo 3 : Labo Gravité</option>
+          <option value="empty">Plateau vide</option>
+        </select>
+        <div id="score-pill" class="score-pill" title="Billes arrivées / lancées" aria-label="Billes arrivées sur lancées">
+          <span aria-hidden="true">🏁</span> <span id="score-finished">0</span>/<span id="score-total">0</span>
+        </div>
+        <button type="button" id="btn-sound" class="btn btn-icon" title="Activer / couper le son" aria-label="Activer ou couper le son"><span aria-hidden="true">🔊</span></button>
+        <button type="button" id="btn-help" class="btn btn-icon" title="Aide et raccourcis" aria-label="Aide et raccourcis">?</button>
+      </div>
+    </header>
+
+    <!-- Bandeau contextuel d'aide à la pose -->
+    <div id="context-bar">
+      <span id="context-piece-name" class="context-title">Virage 60°</span>
+      <span id="context-height" class="context-height hidden">Niv. 0</span>
+      <span id="context-hint" class="context-hint">Cliquez sur un hexagone pour poser.</span>
+      <div class="context-actions">
+        <button type="button" id="btn-under-platform" class="btn btn-sm" title="Passer à travers les plaques transparentes pour construire/éditer dessous (Tab ou maintenir Alt)" aria-label="Basculer le mode Sous dalle">⬓ Sous dalle</button>
+        <button type="button" id="btn-rotate-ccw-ctx" class="btn btn-sm" title="Tourner de -60° (Maj+R)" aria-label="Tourner de moins 60 degrés">↺</button>
+        <button type="button" id="btn-rotate-ctx" class="btn btn-sm" title="Tourner de +60° (R)" aria-label="Tourner de plus 60 degrés">↻ 60°</button>
+        <button type="button" id="btn-start-balls" class="btn btn-sm hidden" title="Nombre de billes au départ">Billes : <span id="start-balls-val">Auto</span></button>
+        <button type="button" id="btn-bridge-span" class="btn btn-sm hidden" title="Portée du pont articulé (Auto / 2 hex / 3 hex)">Portée : <span id="bridge-span-val">Auto</span></button>
+        <div id="platform-height-ctrl" class="platform-ctrl hidden" title="Hauteur du plateau transparent">
+          <button type="button" id="btn-plat-down" class="btn btn-sm" aria-label="Baisser la hauteur du plateau">−</button>
+          <button type="button" id="btn-plat-mode" class="btn btn-sm">H : <span id="plat-height-val">Auto</span></button>
+          <button type="button" id="btn-plat-up" class="btn btn-sm" aria-label="Monter la hauteur du plateau">+</button>
+        </div>
+        <button type="button" id="btn-cancel-ctx" class="btn btn-sm hidden" title="Annuler (Échap)">✕ Annuler</button>
+      </div>
     </div>
+
+    <!-- Toast de notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
-
-  <!-- Toast de notification -->
-  <div id="toast" class="toast hidden"></div>
 
   <!-- Menu contextuel rapide (clic droit court sur une pièce PC) -->
   <div id="piece-context-menu" class="piece-context-menu hidden" role="menu"></div>
 
   <!-- Palette de construction en bas -->
   <footer id="toolbar">
-    <div class="toolbar-tabs">
-      <button class="tab-btn active" data-cat="base">Tuiles de base</button>
-      <button class="tab-btn" data-cat="structure">Blocs &amp; Rails</button>
-      <button class="tab-btn" data-cat="action">Pièces d'action</button>
-      <button class="tab-btn" data-cat="tools">Outils</button>
-      <div class="quick-tools" aria-label="Outils rapides">
-        <button id="btn-quick-move" class="quick-tool-btn" data-tool="move_tool" title="Déplacer une pièce (M)">✋ <span>Déplacer</span></button>
-        <button id="btn-quick-rotate" class="quick-tool-btn" data-tool="rotate_tool" title="Tourner une tuile posée (ou touche E au survol)">↻ <span>Tourner</span></button>
-        <button id="btn-quick-delete" class="quick-tool-btn danger" data-tool="delete_tool" title="Supprimer (ou touche Suppr au survol)">🗑 <span>Supprimer</span></button>
+    <div class="toolbar-header">
+      <div class="toolbar-tabs-row">
+        <div class="toolbar-tabs" role="tablist" aria-label="Catégories de pièces">
+          <button type="button" class="tab-btn active" data-cat="base">Tuiles de base</button>
+          <button type="button" class="tab-btn" data-cat="structure">Blocs &amp; Rails</button>
+          <button type="button" class="tab-btn" data-cat="action">Pièces d'action</button>
+          <button type="button" class="tab-btn" data-cat="tools">Outils</button>
+        </div>
+        <button type="button" id="btn-toggle-toolbar" class="tab-collapse" title="Réduire / agrandir la barre" aria-label="Réduire ou agrandir la palette" aria-expanded="true">▾</button>
       </div>
-      <button id="btn-toggle-toolbar" class="tab-collapse" title="Réduire / agrandir la barre">▾</button>
+      <div class="quick-tools" role="group" aria-label="Outils rapides">
+        <button type="button" id="btn-quick-move" class="quick-tool-btn" data-tool="move_tool" title="Déplacer une pièce (M)" aria-label="Déplacer une pièce"><span aria-hidden="true">✋</span> <span>Déplacer</span></button>
+        <button type="button" id="btn-quick-rotate" class="quick-tool-btn" data-tool="rotate_tool" title="Tourner une tuile posée (ou touche E au survol)" aria-label="Tourner une pièce"><span aria-hidden="true">↻</span> <span>Tourner</span></button>
+        <button type="button" id="btn-quick-delete" class="quick-tool-btn danger" data-tool="delete_tool" title="Supprimer (ou touche Suppr au survol)" aria-label="Supprimer une pièce"><span aria-hidden="true">🗑</span> <span>Supprimer</span></button>
+      </div>
     </div>
     <div id="palette-items" class="palette-items"></div>
   </footer>
 
   <!-- Modale d'aide -->
-  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div id="help-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>Guide rapide — GraviTrack 3D</h2>
-        <button id="btn-close-help" class="btn btn-icon">✕</button>
+        <h2 id="help-modal-title">Guide rapide — GraviTrack 3D</h2>
+        <button type="button" id="btn-close-help" class="btn btn-icon" aria-label="Fermer l'aide">✕</button>
       </div>
       <div class="modal-body">
         <div class="help-grid">
           <div>
-            <h3>Caméra &amp; Souris (PC)</h3>
+            <h3>Caméra &amp; Souris (PC / Mobile)</h3>
             <ul>
               <li><strong>Rotation :</strong> clic gauche maintenu + glisser.</li>
               <li><strong>Déplacement :</strong> clic droit maintenu + glisser.</li>
               <li><strong>Zoom :</strong> molette souris.</li>
+              <li><strong>Tactile (Mobile) :</strong> 1 doigt pour pivoter, appui court pour poser / agir, 2 doigts pour déplacer et zoomer.</li>
               <li><strong>Menu rapide :</strong> <strong>clic droit court</strong> sur une pièce posée (Tourner, Déplacer, Copier, Supprimer).</li>
               <li><strong>Pipette :</strong> clic molette (ou touche <code>I</code>) pour copier une pièce.</li>
             </ul>

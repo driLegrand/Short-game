@@ -3,7 +3,8 @@ import {
   HEX_R, HEX_APOTHEM, HALF_LEVEL_H, BOARD_TOP_Y, TILE_DECK_Y, BALL_R, PIECE_BY_ID
 } from './config.js';
 import {
-  hexToWorld, halfToY, trackY, dirAngle, localToWorldDir, getPortWorldPos, sampleSpiralLocalPoints
+  hexToWorld, halfToY, trackY, dirAngle, localToWorldDir, getPortWorldPos,
+  sampleSpiralLocalPoints, sampleCurve120LocalPoints, sampleCurveDoubleLocalPoints, sampleRailFloorPoints
 } from './hex.js';
 import {
   VORTEX_R_HOLE, VORTEX_R_ENTRY, VORTEX_R_RIM, vortexSurfaceYOffset
@@ -483,41 +484,63 @@ export function buildWorldPhysicsSpec(world) {
       }
 
       case 'finish': {
-        // Arène concave douce qui ralentit et rassemble les billes arrivées
+        // Socle plein hexagonal sous la cuvette pour empêcher tout passage par dessous
+        const dip = 0.032;
+        staticMesh.addHexPrism(cx, yBase, yBase + yFloor - dip - 0.005, cz, HEX_R * 0.96);
+
+        // Cuvette concave continue sur tout l'hexagone (aucun trou ni mur de rainure intérieur)
         const segs = 24;
-        const rimR = 0.72;
-        const dip = 0.030;
         const center = staticMesh.addVertex(cx, yBase + yFloor - dip, cz);
-        const midRing = [];
-        const outRing = [];
+        const ring1 = [];
+        const ring2 = [];
+        const hexOuter = [];
         for (let i = 0; i < segs; i++) {
-          const a = (i / segs) * Math.PI * 2;
-          const ca = Math.cos(a), sa = Math.sin(a);
-          midRing.push(staticMesh.addVertex(cx + ca * 0.42, yBase + yFloor - dip * 0.45, cz + sa * 0.42));
-          outRing.push(staticMesh.addVertex(cx + ca * rimR, yBase + yFloor, cz + sa * rimR));
+          const th = (i / segs) * Math.PI * 2;
+          const s = Math.sin(th), c = Math.cos(th);
+          ring1.push(staticMesh.addVertex(cx + s * 0.36, yBase + yFloor - dip * 0.55, cz + c * 0.36));
+          ring2.push(staticMesh.addVertex(cx + s * 0.64, yBase + yFloor - dip * 0.12, cz + c * 0.64));
+
+          const sector = Math.floor(((th + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 3));
+          const a0 = sector * (Math.PI / 3);
+          const a1 = (sector + 1) * (Math.PI / 3);
+          const x0 = Math.sin(a0) * HEX_R, z0 = Math.cos(a0) * HEX_R;
+          const x1 = Math.sin(a1) * HEX_R, z1 = Math.cos(a1) * HEX_R;
+          const frac = (((th % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3)) / (Math.PI / 3);
+          hexOuter.push(staticMesh.addVertex(cx + x0 + (x1 - x0) * frac, yBase + yFloor, cz + z0 + (z1 - z0) * frac));
         }
         for (let i = 0; i < segs; i++) {
           const n = (i + 1) % segs;
-          staticMesh.addTri(center, midRing[n], midRing[i]);
-          staticMesh.addQuad(midRing[i], midRing[n], outRing[n], outRing[i]);
+          staticMesh.addTri(center, ring1[i], ring1[n]);
+          staticMesh.addQuad(ring1[i], ring2[i], ring2[n], ring1[n]);
+          staticMesh.addQuad(ring2[i], hexOuter[i], hexOuter[n], ring2[n]);
         }
-        // Petites rampes plates d'accès aux 6 ports pour capter les rails sans marche
+
+        // Parois de rétention fermées sur tous les ports non connectés
+        const openPorts = new Set(world.getFinishOpenLocalPorts(item));
         for (let d = 0; d < 6; d++) {
+          if (openPorts.has(d)) continue;
           const wd = localToWorldDir(d, item.rot);
           const a = dirAngle(wd);
-          const pIn = worldPortFloor(d, getTrim(item.id, wd));
-          const pDish = new THREE.Vector3(cx + Math.cos(a) * 0.52, yBase + yFloor - dip * 0.25, cz + Math.sin(a) * 0.52);
-          staticMesh.addSweptGroove(sampleLineLocal(pIn, pDish, 4), { wallH: 0.095 });
+          staticMesh.addBox(
+            cx + Math.cos(a) * (HEX_APOTHEM - 0.05),
+            yBase + yFloor + 0.11,
+            cz + Math.sin(a) * (HEX_APOTHEM - 0.05),
+            0.045,
+            0.12,
+            0.48,
+            -a
+          );
         }
-        // 6 piliers d'angle pour retenir les billes qui arrivent vite
+
+        // 6 piliers d'angle pour sceller les coins tout en laissant les ports ouverts dégagés
         for (let i = 0; i < 6; i++) {
           const th = i * (Math.PI / 3);
           staticMesh.addSolidCylinder(
-            cx + Math.sin(th) * HEX_R * 0.84,
-            yBase + yFloor,
-            yBase + yFloor + 0.22,
-            cz + Math.cos(th) * HEX_R * 0.84,
-            0.09,
+            cx + Math.sin(th) * HEX_R * 0.86,
+            yBase + yFloor - 0.01,
+            yBase + yFloor + 0.23,
+            cz + Math.cos(th) * HEX_R * 0.86,
+            0.095,
             8
           );
         }
@@ -569,15 +592,11 @@ export function buildWorldPhysicsSpec(world) {
         } else {
           const startL = catcherExitLocal === 2 ? 3 : (catcherExitLocal === 3 ? 2 : 3);
           const endL = startL === 3 ? 2 : 3;
-          const pA = localPortFloor(startL);
-          const pB = localPortFloor(endL);
-          const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
-          const ctrl = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, yFloor, 0), mid, 0.35);
-          pts = sampleQuadBezierLocal(pA, ctrl, pB, 18).map(p => toWorld(p.x, p.y, p.z));
+          pts = sampleCurve120LocalPoints(yFloor, startL, endL, 20).map(p => toWorld(p.x, p.y, p.z));
           const trimStart = catcherExitLocal !== null ? 0 : getTrim(item.id, localToWorldDir(startL, item.rot));
           const trimEnd = getTrim(item.id, localToWorldDir(endL, item.rot));
           pts = trimPolyline(pts, trimStart, trimEnd);
-          if (catcherExitLocal === null) opts = { leftWallH: 0.088, rightWallH: 0.115 };
+          if (catcherExitLocal === null) opts = { leftWallH: 0.145, rightWallH: 0.145, halfOuter: 0.156 };
         }
 
         if (catcherExitLocal !== null) {
@@ -603,13 +622,8 @@ export function buildWorldPhysicsSpec(world) {
 
       case 'curve_double': {
         staticMesh.addOuterRimWalls(cx, yBase, cz, item.rot, [0, 2, 3, 5]);
-        const c = new THREE.Vector3(0, yFloor, 0);
         for (const [dA, dB] of [[0, 2], [3, 5]]) {
-          const pA = localPortFloor(dA);
-          const pB = localPortFloor(dB);
-          const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
-          const ctrl = new THREE.Vector3().lerpVectors(c, mid, 0.42);
-          let pts = sampleQuadBezierLocal(pA, ctrl, pB, 16).map(p => toWorld(p.x, p.y, p.z));
+          let pts = sampleCurveDoubleLocalPoints(yFloor, dA, dB, 18).map(p => toWorld(p.x, p.y, p.z));
           pts = trimPolyline(pts, getTrim(item.id, localToWorldDir(dA, item.rot)), getTrim(item.id, localToWorldDir(dB, item.rot)));
           staticMesh.addSweptGroove(pts, { wallH: 0.12 });
         }
@@ -907,37 +921,9 @@ export function buildWorldPhysicsSpec(world) {
     const hB = world.getPortBaseHalf(tB, conn.toPort);
 
     if (conn.type === 'rail') {
-      const isSteepShort = conn.dist === 1 && hA !== hB;
-      const inset = isSteepShort ? 0.18 : 0.0;
-      const pA = getPortWorldPos(tA.q, tA.r, hA, conn.fromPort, inset);
-      const pB = getPortWorldPos(tB.q, tB.r, hB, conn.toPort, inset);
-      pA.y -= BALL_R;
-      pB.y -= BALL_R;
-      if (pA.distanceTo(pB) < 0.02) continue;
-
-      const dy = pB.y - pA.y;
-      const steps = isSteepShort ? 14 : (Math.abs(dy) > 0.05 ? 24 : 8);
-      const pts = [];
-      const f = 0.14;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const p = new THREE.Vector3().lerpVectors(pA, pB, t);
-        if (!isSteepShort && Math.abs(dy) > 0.02) {
-          // Congé quadratique C¹ aux extrémités : pente nulle au raccord des tuiles (zéro rebond en bas de descente !)
-          let s;
-          if (t < f) {
-            s = (t * t) / (2 * f * (1 - f));
-          } else if (t <= 1 - f) {
-            s = (t - f * 0.5) / (1 - f);
-          } else {
-            const u = 1 - t;
-            s = 1 - (u * u) / (2 * f * (1 - f));
-          }
-          p.y = pA.y + dy * s;
-        }
-        pts.push(p);
-      }
-      staticMesh.addSweptGroove(pts, { wallH: 0.118 });
+      const pts = sampleRailFloorPoints(tA, tB, hA, hB, conn.fromPort, conn.toPort, conn.dist);
+      if (pts.length < 2) continue;
+      staticMesh.addSweptGroove(pts, { wallH: 0.126 });
     } else if (conn.type === 'zipline') {
       const pA = getPortWorldPos(tA.q, tA.r, hA, conn.fromPort, 0.0);
       const pB = getPortWorldPos(tB.q, tB.r, hB, conn.toPort, 0.0);

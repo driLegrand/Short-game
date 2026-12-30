@@ -43,11 +43,13 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xeef2f6);
 scene.fog = new THREE.Fog(0xeef2f6, 55, 170);
 
-const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.15, 2500);
+const initW = container.clientWidth || window.innerWidth;
+const initH = container.clientHeight || window.innerHeight;
+const camera = new THREE.PerspectiveCamera(46, initW / Math.max(1, initH), 0.15, 2500);
 camera.position.set(10.5, 11.5, 13.5);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(initW, initH);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -663,7 +665,7 @@ let leftDownPos = null;
 let leftDownTime = 0;
 let rightDownPos = null;
 let rightDownTime = 0;
-let activePointers = 0;
+const activePointerIds = new Set();
 
 renderer.domElement.addEventListener('contextmenu', (e) => {
   e.preventDefault();
@@ -681,8 +683,8 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  activePointers++;
-  if (activePointers === 1 && e.button === 0) {
+  activePointerIds.add(e.pointerId);
+  if (activePointerIds.size === 1 && e.button === 0) {
     leftDownPos = { x: e.clientX, y: e.clientY };
     leftDownTime = performance.now();
   } else {
@@ -698,7 +700,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (e.pointerType === 'mouse') {
     state.lastPointerPos = { x: e.clientX, y: e.clientY };
-    if (activePointers === 0) {
+    if (activePointerIds.size === 0) {
       const hit = raycastScene(e.clientX, e.clientY);
       state.hoverHit = hit;
       if (hit && hit.object.userData.q !== undefined) {
@@ -713,8 +715,8 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 renderer.domElement.addEventListener('pointerup', (e) => {
-  const wasSingle = activePointers === 1;
-  activePointers = Math.max(0, activePointers - 1);
+  const wasSingle = activePointerIds.size === 1 && activePointerIds.has(e.pointerId);
+  activePointerIds.delete(e.pointerId);
 
   // Clic droit court (PC) : annule une action en cours ou ouvre le menu contextuel sur la pièce
   if (e.button === 2 && rightDownPos) {
@@ -739,16 +741,27 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   const dist = Math.hypot(e.clientX - leftDownPos.x, e.clientY - leftDownPos.y);
   leftDownPos = null;
 
-  // Clic sans glissement (< 8px) = action de construction (un glissement >= 8px est une rotation caméra)
-  if (dist < 8) {
+  // Clic/tap sans glissement = action de construction (tolérance élargie sur tactile)
+  const tapThreshold = e.pointerType === 'touch' ? 14 : 8;
+  if (dist < tapThreshold) {
     handleGridTap(e.clientX, e.clientY);
   }
 });
 
-renderer.domElement.addEventListener('pointercancel', () => {
-  activePointers = 0;
-  leftDownPos = null;
-  rightDownPos = null;
+renderer.domElement.addEventListener('pointercancel', (e) => {
+  activePointerIds.delete(e.pointerId);
+  if (activePointerIds.size === 0) {
+    leftDownPos = null;
+    rightDownPos = null;
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  activePointerIds.delete(e.pointerId);
+});
+
+window.addEventListener('pointercancel', (e) => {
+  activePointerIds.delete(e.pointerId);
 });
 
 function ensurePausedForEdit() {
@@ -1258,12 +1271,19 @@ function syncSimButtons() {
 }
 
 // Onglets de la palette
+const toolbarEl = document.getElementById('toolbar');
+const btnToggleToolbar = document.getElementById('btn-toggle-toolbar');
+
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.activeCat = btn.dataset.cat;
     renderPalette();
+    if (toolbarEl.classList.contains('collapsed')) {
+      toolbarEl.classList.remove('collapsed');
+      btnToggleToolbar.setAttribute('aria-expanded', 'true');
+    }
   });
 });
 
@@ -1274,8 +1294,9 @@ quickToolBtns.forEach(btn => {
   });
 });
 
-document.getElementById('btn-toggle-toolbar').addEventListener('click', () => {
-  document.getElementById('toolbar').classList.toggle('collapsed');
+btnToggleToolbar.addEventListener('click', () => {
+  const collapsed = toolbarEl.classList.toggle('collapsed');
+  btnToggleToolbar.setAttribute('aria-expanded', String(!collapsed));
 });
 
 btnUnderPlatform.addEventListener('click', () => {
@@ -1630,12 +1651,16 @@ physics.onStatsChange = ({ finished, total }) => {
   scoreTotalEl.textContent = String(total);
 };
 
-// Redimensionnement responsive
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+// Redimensionnement responsive (y compris barres dynamiques mobile / visualViewport)
+function handleResize() {
+  const w = container.clientWidth || window.innerWidth;
+  const h = container.clientHeight || window.innerHeight;
+  camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', handleResize);
+window.visualViewport?.addEventListener('resize', handleResize);
 
 // --- Boucle principale d'animation ---
 let lastTime = performance.now();

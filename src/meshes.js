@@ -4,7 +4,8 @@ import {
   BALL_R, COLORS, PIECE_BY_ID, GRAVITY
 } from './config.js';
 import {
-  allBoardHexes, hexToWorld, halfToY, trackY, dirAngle, getPortWorldPos, localToWorldDir, sampleSpiralLocalPoints
+  allBoardHexes, hexToWorld, halfToY, trackY, dirAngle, getPortWorldPos, localToWorldDir,
+  sampleSpiralLocalPoints, sampleCurve120LocalPoints, sampleCurveDoubleLocalPoints, sampleRailFloorPoints
 } from './hex.js';
 
 // --- Chargeur et cache des textures PNG () ---
@@ -747,28 +748,67 @@ export function buildItemMesh(item, world = null) {
 
     case 'finish': {
       addTexturedTileBase(MATS.tileWhite);
-      // Arène d'arrivée GraviTrax : couronne verte ouverte sur les 6 ports + 6 potelets blancs
-      const postGeo = new THREE.CylinderGeometry(0.075, 0.085, 0.16, 6);
+      const openPorts = world ? world.getFinishOpenLocalPorts(item) : [0, 1, 2, 3, 4, 5];
+      const openSet = new Set(openPorts);
+
+      // 6 piliers d'angle alignés sur le collider
+      const postGeo = new THREE.CylinderGeometry(0.08, 0.09, 0.20, 6);
       for (let i = 0; i < 6; i++) {
         const th = i * (Math.PI / 3);
         const post = new THREE.Mesh(postGeo, MATS.tileWhite);
-        post.position.set(Math.sin(th) * HEX_R * 0.84, deckY + 0.08, Math.cos(th) * HEX_R * 0.84);
+        post.position.set(Math.sin(th) * HEX_R * 0.86, deckY + 0.10, Math.cos(th) * HEX_R * 0.86);
         post.castShadow = true;
+        post.receiveShadow = true;
         group.add(post);
       }
-      const arenaRing = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.055, 10, 28), MATS.accentGreen);
-      arenaRing.rotation.x = Math.PI / 2;
-      arenaRing.position.y = deckY + 0.05;
-      arenaRing.userData.isTrackVisual = true;
-      group.add(arenaRing);
 
-      // Arche d'arrivée GraviTrax translucide/blanche + fanion vert
-      const archL = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.62, 10), MATS.tileWhite);
-      archL.position.set(-0.42, deckY + 0.31, -0.42);
+      // Parois de rétention fermées uniquement sur les ports non connectés
+      const finWallGeo = new THREE.BoxGeometry(0.08, 0.17, 0.72);
+      const finCapGeo = new THREE.BoxGeometry(0.088, 0.032, 0.74);
+      for (let d = 0; d < 6; d++) {
+        if (openSet.has(d)) continue;
+        const a = dirAngle(d);
+        const wx = Math.cos(a) * (HEX_APOTHEM - 0.055);
+        const wz = Math.sin(a) * (HEX_APOTHEM - 0.055);
+        const wall = new THREE.Mesh(finWallGeo, MATS.tileWhite);
+        wall.position.set(wx, deckY + 0.085, wz);
+        wall.rotation.y = -a;
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        group.add(wall);
+
+        const cap = new THREE.Mesh(finCapGeo, MATS.accentGreen);
+        cap.position.set(wx, deckY + 0.185, wz);
+        cap.rotation.y = -a;
+        cap.castShadow = true;
+        cap.userData.isTrackVisual = true;
+        group.add(cap);
+      }
+
+      // Cible d'arrivée affleurante (sans tore surélevé qui traverse les billes)
+      const outerTarget = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.56, 32), MATS.accentGreen);
+      outerTarget.rotation.x = -Math.PI / 2;
+      outerTarget.position.y = deckY + 0.004;
+      outerTarget.userData.isTrackVisual = true;
+      const innerTarget = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.22, 24), MATS.accentGreen);
+      innerTarget.rotation.x = -Math.PI / 2;
+      innerTarget.position.y = deckY + 0.004;
+      innerTarget.userData.isTrackVisual = true;
+      const centerDisc = new THREE.Mesh(new THREE.CircleGeometry(0.14, 24), MATS.boardHexSide);
+      centerDisc.rotation.x = -Math.PI / 2;
+      centerDisc.position.y = deckY + 0.003;
+      centerDisc.userData.isTrackVisual = true;
+      group.add(outerTarget, innerTarget, centerDisc);
+
+      // Arche d'arrivée GraviTrax posée sur les deux piliers arrière (dégagée des ports et de l'arène)
+      const archX = Math.sin((2 * Math.PI) / 3) * HEX_R * 0.86;
+      const archZ = Math.cos((2 * Math.PI) / 3) * HEX_R * 0.86;
+      const archL = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.038, 0.62, 10), MATS.tileWhite);
+      archL.position.set(-archX, deckY + 0.31, archZ);
       const archR = archL.clone();
-      archR.position.set(0.42, deckY + 0.31, -0.42);
-      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.11, 0.07), MATS.accentGreen);
-      crossBar.position.set(0, deckY + 0.62, -0.42);
+      archR.position.set(archX, deckY + 0.31, archZ);
+      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(archX * 2 + 0.09, 0.11, 0.07), MATS.accentGreen);
+      crossBar.position.set(0, deckY + 0.62, archZ);
       crossBar.castShadow = true;
       crossBar.userData.isTrackVisual = true;
       group.add(archL, archR, crossBar);
@@ -793,24 +833,15 @@ export function buildItemMesh(item, world = null) {
     case 'curve_120': {
       addTexturedTileBase();
       addOuterRimWithPortNotches(group, [2, 3]);
-      const p3 = localPortVec(3, deckY);
-      const p2 = localPortVec(2, deckY);
-      const mid = new THREE.Vector3().addVectors(p3, p2).multiplyScalar(0.5);
-      const ctrl = new THREE.Vector3().lerpVectors(new THREE.Vector3(0, deckY, 0), mid, 0.35);
-      addTrackCurbs3D(group, quadPts(p3, ctrl, p2));
+      addTrackCurbs3D(group, sampleCurve120LocalPoints(deckY, 3, 2, 20));
       break;
     }
 
     case 'curve_double': {
       addTexturedTileBase();
       addOuterRimWithPortNotches(group, [0, 2, 3, 5]);
-      const c = new THREE.Vector3(0, deckY, 0);
-      const p0 = localPortVec(0, deckY), p2 = localPortVec(2, deckY);
-      const p3 = localPortVec(3, deckY), p5 = localPortVec(5, deckY);
-      const m1 = new THREE.Vector3().addVectors(p0, p2).multiplyScalar(0.5);
-      const m2 = new THREE.Vector3().addVectors(p3, p5).multiplyScalar(0.5);
-      addTrackCurbs3D(group, quadPts(p0, new THREE.Vector3().lerpVectors(c, m1, 0.42), p2));
-      addTrackCurbs3D(group, quadPts(p3, new THREE.Vector3().lerpVectors(c, m2, 0.42), p5));
+      addTrackCurbs3D(group, sampleCurveDoubleLocalPoints(deckY, 0, 2, 18));
+      addTrackCurbs3D(group, sampleCurveDoubleLocalPoints(deckY, 3, 5, 18));
       break;
     }
 
@@ -1345,6 +1376,68 @@ export function applyGhostStyling(group, isBlocked) {
   });
 }
 
+// Extrude un profil rectangulaire fermé (uMin..uMax, vMin..vMax) sans roulis le long de worldPts
+function createExtrudedRailBarGeo(worldPts, uMin, uMax, vMin, vMax) {
+  const n = worldPts.length;
+  const positions = [];
+  const indices = [];
+  const uvs = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  const tan = new THREE.Vector3();
+  const right = new THREE.Vector3();
+  const corners = [
+    [uMin, vMin],
+    [uMax, vMin],
+    [uMax, vMax],
+    [uMin, vMax]
+  ];
+
+  let cumLen = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0) cumLen += worldPts[i].distanceTo(worldPts[i - 1]);
+    const pPrev = worldPts[Math.max(0, i - 1)];
+    const pNext = worldPts[Math.min(n - 1, i + 1)];
+    tan.subVectors(pNext, pPrev);
+    tan.y = 0;
+    if (tan.lengthSq() < 1e-10) tan.set(1, 0, 0);
+    else tan.normalize();
+    right.crossVectors(tan, up).normalize();
+
+    const pt = worldPts[i];
+    for (let j = 0; j < 4; j++) {
+      const [u, v] = corners[j];
+      positions.push(
+        pt.x + right.x * u,
+        pt.y + v,
+        pt.z + right.z * u
+      );
+      uvs.push(j === 1 || j === 2 ? 1 : 0, cumLen * 0.5);
+    }
+  }
+
+  const pushQuad = (a, b, c, d) => indices.push(a, b, c, a, c, d);
+  for (let i = 0; i < n - 1; i++) {
+    const r0 = i * 4;
+    const r1 = (i + 1) * 4;
+    // Top (+UP), Bottom (-UP), Right (+right), Left (-right)
+    pushQuad(r0 + 3, r0 + 2, r1 + 2, r1 + 3);
+    pushQuad(r0 + 1, r0 + 0, r1 + 0, r1 + 1);
+    pushQuad(r0 + 2, r0 + 1, r1 + 1, r1 + 2);
+    pushQuad(r0 + 0, r0 + 3, r1 + 3, r1 + 0);
+  }
+  // Capuchons de début (-tan) et de fin (+tan)
+  pushQuad(0, 1, 2, 3);
+  const last = (n - 1) * 4;
+  pushQuad(last + 3, last + 2, last + 1, last + 0);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // Construit le mesh 3D d'un connecteur (rail, pont ou tyrolienne)
 export function buildConnectorMesh(conn, world) {
   const tA = world.items.get(conn.fromTileId);
@@ -1353,58 +1446,64 @@ export function buildConnectorMesh(conn, world) {
 
   const hA = world.getPortBaseHalf(tA, conn.fromPort);
   const hB = world.getPortBaseHalf(tB, conn.toPort);
-  const isSteepShort = conn.type === 'rail' && conn.dist === 1 && hA !== hB;
-  const inset = isSteepShort ? 0.18 : (conn.dist === 1 ? 0.16 : 0.0);
-  const pA = getPortWorldPos(tA.q, tA.r, hA, conn.fromPort, inset);
-  const pB = getPortWorldPos(tB.q, tB.r, hB, conn.toPort, inset);
+  const pA = getPortWorldPos(tA.q, tA.r, hA, conn.fromPort, 0.0);
+  const pB = getPortWorldPos(tB.q, tB.r, hB, conn.toPort, 0.0);
 
   const group = new THREE.Group();
   group.userData = { pickType: 'connector', connectorId: conn.id };
 
-  const dirVec = new THREE.Vector3().subVectors(pB, pA);
-  const len = Math.max(0.1, dirVec.length());
-  const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
-  const zAxis = dirVec.clone().normalize();
-  const worldUp = new THREE.Vector3(0, 1, 0);
-  const xAxis = new THREE.Vector3().crossVectors(worldUp, zAxis);
-  if (xAxis.lengthSq() < 1e-8) {
-    xAxis.set(1, 0, 0);
-  } else {
-    xAxis.normalize();
-  }
-  const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
-  const quat = new THREE.Quaternion().setFromRotationMatrix(
-    new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
-  );
-
   if (conn.type === 'rail') {
-    const railGroup = new THREE.Group();
-    railGroup.position.copy(mid);
-    railGroup.quaternion.copy(quat);
+    const pts = sampleRailFloorPoints(tA, tB, hA, hB, conn.fromPort, conn.toPort, conn.dist, { flatAdjacentInset: true });
+    if (pts.length < 2) return group;
 
-    // Deux longerons en aluminium brossé + traverses de renfort
-    const barGeo = new THREE.BoxGeometry(0.052, 0.075, len);
-    const leftBar = new THREE.Mesh(barGeo, MATS.railSilver);
-    leftBar.position.set(-0.115, -BALL_R * 0.52, 0);
+    // Plancher métallique affleurant exactement aux tuiles (0,000 d'écart vertical + congé C¹ identique au collider)
+    const floorMesh = new THREE.Mesh(
+      createExtrudedRailBarGeo(pts, -0.115, 0.115, -0.026, 0.002),
+      MATS.railMetal
+    );
+    floorMesh.receiveShadow = true;
+    group.add(floorMesh);
+
+    // Deux longerons latéraux argentés continus sans roulis
+    const leftBar = new THREE.Mesh(
+      createExtrudedRailBarGeo(pts, -0.145, -0.095, -0.022, 0.072),
+      MATS.railSilver
+    );
     leftBar.castShadow = true;
-    const rightBar = leftBar.clone();
-    rightBar.position.x = 0.115;
-    railGroup.add(leftBar, rightBar);
+    const rightBar = new THREE.Mesh(
+      createExtrudedRailBarGeo(pts, 0.095, 0.145, -0.022, 0.072),
+      MATS.railSilver
+    );
+    rightBar.castShadow = true;
+    group.add(leftBar, rightBar);
 
-    const floorGeo = new THREE.BoxGeometry(0.25, 0.032, len);
-    const floor = new THREE.Mesh(floorGeo, MATS.railMetal);
-    floor.position.set(0, -BALL_R * 0.92, 0);
-    railGroup.add(floor);
-
-    // Embouts verts GraviTrax d'accroche
-    const clipGeo = new THREE.BoxGeometry(0.34, 0.095, 0.11);
-    const c1 = new THREE.Mesh(clipGeo, MATS.accentGreen);
-    c1.position.set(0, -BALL_R * 0.65, -len * 0.5 + 0.05);
-    const c2 = c1.clone();
-    c2.position.z = len * 0.5 - 0.05;
-    railGroup.add(c1, c2);
-
-    group.add(railGroup);
+    // Deux embouts verts d'accroche horizontaux posés au ras des ports sans obstruer la rainure
+    const cheekGeo = new THREE.BoxGeometry(0.11, 0.098, 0.044);
+    const barGeo = new THREE.BoxGeometry(0.11, 0.026, 0.34);
+    const addClip = (pt, nextPt, sign) => {
+      const dirH = new THREE.Vector3().subVectors(nextPt, pt);
+      dirH.y = 0;
+      if (dirH.lengthSq() < 1e-8) dirH.set(1, 0, 0);
+      else dirH.normalize();
+      const clip = new THREE.Group();
+      clip.position.set(
+        pt.x + dirH.x * (sign * 0.055),
+        pt.y,
+        pt.z + dirH.z * (sign * 0.055)
+      );
+      clip.rotation.y = -Math.atan2(dirH.z, dirH.x);
+      const cL = new THREE.Mesh(cheekGeo, MATS.accentGreen);
+      cL.position.set(0, 0.028, -0.160);
+      cL.castShadow = true;
+      const cR = cL.clone();
+      cR.position.z = 0.160;
+      const bot = new THREE.Mesh(barGeo, MATS.accentGreen);
+      bot.position.set(0, -0.018, 0);
+      clip.add(cL, cR, bot);
+      group.add(clip);
+    };
+    addClip(pts[0], pts[1], 1);
+    addClip(pts[pts.length - 1], pts[pts.length - 2], 1);
   } else if (conn.type === 'zipline') {
     const towerH = 1.02;
     // Portiques et câble ancrés exactement sur les ports pA et pB : zéro téléportation entrée/sortie !

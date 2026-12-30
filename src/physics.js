@@ -830,6 +830,7 @@ export class PhysicsEngine {
       color,
       state,
       finished: false,
+      finishZone: null,
       pos: pos.clone(),
       vel: new THREE.Vector3(),
       mesh,
@@ -1084,15 +1085,39 @@ export class PhysicsEngine {
         continue;
       }
       if (m.finished) {
+        const f = m.finishZone;
         const v = m.body.linvel();
-        const k = Math.max(0, 1 - 2.2 * subDt);
-        m.body.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+        const av = m.body.angvel();
+        const k = Math.max(0, 1 - 6.5 * subDt);
+        const kA = Math.max(0, 1 - 5.5 * subDt);
+        let vx = v.x * k;
+        let vy = (f && v.y > 0.55 && p.y < f.floorY + 0.45) ? v.y * Math.max(0, 1 - 10 * subDt) : v.y;
+        let vz = v.z * k;
+        if (f && p.y >= f.floorY - 0.14 && p.y <= f.floorY + 0.45) {
+          const dx = p.x - f.cx;
+          const dz = p.z - f.cz;
+          const dH = Math.hypot(dx, dz);
+          if (dH > 0.48) {
+            const nx = dx / dH;
+            const nz = dz / dH;
+            const vRad = vx * nx + vz * nz;
+            if (vRad > 0) {
+              vx -= nx * 1.25 * vRad;
+              vz -= nz * 1.25 * vRad;
+            }
+            const pull = Math.min(2.5, (dH - 0.48) * 14.0) * subDt;
+            vx -= nx * pull;
+            vz -= nz * pull;
+          }
+        }
+        m.body.setLinvel({ x: vx, y: vy, z: vz }, true);
+        m.body.setAngvel({ x: av.x * kA, y: av.y * kA, z: av.z * kA }, true);
         continue;
       }
       for (const f of this.finishes) {
         const dH = Math.hypot(p.x - f.cx, p.z - f.cz);
-        if (dH < 0.62 && p.y >= f.floorY - 0.12 && p.y <= f.floorY + 0.36) {
-          this._finishMarble(m, f.tile);
+        if (dH < 0.66 && p.y >= f.floorY - 0.14 && p.y <= f.floorY + 0.45) {
+          this._finishMarble(m, f.tile, f);
           break;
         }
       }
@@ -1258,9 +1283,10 @@ export class PhysicsEngine {
     this._emitStats();
   }
 
-  _finishMarble(m, finishTile) {
+  _finishMarble(m, finishTile, finishZone = null) {
     if (m.finished) return;
     m.finished = true;
+    m.finishZone = finishZone;
     m.state = 'finished';
     if (finishTile) {
       finishTile.runtime.finishedCount = (finishTile.runtime.finishedCount ?? 0) + 1;
